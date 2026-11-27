@@ -1463,7 +1463,7 @@ export interface Academic {
   units: Array<{ title: string; grade: string | null; credits: number | null; validated: number; total: number; countsInGpa: boolean | null; alert: string | null; outcomes: Array<{ title: string; validated: boolean; mandatory: boolean; points: number | null; total: number | null }> }>;
   competencies: Array<{ name: string; available: number | null; secure: number | null; reachable: number | null; alert: string | null }>;
   exams: Array<{ label: string; best: number | null; required: number | null; max: number | null }>;
-  marks: Array<{ date: string | null; title: string; mark: number | null; evaluator: string | null; comment: string | null }>;
+  marks: Array<{ date: string | null; title: string; mark: number | null; evaluator: string | null; comment: string | null; event: string | null }>;
   logtime: Array<{ date: string; mine: number; promo: number | null }>;
   tests: Array<{ project: string; module: string; date: string | null; passed: number; total: number; runs: number; styleMajor: number; styleMinor: number }>;
   graph: Array<[string, string, number]>;
