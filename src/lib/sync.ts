@@ -64,6 +64,7 @@ export const COMMAND_DOMAINS: Record<string, Domain[]> = {
   commit_staged: ["repos", "activity"],
   project_save: ["repos", "plan"],
   project_set_status: ["repos", "plan", "insights"],
+  project_set_progress: ["repos"],
   project_set_kind: ["repos"],
   project_set_my: ["repos", "plan"],
   project_deadline_from_my: ["repos", "plan"],

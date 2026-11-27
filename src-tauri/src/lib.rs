@@ -213,6 +213,7 @@ pub fn run() {
             commands_dev::prompt_activate,
             commands_dev::prompt_preview,
             commands::project_set_status,
+            commands::project_set_progress,
             commands::project_set_kind,
             commands::project_set_my,
             commands::project_deadline_from_my,

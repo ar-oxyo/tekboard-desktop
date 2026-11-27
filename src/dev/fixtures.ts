@@ -86,6 +86,7 @@ function repo(name: string, code: string, opts: Partial<RepoInfo> & { deadlineIn
       runBin: null,
       runArgs: null,
       visibility: null,
+      progressPct: null,
     },
     addedAt: now - 20 * D,
     progress: opts.progress ?? "in_progress",
@@ -124,35 +125,45 @@ function repo(name: string, code: string, opts: Partial<RepoInfo> & { deadlineIn
 const repos: RepoInfo[] = [
   repo("secured", "G-CPE-110/CPE", { deadlineIn: 2, dirty: 3, tests: [38, 42], fav: true }),
   repo("mysudo", "G-PSU-100/PSU", { deadlineIn: 3, ahead: 2, tests: [12, 20], fav: true }),
-  repo("mytop", "G-SYN-100/SYN", { deadlineIn: 5, tests: [20, 20] }),
+  repo("mytop", "G-SYN-100/SYN", { deadlineIn: 5, tests: [20, 20], progress: "review", progressInferred: false }),
   repo("cuddle", "G-AIA-200/AIA", { deadlineIn: 12, progress: "todo" }),
   repo("myhunter", "G-MUL-100/MUL", { deadlineIn: -4, progress: "done", tests: [9, 10] }),
   repo("organized", "G-CPE-110/CPE", { progress: "done" }),
+  repo("bsq", "G-CPE-110/CPE", { progress: "paused", progressInferred: false }),
 ];
+// Statuses chosen by the student, and one progress typed by hand (the others come from tasks or nothing).
+for (const r of repos) if (!r.progressInferred || r.progress === "done") r.meta.status = r.progress;
+repos[1].meta.progressPct = 60;
+repos[1].progressInferred = false;
+repos[1].meta.status = "in_progress";
+
+/** Plan entries are keyed by repository path, like the real backend. */
+const pathOf = (name: string) => repos.find((r) => r.name === name)!.path;
 
 const plan: PlanState = {
   tasks: [
-    { id: 1, title: "Corriger les tests de hash", notes: "", project: "secured", parentId: null, kind: "task", priority: 3, estimateMin: 90, dueDay: day(1), doneAt: null, createdAt: now - 2 * D },
-    { id: 2, title: "Gestion des groupes (-g)", notes: "", project: "mysudo", parentId: null, kind: "task", priority: 2, estimateMin: 120, dueDay: day(2), doneAt: null, createdAt: now - 3 * D },
-    { id: 3, title: "Lire le sujet de cuddle", notes: "", project: "cuddle", parentId: null, kind: "task", priority: 1, estimateMin: 30, dueDay: null, doneAt: null, createdAt: now - D },
-    { id: 4, title: "Écrire le Makefile", notes: "", project: "mytop", parentId: null, kind: "task", priority: 1, estimateMin: 20, dueDay: null, doneAt: now - D, createdAt: now - 4 * D },
+    { id: 1, title: "Corriger les tests de hash", notes: "", project: pathOf("secured"), parentId: null, kind: "task", priority: 3, estimateMin: 90, dueDay: day(1), doneAt: null, createdAt: now - 2 * D },
+    { id: 2, title: "Gestion des groupes (-g)", notes: "", project: pathOf("mysudo"), parentId: null, kind: "task", priority: 2, estimateMin: 120, dueDay: day(2), doneAt: null, createdAt: now - 3 * D },
+    { id: 3, title: "Lire le sujet de cuddle", notes: "", project: pathOf("cuddle"), parentId: null, kind: "task", priority: 1, estimateMin: 30, dueDay: null, doneAt: null, createdAt: now - D },
+    { id: 5, title: "Fonction de hachage", notes: "", project: pathOf("secured"), parentId: null, kind: "task", priority: 2, estimateMin: 60, dueDay: null, doneAt: now - 2 * D, createdAt: now - 5 * D },
+    { id: 4, title: "Écrire le Makefile", notes: "", project: pathOf("mytop"), parentId: null, kind: "task", priority: 1, estimateMin: 20, dueDay: null, doneAt: now - D, createdAt: now - 4 * D },
   ],
   events: [
-    { id: 1, kind: "session", title: "secured · tests de hash", start: unix(0, 14), end: unix(0, 15, 30), allDay: false, project: "secured", taskId: 1, color: null, notes: "", origin: "auto", done: false, category: null },
-    { id: 2, kind: "session", title: "mysudo · groupes", start: unix(0, 16, 30), end: unix(0, 18), allDay: false, project: "mysudo", taskId: 2, color: null, notes: "", origin: "me", done: false, category: null },
-    { id: 3, kind: "event", title: "Kick-off cuddle", start: unix(1, 10), end: unix(1, 11), allDay: false, project: "cuddle", taskId: null, color: null, notes: "", origin: "me", done: false, category: null },
-    { id: 4, kind: "session", title: "mytop · affichage", start: unix(-1, 9), end: unix(-1, 11), allDay: false, project: "mytop", taskId: null, color: null, notes: "", origin: "me", done: true, category: null },
+    { id: 1, kind: "session", title: "secured · tests de hash", start: unix(0, 14), end: unix(0, 15, 30), allDay: false, project: pathOf("secured"), taskId: 1, color: null, notes: "", origin: "auto", done: false, category: null },
+    { id: 2, kind: "session", title: "mysudo · groupes", start: unix(0, 16, 30), end: unix(0, 18), allDay: false, project: pathOf("mysudo"), taskId: 2, color: null, notes: "", origin: "me", done: false, category: null },
+    { id: 3, kind: "event", title: "Kick-off cuddle", start: unix(1, 10), end: unix(1, 11), allDay: false, project: pathOf("cuddle"), taskId: null, color: null, notes: "", origin: "me", done: false, category: null },
+    { id: 4, kind: "session", title: "mytop · affichage", start: unix(-1, 9), end: unix(-1, 11), allDay: false, project: pathOf("mytop"), taskId: null, color: null, notes: "", origin: "me", done: true, category: null },
   ],
   projects: [
-    { key: "secured", priority: 3, estimateMin: 300, color: null, calendarHidden: false },
-    { key: "mysudo", priority: 2, estimateMin: 480, color: null, calendarHidden: false },
+    { key: pathOf("secured"), priority: 3, estimateMin: 300, color: null, calendarHidden: false },
+    { key: pathOf("mysudo"), priority: 2, estimateMin: 480, color: null, calendarHidden: false },
   ],
-  log: [{ id: 1, project: "mytop", taskId: null, title: "affichage", startedAt: unix(-1, 9), seconds: 6400 }],
+  log: [{ id: 1, project: pathOf("mytop"), taskId: null, title: "affichage", startedAt: unix(-1, 9), seconds: 6400 }],
 };
 
 const captures = [
-  { id: 11, title: "Cache LRU pour mytop", text: "Cache LRU pour mytop", project: "mytop", kind: "idea", ctype: "idea", tags: ["perf"], pinned: false, archivedAt: null, doneAt: null, createdAt: now - 3 * H, updatedAt: null },
-  { id: 12, title: "Segfault si PATH vide", text: "Segfault si PATH vide dans mysudo", project: "mysudo", kind: "idea", ctype: "bug", tags: [], pinned: true, archivedAt: null, doneAt: null, createdAt: now - D, updatedAt: null },
+  { id: 11, title: "Cache LRU pour mytop", text: "Cache LRU pour mytop", project: pathOf("mytop"), kind: "idea", ctype: "idea", tags: ["perf"], pinned: false, archivedAt: null, doneAt: null, createdAt: now - 3 * H, updatedAt: null },
+  { id: 12, title: "Segfault si PATH vide", text: "Segfault si PATH vide dans mysudo", project: pathOf("mysudo"), kind: "idea", ctype: "bug", tags: [], pinned: true, archivedAt: null, doneAt: null, createdAt: now - D, updatedAt: null },
   { id: 13, title: "valgrind --leak-check=full ./secured", text: "valgrind --leak-check=full ./secured", project: null, kind: "snippet", ctype: "command", tags: [], pinned: false, archivedAt: null, doneAt: null, createdAt: now - 2 * D, updatedAt: null },
 ];
 
@@ -362,6 +373,16 @@ export const fixtures: Record<string, Fixture> = {
   ],
   ai_provider_status: { provider: "claude", configured: true, model: "claude-sonnet-5-5", caps: { text: true, chat: true, readFiles: true, agents: true }, detail: null },
   scan_repos: repos,
+  project_set_status: (a: Record<string, unknown>) => {
+    const r = repos.find((x) => x.path === a.path);
+    if (r) Object.assign(r, { progress: a.status, progressInferred: false, meta: { ...r.meta, status: a.status, archived: a.status === "done" } });
+    return null;
+  },
+  project_set_progress: (a: Record<string, unknown>) => {
+    const r = repos.find((x) => x.path === a.path);
+    if (r) r.meta = { ...r.meta, progressPct: (a.pct as number | null) ?? null };
+    return null;
+  },
   // ?night=1: working hours 09:00 → 02:00 the next day.
   ui_prefs_get: (_a: Record<string, unknown>, p: URLSearchParams) => (p.has("night") ? { "plan.prefs": { dayStart: 540, dayEnd: 1560, workDays: [1, 2, 3, 4, 5], maxMinutesPerDay: 300, sessionMinutes: 75, breakMinutes: 15, mode: "custom", protected: [[750, 810]] } } : {}),
   brain_count: captures.length,

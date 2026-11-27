@@ -122,7 +122,8 @@ export interface Commit {
   date: string;
 }
 
-export type Progress = "todo" | "in_progress" | "done";
+/** The student's own status of a project (TekBoard only): never a hand-in, a validation or a grade. */
+export type Progress = "todo" | "in_progress" | "paused" | "review" | "done";
 export type DeadlineState = "upcoming" | "today" | "overdue" | "closed" | "unknown";
 export type RepoKind = "epitech" | "personal";
 export interface RepoMeta {
@@ -141,6 +142,8 @@ export interface RepoMeta {
   runArgs: string | null;
   /** `hidden` (a copy, a zombie) or `archived`; null = shown. The folder is never touched. */
   visibility: "hidden" | "archived" | null;
+  /** Progress the student estimated, 0 to 100; null when not given (never guessed). */
+  progressPct: number | null;
 }
 /** What MY Epitech says about the project behind a repository. */
 export interface MyLink {
@@ -1919,6 +1922,7 @@ export const api = {
   projectGet: (path: string) => invoke<ProjectSheet>("project_get", { path }),
   projectSave: (path: string, sheet: SheetInput) => invoke<ProjectSheet>("project_save", { path, sheet }),
   projectSetStatus: (path: string, status: Progress) => invoke<void>("project_set_status", { path, status }),
+  projectSetProgress: (path: string, pct: number | null) => invoke<void>("project_set_progress", { path, pct }),
   projectSetKind: (path: string, kind: RepoKind | null) => invoke<void>("project_set_kind", { path, kind }),
   projectSetMy: (path: string, projectId: number | null) => invoke<void>("project_set_my", { path, projectId }),
   projectDeadlineFromMy: (path: string) => invoke<void>("project_deadline_from_my", { path }),

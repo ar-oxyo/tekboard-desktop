@@ -447,6 +447,8 @@ const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL
      );
      CREATE INDEX hub_items_project ON hub_items(project_id, kind);",
+    // How far along the student says the project is (0 to 100). Never guessed: NULL until typed.
+    "ALTER TABLE repo_meta ADD COLUMN progress_pct INTEGER;",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -556,7 +558,7 @@ pub struct RepoMeta {
     pub deadline_at: Option<String>,
     /// `manual` or `my`. `None` for dates saved before 0.3.
     pub deadline_source: Option<String>,
-    /// `todo`, `in_progress` or `done`, when the user chose one.
+    /// One of `STATUSES`, when the user chose one. Personal: never a hand-in or a grade.
     pub status: Option<String>,
     /// `epitech` or `personal`, when the user corrected the classification.
     pub kind_override: Option<String>,
@@ -567,14 +569,18 @@ pub struct RepoMeta {
     /// `hidden` (a copy, a zombie: out of every list and of the matching with MY Epitech) or
     /// `archived` (kept, out of the everyday lists). `None` = shown. The folder is never touched.
     pub visibility: Option<String>,
+    /// Progress the student estimated, 0 to 100. `None` = not given (nothing is guessed).
+    pub progress_pct: Option<i64>,
 }
 
 pub const VISIBILITIES: &[&str] = &["hidden", "archived"];
 
-pub const STATUSES: &[&str] = &["todo", "in_progress", "done"];
+/// The student's own status of a project: to start, in development, paused, final review,
+/// finished. It says nothing official: a hand-in, a validation or a grade come from MY Epitech.
+pub const STATUSES: &[&str] = &["todo", "in_progress", "paused", "review", "done"];
 
 pub fn all_meta(conn: &Connection) -> Result<HashMap<String, RepoMeta>> {
-    let mut stmt = conn.prepare("SELECT path, favorite, archived, last_opened_at, deadline, deadline_at, deadline_source, status, kind_override, my_project_id, run_bin, run_args, visibility FROM repo_meta")?;
+    let mut stmt = conn.prepare("SELECT path, favorite, archived, last_opened_at, deadline, deadline_at, deadline_source, status, kind_override, my_project_id, run_bin, run_args, visibility, progress_pct FROM repo_meta")?;
     let rows = stmt.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -591,6 +597,7 @@ pub fn all_meta(conn: &Connection) -> Result<HashMap<String, RepoMeta>> {
                 run_bin: r.get(10)?,
                 run_args: r.get(11)?,
                 visibility: r.get(12)?,
+                progress_pct: r.get(13)?,
             },
         ))
     })?;
@@ -671,6 +678,15 @@ pub fn set_status(conn: &Connection, path: &str, status: &str) -> Result<()> {
         "INSERT INTO repo_meta (path, status, archived) VALUES (?1, ?2, ?3) ON CONFLICT(path) DO UPDATE SET status = excluded.status, archived = excluded.archived",
         params![path, status, archived],
     )?;
+    Ok(())
+}
+
+/// The progress the student estimated, or `None` to forget it. Out-of-range values are refused.
+pub fn set_progress_pct(conn: &Connection, path: &str, pct: Option<i64>) -> Result<()> {
+    if pct.is_some_and(|p| !(0..=100).contains(&p)) {
+        return Err(AppError::new("invalid_progress", "L'avancement va de 0 à 100 %"));
+    }
+    conn.execute("INSERT INTO repo_meta (path, progress_pct) VALUES (?1, ?2) ON CONFLICT(path) DO UPDATE SET progress_pct = excluded.progress_pct", params![path, pct])?;
     Ok(())
 }
 
@@ -917,6 +933,44 @@ mod tests {
             assert_eq!((meta.status.as_deref(), meta.archived), (Some(status), archived));
             assert_eq!(meta.deadline.as_deref(), Some("2026-11-13"), "the deadline survives a status change");
         }
+    }
+
+    #[test]
+    fn every_status_is_kept_and_only_done_archives() {
+        let conn = open_in_memory().unwrap();
+        for status in STATUSES {
+            set_status(&conn, "/r", status).unwrap();
+            let meta = &all_meta(&conn).unwrap()["/r"];
+            assert_eq!((meta.status.as_deref(), meta.archived), (Some(*status), *status == "done"));
+        }
+    }
+
+    #[test]
+    fn progress_is_bounded_and_can_be_forgotten() {
+        let conn = open_in_memory().unwrap();
+        set_status(&conn, "/r", "review").unwrap();
+        assert_eq!(all_meta(&conn).unwrap()["/r"].progress_pct, None, "nothing is guessed");
+        set_progress_pct(&conn, "/r", Some(75)).unwrap();
+        assert_eq!(all_meta(&conn).unwrap()["/r"].progress_pct, Some(75));
+        assert!(set_progress_pct(&conn, "/r", Some(101)).is_err());
+        assert!(set_progress_pct(&conn, "/r", Some(-1)).is_err());
+        assert_eq!(all_meta(&conn).unwrap()["/r"].progress_pct, Some(75), "a refused value changes nothing");
+        set_progress_pct(&conn, "/r", None).unwrap();
+        let meta = &all_meta(&conn).unwrap()["/r"];
+        assert_eq!((meta.progress_pct, meta.status.as_deref()), (None, Some("review")));
+    }
+
+    #[test]
+    fn progress_column_arrives_empty_on_an_existing_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(MIGRATIONS.len() - 1) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        conn.execute("INSERT INTO repo_meta (path, status, archived) VALUES ('/old', 'in_progress', 0)", []).unwrap();
+        migrate(&conn).unwrap();
+        let meta = &all_meta(&conn).unwrap()["/old"];
+        assert_eq!((meta.status.as_deref(), meta.progress_pct), (Some("in_progress"), None));
     }
 
     #[test]
