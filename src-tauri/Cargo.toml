@@ -43,6 +43,12 @@ futures-util = "0.3.34"
 tauri-plugin-single-instance = "2"
 tauri-plugin-global-shortcut = "2"
 
+[features]
+default = []
+# Private alpha, never in a normal build: experimental writes to MY Epitech (registering to a
+# session), see docs/alpha/MY-WRITE.md. Build with `--features my-write`.
+my-write = []
+
 [dev-dependencies]
 tempfile = "3"
 
