@@ -12,10 +12,16 @@ interface ModalProps {
   children: ReactNode;
   footer?: ReactNode;
   width?: string;
+  /**
+   * `center` (default) for short dialogs. `top` for a large panel whose content loads or changes
+   * size (the project sheet): its top stays put and it only grows downwards, instead of being
+   * re-centred and jumping up as its content arrives.
+   */
+  place?: "center" | "top";
 }
 
 /** Centered dialog. The only place, with the command palette, where glass is used. */
-export function Modal({ open, onClose, title, description, children, footer, width = "w-[640px]" }: ModalProps) {
+export function Modal({ open, onClose, title, description, children, footer, width = "w-[640px]", place = "center" }: ModalProps) {
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
@@ -28,7 +34,8 @@ export function Modal({ open, onClose, title, description, children, footer, wid
           }}
           tabIndex={-1}
           className={cn(
-            "glass anim-pop fixed top-1/2 left-1/2 z-50 flex max-h-[86vh] max-w-[94vw] -translate-x-1/2 -translate-y-1/2 flex-col",
+            "glass anim-pop fixed left-1/2 z-50 flex max-w-[94vw] -translate-x-1/2 flex-col",
+            place === "top" ? "top-[7vh] max-h-[86vh] origin-top" : "top-1/2 max-h-[86vh] -translate-y-1/2",
             "focus:outline-none",
             width,
           )}

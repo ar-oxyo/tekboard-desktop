@@ -80,7 +80,7 @@ export function PlanOverview({ repo }: { repo: RepoInfo }) {
               repo={repo}
               trigger={
                 real?.source === "manual" ? undefined : real ? (
-                  <button type="button" className="-mx-1 rounded px-1 text-xs text-faint hover:bg-hover hover:text-fg" title={tr("Ton estimation passe avant le compte des tâches et des jalons")}>
+                  <button type="button" className="-mx-1 inline-flex h-6 items-center rounded px-1 text-xs text-faint hover:bg-hover hover:text-fg" title={tr("Ton estimation passe avant le compte des tâches et des jalons")}>
                     {tr("Estimer moi-même")}
                   </button>
                 ) : undefined

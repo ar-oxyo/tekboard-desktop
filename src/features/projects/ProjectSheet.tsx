@@ -35,23 +35,43 @@ export function ProjectSheetDialog({ path }: { path: string }) {
 
   if (!repo) {
     return (
-      <Modal open onClose={close} title={t("Projet")} width="w-[720px]">
-        {repos.isLoading ? <Spinner /> : <ErrorNote>{t("Ce dépôt n'est plus dans tes dossiers de projets.")}</ErrorNote>}
+      <Modal open onClose={close} title={t("Projet")} width="w-[760px]" place="top">
+        {repos.isLoading ? <SheetSkeleton /> : <ErrorNote>{t("Ce dépôt n'est plus dans tes dossiers de projets.")}</ErrorNote>}
       </Modal>
     );
   }
   return (
-    <Modal open onClose={close} title={displayName(repo)} width="w-[760px]">
+    // Anchored at the top and opened at its full height (read ahead on hover, outline while
+    // loading): the sheet never re-centres and jumps as its content arrives.
+    <Modal open onClose={close} title={displayName(repo)} width="w-[760px]" place="top">
       {sheet.isLoading ? (
-        <p className="flex items-center gap-2 py-8 text-muted">
-          <Spinner /> {t("Chargement…")}
-        </p>
+        <SheetSkeleton />
       ) : sheet.error ? (
         <ErrorNote>{asAppError(sheet.error).message}</ErrorNote>
       ) : (
         <SheetBody repo={repo} initial={sheet.data!} />
       )}
     </Modal>
+  );
+}
+
+/** The sheet's outline while it loads, at about the height of its overview: nothing moves when it arrives. */
+function SheetSkeleton() {
+  const bar = "rounded-sm bg-ink/5";
+  return (
+    <div aria-busy="true" aria-label={t("Chargement…")} className="flex flex-col gap-4">
+      <div className="flex h-7 items-center gap-3">
+        <span className={cn(bar, "h-5 w-32")} />
+        <span className={cn(bar, "h-5 w-16")} />
+        <span className={cn(bar, "ml-auto h-7 w-72")} />
+      </div>
+      <span className={cn(bar, "-mt-2 h-4 w-80")} />
+      <div className="h-9 border-b border-ink/6" />
+      <div className="grid h-[16.6rem] grid-cols-2 gap-12">
+        <span className={bar} />
+        <span className={bar} />
+      </div>
+    </div>
   );
 }
 
