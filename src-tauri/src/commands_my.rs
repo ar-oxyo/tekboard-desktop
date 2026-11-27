@@ -84,7 +84,7 @@ pub async fn my_connect(app: AppHandle, state: State<'_, AppState>) -> Result<()
     open_window(&app, &state, true)
 }
 
-fn valid_token(state: &AppState) -> Option<String> {
+pub(crate) fn valid_token(state: &AppState) -> Option<String> {
     let token = state.my.lock().unwrap_or_else(|e| e.into_inner()).token.clone()?;
     let expired = myepitech::token_info(&token).and_then(|i| i.expires_at).is_some_and(|e| e <= now());
     (!expired).then_some(token)
@@ -664,11 +664,11 @@ pub fn credit_scenario_delete(state: State<'_, AppState>, id: i64) -> Result<()>
 // A second MY Epitech account beside the student one (see `myaer`): its own window, browser
 // folder, token in memory, cache and history. Same flow as the student Sync, kept apart.
 
-fn aer_dir(state: &AppState) -> PathBuf {
+pub(crate) fn aer_dir(state: &AppState) -> PathBuf {
     state.data_dir.join(crate::myaer::SESSION_DIR)
 }
 
-fn aer_token(state: &AppState) -> Option<String> {
+pub(crate) fn aer_token(state: &AppState) -> Option<String> {
     let token = state.my_aer.lock().unwrap_or_else(|e| e.into_inner()).token.clone()?;
     let expired = myepitech::token_info(&token).and_then(|i| i.expires_at).is_some_and(|e| e <= now());
     (!expired).then_some(token)
