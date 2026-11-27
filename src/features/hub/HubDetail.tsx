@@ -10,13 +10,14 @@ import { Detail, Hint, useLite } from "../../components/lite";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
 import { ProjectPicker } from "../../components/ProjectPicker";
 import { Select } from "../../components/Select";
-import { Button, cn, Dot, DoneCheck, EmptyState, ErrorNote, IconButton, Input, Notice, Section, Spinner } from "../../components/ui";
+import { Button, cn, Dot, DoneCheck, EmptyState, ErrorNote, IconButton, Input, Meter, Notice, Section, Spinner } from "../../components/ui";
 import { api, asAppError, type HubFacts, type HubItem, type HubProject, type HubStage, type PlanTask } from "../../lib/api";
 import { CONNECT_KEY } from "../../lib/connect";
 import { timeAgo } from "../../lib/format";
 import { CHECKLIST, checklistDone, list, nextSteps, PITCH_FIELDS, pitchPrompt, STAGES, summaryMarkdown, TEXT_FIELDS, text, type NextStep } from "../../lib/hub";
 import { locale, plural, t } from "../../lib/i18n";
 import { fmtDur } from "../../lib/plan";
+import { projectProgress } from "../../lib/progress";
 import { useUi } from "../../lib/store";
 import { BulkPlanDialog } from "../planning/BulkPlan";
 import { usePlanActions, usePlanData } from "../planning/usePlan";
@@ -150,6 +151,8 @@ function StageTrack({ stage, disabled, onPick }: { stage: HubStage; disabled: bo
 }
 
 function FactsLine({ facts: f }: { facts: HubFacts }) {
+  // Progress from what is counted (tasks, else milestones); time stays in words, never a bar.
+  const progress = projectProgress({ manualPct: null, tasks: f.tasks > 0 ? { done: f.tasksDone, total: f.tasks } : null, milestones: { done: f.milestonesDone, total: f.milestones } });
   const parts = [
     f.milestones > 0 && t("{a}/{b} jalons atteints", { a: f.milestonesDone, b: f.milestones }),
     f.tasks > 0 && t("{a}/{b} tâches faites", { a: f.tasksDone, b: f.tasks }),
@@ -158,7 +161,17 @@ function FactsLine({ facts: f }: { facts: HubFacts }) {
     f.nextDue && t("prochain jalon : {m}, {d}", { m: f.nextMilestone ?? "", d: new Date(`${f.nextDue}T12:00`).toLocaleDateString(locale(), { day: "numeric", month: "short" }) }),
   ].filter(Boolean);
   if (!parts.length) return null;
-  return <p className="text-sm text-muted">{parts.join(" · ")}</p>;
+  return (
+    <div className="flex flex-col gap-1.5">
+      {progress && (
+        <div className="flex max-w-md items-center gap-3">
+          <Meter value={progress.pct} max={100} tone={progress.pct >= 100 ? "ok" : "accent"} label={t("Avancement : {p} %, {s}", { p: progress.pct, s: progress.label })} className="flex-1" />
+          <span className="shrink-0 font-mono text-xs text-muted">{progress.pct} %</span>
+        </div>
+      )}
+      <p className="text-sm text-muted">{parts.join(" · ")}</p>
+    </div>
+  );
 }
 
 function ProjectMenu({ project: p, items, facts, onDeleted, onArchive }: { project: HubProject; items: HubItem[]; facts: HubFacts; onDeleted: () => void; onArchive: (s: HubStage) => void }) {
