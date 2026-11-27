@@ -34,5 +34,11 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 
 ## Journal
 - 27/11/2026 : worktrees et garde-fou en place.
+- 27/11/2026 : vague A et une partie de la vague B lancées, interrompues en fin de session.
+  - 1a : backend ICS commité dans `evo/agenda`, l'UI reste à faire.
+  - 1b : statuts, avancement et fiche projet commités dans `evo/daily`, l'audit de fluidité reste à faire.
+  - 1c : Stats commitées dans `evo/stats-share`, TekShare en cours.
+  - HUB passe 1 : en cours, rien de commité.
+  - Rien n'est encore fusionné ici. État détaillé et reprise : `.claude/REPRISE.md` (hors Git).
 
 ## Points ouverts
