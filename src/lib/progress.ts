@@ -11,6 +11,15 @@ import { plural, t } from "./i18n";
 /** The student's statuses, in the order of a project's life. */
 export const STATUSES: Progress[] = ["todo", "in_progress", "paused", "review", "done"];
 
+/** Labels of the statuses. Personal: "Terminé" never means handed in or validated. */
+export const STATUS_LABEL: Record<Progress, string> = {
+  todo: t("À commencer"),
+  in_progress: t("En développement"),
+  paused: t("En pause"),
+  review: t("Review finale"),
+  done: t("Terminé"),
+};
+
 /** Worked on right now (development or the final review). */
 export const isWorking = (s: Progress) => s === "in_progress" || s === "review";
 

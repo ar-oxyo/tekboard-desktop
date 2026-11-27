@@ -128,11 +128,12 @@ const repos: RepoInfo[] = [
   repo("mytop", "G-SYN-100/SYN", { deadlineIn: 5, tests: [20, 20], progress: "review", progressInferred: false }),
   repo("cuddle", "G-AIA-200/AIA", { deadlineIn: 12, progress: "todo" }),
   repo("myhunter", "G-MUL-100/MUL", { deadlineIn: -4, progress: "done", tests: [9, 10] }),
-  repo("organized", "G-CPE-110/CPE", { progress: "done" }),
+  repo("organized", "G-CPE-110/CPE", { progress: "done", progressInferred: false }),
   repo("bsq", "G-CPE-110/CPE", { progress: "paused", progressInferred: false }),
 ];
 // Statuses chosen by the student, and one progress typed by hand (the others come from tasks or nothing).
-for (const r of repos) if (!r.progressInferred || r.progress === "done") r.meta.status = r.progress;
+// myhunter stays "done" only by inference (its MY date has passed): the pill says "Clos".
+for (const r of repos) if (!r.progressInferred) r.meta.status = r.progress;
 repos[1].meta.progressPct = 60;
 repos[1].progressInferred = false;
 repos[1].meta.status = "in_progress";

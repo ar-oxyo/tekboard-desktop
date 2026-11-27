@@ -1,8 +1,8 @@
 // Project sheet, organisation side: where the project stands, what comes next, and the tabs
 // that hold everything else (Git, Advanced). Each action has one place.
 import { CalendarClock, CalendarPlus, Code2, Copy, FolderOpen, GitBranch, GitCommitHorizontal, Globe, GraduationCap, LayoutTemplate, ListTree, Play, SquareTerminal, Trash2, User, Wand2 } from "lucide-react";
-import { useState, type CSSProperties, type ReactNode } from "react";
-import { Button, cn, Dot, DoneCheck, IconButton, Input, SectionLabel } from "../../components/ui";
+import { useState, type ReactNode } from "react";
+import { Button, cn, Dot, DoneCheck, IconButton, Input, Meter, SectionLabel } from "../../components/ui";
 import type { RepoInfo } from "../../lib/api";
 import { timeAgo } from "../../lib/format";
 import { useNow, useProjectActions } from "../../lib/hooks";
@@ -12,6 +12,8 @@ import { useUi } from "../../lib/store";
 import { startFocus } from "../planning/Focus";
 import { useLoads, usePlanActions, usePlanData } from "../planning/usePlan";
 import { BranchLabel, StatusChips } from "./RepoBits";
+import { EstimateMenu, useProgressOf } from "./ProgressBits";
+import { workedMinutes } from "../../lib/progress";
 import { locale, t as tr } from "../../lib/i18n";
 
 const RISK_TONE = { late: "danger", risk: "warn", ok: "ok", unknown: "neutral" } as const;
@@ -27,10 +29,11 @@ export function PlanOverview({ repo }: { repo: RepoInfo }) {
   const load = loads.get(key);
   const tasks = data.state.tasks.filter((t) => t.project === key && t.kind === "task");
   const open = tasks.filter((t) => t.doneAt === null && t.parentId === null).sort((a, b) => b.priority - a.priority || (a.dueDay ?? "9").localeCompare(b.dueDay ?? "9"));
-  const progress = taskProgress(data.state.tasks, key);
+  const tasksDone = taskProgress(data.state.tasks, key);
+  const real = useProgressOf()(repo);
   const [title, setTitle] = useState("");
   const [estimate, setEstimate] = useState<string | null>(null);
-  const logged = data.state.log.filter((l) => l.project === key).reduce((s, l) => s + l.seconds / 60, 0);
+  const worked = workedMinutes(data.state.log, data.state.events, key, now);
   const next = load?.next;
   const my = repo.my;
   const head = repo.lastCommit?.hash ?? "";
@@ -58,13 +61,31 @@ export function PlanOverview({ repo }: { repo: RepoInfo }) {
             MY Epitech flags this group: {[my.tooManyAbsences && "too many absences", my.nonCompliant && "non compliant"].filter(Boolean).join(", ")}. Check with the module's staff.
           </p>
         )}
-        <div>
-          <div className="mb-1.5 flex items-baseline justify-between text-sm">
-            <span>{progress ? tr("{d} tâche(s) faite(s) sur {n}", { d: progress.done, n: progress.total }) : tr("Pas encore de tâche")}</span>
+        {/* Progress (what is done) first; planned and worked time below, in words. */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex min-h-6 items-baseline justify-between gap-3 text-sm">
+            {real ? (
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="font-mono font-medium">{real.pct} %</span>
+                <span className="truncate text-muted">{real.label}</span>
+              </span>
+            ) : (
+              <span className="text-muted">{tr("Avancement inconnu")}</span>
+            )}
             {load && load.risk !== "unknown" && <Dot tone={RISK_TONE[load.risk]}>{load.why}</Dot>}
           </div>
-          <span className="block h-1.5 overflow-hidden rounded-full bg-ink/6">
-            <span className="block h-full rounded-full transition-all duration-300" style={{ width: `${progress ? (progress.done / progress.total) * 100 : 0}%`, background: project?.color ?? "var(--color-accent)" } as CSSProperties} />
+          {real ? <Meter value={real.pct} max={100} tone={real.pct >= 100 ? "ok" : "accent"} label={tr("Avancement : {p} %, {s}", { p: real.pct, s: real.label })} /> : <span aria-hidden className="block h-1.5" />}
+          <span className="self-start">
+            <EstimateMenu
+              repo={repo}
+              trigger={
+                real?.source === "manual" ? undefined : real ? (
+                  <button type="button" className="-mx-1 rounded px-1 text-xs text-faint hover:bg-hover hover:text-fg" title={tr("Ton estimation passe avant le compte des tâches et des jalons")}>
+                    {tr("Estimer moi-même")}
+                  </button>
+                ) : undefined
+              }
+            />
           </span>
         </div>
         <dl className="grid grid-cols-[110px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-sm">
@@ -78,10 +99,16 @@ export function PlanOverview({ repo }: { repo: RepoInfo }) {
               <Input autoFocus className="h-7 w-28" placeholder="12h" value={estimate} onChange={(e) => setEstimate(e.target.value)} onBlur={saveEstimate} onKeyDown={(e) => e.key === "Enter" && saveEstimate()} />
             )}
           </dd>
-          <dt className="text-muted">Planifié</dt>
-          <dd>{tr("{d} au planning", { d: fmtDur(load?.planned ?? 0) })}</dd>
-          <dt className="text-muted">{tr("Temps passé")}</dt>
-          <dd>{logged > 0 ? fmtDur(logged) : <span className="text-faint">{tr("rien d'enregistré")}</span>}</dd>
+          {real?.source !== "tasks" && tasksDone && (
+            <>
+              <dt className="text-muted">{tr("Tâches")}</dt>
+              <dd>{tr("{d} faites sur {n}", { d: tasksDone.done, n: tasksDone.total })}</dd>
+            </>
+          )}
+          <dt className="text-muted">{tr("Planifié")}</dt>
+          <dd title={tr("Sessions encore à venir dans ton planning : du temps réservé, pas de l'avancement")}>{tr("{d} au planning", { d: fmtDur(load?.planned ?? 0) })}</dd>
+          <dt className="text-muted">{tr("Travaillé")}</dt>
+          <dd title={tr("Sessions de focus enregistrées, ou sessions du planning marquées faites")}>{worked > 0 ? fmtDur(worked) : <span className="text-faint">{tr("rien d'enregistré")}</span>}</dd>
           <dt className="text-muted">{tr("Priorité")}</dt>
           <dd className="flex gap-1">
             {PRIORITY.map((label, i) => (
