@@ -2,7 +2,8 @@
 // The host keeps the state; clients send intentions; everything received is checked.
 import type { Dir } from "./map";
 
-export const SPACE_VERSION = 1;
+/** 2 (1.3): new campus furniture (other walls), nudges, focus timers dated from their start. */
+export const SPACE_VERSION = 2;
 /** Position updates at most this often (ms), in both directions. */
 export const MOVE_EVERY = 100;
 
@@ -60,13 +61,19 @@ export interface Music {
 
 export interface Focus {
   phase: "work" | "break";
-  /** Unix ms. */
+  /** Unix ms (host clock). */
   endsAt: number;
+  /** When the first work phase began (host clock): every phase follows from it. */
+  startedAt?: number;
   workMin: number;
   breakMin: number;
   cycle: number;
   by: string;
 }
+
+/** A small signal to one person, from the menu on their avatar. `ok` and `later` answer one. */
+export type Nudge = "wave" | "coffee" | "cowork" | "help" | "ok" | "later";
+export const NUDGES: Nudge[] = ["wave", "coffee", "cowork", "help", "ok", "later"];
 
 export interface Pin {
   by: string;
@@ -131,11 +138,15 @@ export type ClientMsg =
   | { t: "space.profile"; space: string; nick: string; avatar: string; status: string }
   | { t: "space.say"; space: string; table: string; text: string }
   | { t: "space.react"; space: string; react: Reaction }
-  | { t: "space.music"; space: string; table: string; music: Music | null };
+  | { t: "space.music"; space: string; table: string; music: Music | null }
+  | { t: "space.nudge"; space: string; to: string; kind: Nudge };
 
 export type HostMsg =
-  | { t: "space.welcome"; state: SpaceState }
-  | { t: "space.state"; state: SpaceState }
+  /** `now`: the host's clock when it sent the state, for shared timers. */
+  | { t: "space.welcome"; state: SpaceState; now?: number }
+  | { t: "space.state"; state: SpaceState; now?: number }
+  /** Someone's nudge, said to the one person it is for. */
+  | { t: "space.nudged"; space: string; from: string; nick: string; kind: Nudge; at: number }
   | { t: "space.ticks"; space: string; players: PlayerTick[] }
   | { t: "space.bye"; space: string; reason: string }
   /** The host refused a text (moderation): said to its author only. */
@@ -150,11 +161,16 @@ export interface Announce {
   v: number;
 }
 
+/** An invitation: public names only (never a secret). `host` is the device that hosts the
+ * space (absent when the inviter hosts it); `at` is when it was written, it may arrive later. */
 export interface Invite {
   t: "space.invite";
   space: string;
   name: string;
   hostNick: string;
+  host?: string;
+  at?: number;
+  v?: number;
 }
 
 const DIRS: Dir[] = ["down", "up", "left", "right"];
@@ -240,7 +256,35 @@ export function readClient(raw: Record<string, unknown>): ClientMsg | null {
       const art = typeof m?.art === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(m.art) && m.art.length <= 200_000 ? m.art : null;
       return { t, space, table, music: { title, artist: clip(m?.artist, 120), art, playing: m?.playing === true, source: m.source, at: num(m?.at) ?? 0 } };
     }
+    case "space.nudge": {
+      const to = clip(raw.to, 128);
+      return to && NUDGES.includes(raw.kind as Nudge) ? { t, space, to, kind: raw.kind as Nudge } : null;
+    }
     default:
       return null;
   }
+}
+
+/** Where a shared focus timer is at `now`: computed from its start, so a late joiner, a hidden
+ * window or a slow host tick never shift it. Older states (no `startedAt`) keep their phase. */
+export function focusAt(f: Focus, now: number): { phase: "work" | "break"; cycle: number; endsAt: number; total: number } {
+  const work = f.workMin * 60_000;
+  const rest = f.breakMin * 60_000;
+  if (f.startedAt === undefined || !(work > 0) || !(rest >= 0)) return { phase: f.phase, cycle: f.cycle, endsAt: f.endsAt, total: f.phase === "work" ? work : rest };
+  const span = work + rest;
+  const since = Math.max(0, now - f.startedAt);
+  const n = Math.floor(since / span);
+  const inCycle = since - n * span;
+  const start = f.startedAt + n * span;
+  return inCycle < work ? { phase: "work", cycle: n + 1, endsAt: start + work, total: work } : { phase: "break", cycle: n + 1, endsAt: start + span, total: rest };
+}
+
+/** An invitation received from `from`, cleaned; `null` when it is not one. */
+export function readInvite(raw: Record<string, unknown>, from: string, now: number): { space: string; name: string; hostNick: string; host: string; at: number } | null {
+  if (raw.t !== "space.invite") return null;
+  const space = clip(raw.space, 64);
+  if (!/^[\w-]+$/.test(space)) return null;
+  const host = typeof raw.host === "string" && /^[0-9a-f]{8,128}$/.test(raw.host) ? raw.host : from;
+  const at = num(raw.at);
+  return { space, name: clip(raw.name, 60), hostNick: clip(raw.hostNick, 24), host, at: at !== null && at <= now && at > now - 86_400_000 ? at : now };
 }

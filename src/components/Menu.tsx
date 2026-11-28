@@ -6,9 +6,10 @@ import { cn, IconButton } from "./ui";
 import { t } from "../lib/i18n";
 import { useLite } from "./lite";
 
-export function Menu({ trigger, children, align = "end", label }: { trigger?: ReactNode; children: ReactNode; align?: "start" | "end"; label?: string }) {
+/** `open`/`onOpenChange` make it controlled (a menu opened from a canvas click, at a point). */
+export function Menu({ trigger, children, align = "end", label, open, onOpenChange }: { trigger?: ReactNode; children: ReactNode; align?: "start" | "end"; label?: string; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   return (
-    <DM.Root>
+    <DM.Root open={open} onOpenChange={onOpenChange}>
       <DM.Trigger asChild>
         {trigger ?? (
           <IconButton label={label ?? t("Autres actions")}>

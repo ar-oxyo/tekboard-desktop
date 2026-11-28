@@ -2,7 +2,7 @@
 // the rules (no walking through walls, no teleporting, one person per seat, reserved tables).
 // It only talks through a `Transport`, so the same code could run on a standalone server.
 import { free, H, seatById, SPAWN, TABLES, W } from "./map";
-import { MOVE_EVERY, SPACE_VERSION, type ClientMsg, type HostMsg, type Player, type PlayerTick, type SpaceState, type TableState } from "./protocol";
+import { focusAt, MOVE_EVERY, SPACE_VERSION, type ClientMsg, type Nudge, type HostMsg, type Player, type PlayerTick, type SpaceState, type TableState } from "./protocol";
 import { check, refusal } from "../../lib/moderation";
 
 export interface Transport {
@@ -23,11 +23,15 @@ export function emptyTable(id: string): TableState {
 const CHAT_KEEP = 50;
 const CHAT_EVERY = 700;
 const REACT_EVERY = 2000;
+/** Nudges: at most one every 3 s from someone, and the same one to the same person once a minute. */
+export const NUDGE_EVERY = 3000;
+export const NUDGE_SAME = 60_000;
 
 export class SpaceHost {
   state: SpaceState;
   private lastMove = new Map<string, number>();
   private dirtyTicks = new Set<string>();
+  private lastNudge = new Map<string, number>();
 
   constructor(
     id: string,
@@ -44,7 +48,7 @@ export class SpaceHost {
   }
 
   private changed(except?: string) {
-    this.transport.broadcast({ t: "space.state", state: this.state }, except);
+    this.transport.broadcast({ t: "space.state", state: this.state, now: this.now() }, except);
   }
 
   /** Positions that moved since the last call, as one message (sent at most every MOVE_EVERY ms by the caller). */
@@ -86,6 +90,7 @@ export class SpaceHost {
     for (const table of Object.values(this.state.tables)) if (table.board?.host === fp) table.board = null;
     delete this.state.players[fp];
     this.lastMove.delete(fp);
+    for (const k of [...this.lastNudge.keys()]) if (k.startsWith(`${fp}>`) || k.endsWith(`>${fp}`)) this.lastNudge.delete(k);
     this.changed();
   }
 
@@ -123,7 +128,7 @@ export class SpaceHost {
         return false;
       }
       this.state.players[fp] = { fp, nick: msg.nick, avatar: msg.avatar, status: msg.status, x: p?.x ?? SPAWN.x, y: p?.y ?? SPAWN.y, dir: "down", moving: false, seat: p?.seat ?? null };
-      this.transport.send(fp, { t: "space.welcome", state: this.state });
+      this.transport.send(fp, { t: "space.welcome", state: this.state, now: this.now() });
       this.changed(fp);
       return true;
     }
@@ -182,6 +187,8 @@ export class SpaceHost {
         this.changed();
         return true;
       }
+      case "space.nudge":
+        return this.nudge(p, msg.to, msg.kind);
       default:
         break;
     }
@@ -209,7 +216,7 @@ export class SpaceHost {
         else delete table.goals[fp];
         break;
       case "space.focus":
-        table.focus = msg.action === "start" ? { phase: "work", endsAt: this.now() + (msg.workMin ?? 25) * 60_000, workMin: msg.workMin ?? 25, breakMin: msg.breakMin ?? 5, cycle: 1, by: fp } : null;
+        table.focus = msg.action === "start" ? { phase: "work", startedAt: this.now(), endsAt: this.now() + (msg.workMin ?? 25) * 60_000, workMin: msg.workMin ?? 25, breakMin: msg.breakMin ?? 5, cycle: 1, by: fp } : null;
         break;
       case "space.ambience":
         table.ambience = msg.sound ? { sound: msg.sound, since: this.now() } : null;
@@ -262,7 +269,34 @@ export class SpaceHost {
     return true;
   }
 
-  /** Moves shared focus timers to their next phase. Call every second while some run. */
+  /**
+   * A nudge goes to the one person it is for, never to the others. Refused to oneself, to someone
+   * absent, too often, and (except answers) to someone in "do not disturb": the sender is told.
+   */
+  private nudge(p: Player, to: string, kind: Nudge): boolean {
+    const target = this.state.players[to];
+    if (!target || to === p.fp) return false;
+    const t = this.now();
+    const answer = kind === "ok" || kind === "later";
+    if (!answer && target.status === "dnd") {
+      this.transport.send(p.fp, { t: "space.refused", space: this.state.id, reason: `${target.nick} ne veut pas être dérangé(e) en ce moment.` });
+      return false;
+    }
+    const last = this.lastNudge.get(p.fp) ?? -Infinity;
+    const same = this.lastNudge.get(`${p.fp}>${to}:${kind}`) ?? -Infinity;
+    if (t - last < NUDGE_EVERY || (!answer && t - same < NUDGE_SAME)) return false;
+    this.lastNudge.set(p.fp, t);
+    this.lastNudge.set(`${p.fp}>${to}:${kind}`, t);
+    this.transport.send(to, { t: "space.nudged", space: this.state.id, from: p.fp, nick: p.nick, kind, at: t });
+    // A wave is also seen by everyone, as the usual reaction above the sender.
+    if (kind === "wave" && !(p.react && t - p.react.at < REACT_EVERY)) {
+      p.react = { e: "wave", at: t };
+      this.changed();
+    }
+    return true;
+  }
+
+  /** Moves shared focus timers to their next phase (from their start). Call every second while some run. */
   tick(): boolean {
     const t = this.now();
     let any = false;
@@ -270,7 +304,10 @@ export class SpaceHost {
       const f = table.focus;
       if (!f || t < f.endsAt) continue;
       any = true;
-      if (f.phase === "work") table.focus = { ...f, phase: "break", endsAt: t + f.breakMin * 60_000 };
+      if (f.startedAt !== undefined) {
+        const at = focusAt(f, t);
+        table.focus = { ...f, phase: at.phase, cycle: at.cycle, endsAt: at.endsAt };
+      } else if (f.phase === "work") table.focus = { ...f, phase: "break", endsAt: t + f.breakMin * 60_000 };
       else table.focus = { ...f, phase: "work", endsAt: t + f.workMin * 60_000, cycle: f.cycle + 1 };
     }
     if (any) this.changed();
