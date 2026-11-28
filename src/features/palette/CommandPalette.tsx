@@ -77,9 +77,10 @@ export function CommandPalette() {
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
         <Dialog.Overlay className="scrim anim-fade fixed inset-0 z-40" />
+        {/* Anchored at the top, not centred: the field stays put while the results narrow as you type. */}
         <Dialog.Content
           aria-describedby={undefined}
-          className="glass anim-pop fixed top-[42%] left-1/2 z-50 w-[600px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-hidden border border-ink/10 focus:outline-none"
+          className="glass anim-pop fixed top-[18vh] left-1/2 z-50 w-[600px] max-w-[92vw] origin-top -translate-x-1/2 overflow-hidden border border-ink/10 focus:outline-none"
         >
           <Dialog.Title className="sr-only">Palette de commandes</Dialog.Title>
           <Command loop label="Palette de commandes">

@@ -256,6 +256,8 @@ function SyncLine({ rail }: { rail: boolean }) {
   const last = status.data?.lastSync ?? null;
   // The data itself may be older than the last sync (a part failed): the oldest answer decides.
   const { at, stale } = useMyFreshness();
+  // Its line is kept while the status loads, so the footer does not jump up when it arrives.
+  if (status.isPending && !my.busy) return <div aria-hidden className="mt-1 h-7" />;
   if (last === null && !my.busy) return null;
   const label = my.busy ? my.label : t("MY Epitech · {ago}", { ago: timeAgo(last!) });
   return (
