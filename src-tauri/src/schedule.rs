@@ -170,7 +170,8 @@ pub fn busy_from(events: &[crate::planner::PlanEvent], agenda: &[crate::mydata::
         if a.kind != "activity" && !(a.kind == "event" && a.mine) {
             continue;
         }
-        if a.status.as_deref() == Some("not_registered") {
+        // Not registered, or cancelled in the agenda feed: not busy time.
+        if a.status.as_deref() == Some("not_registered") || a.cancelled {
             continue;
         }
         let (Some(s), Some(e)) = (a.start.as_deref().and_then(rfc), a.end.as_deref().and_then(rfc)) else { continue };
@@ -878,5 +879,13 @@ pub(crate) mod tests {
         let p = Placement { index: 0, event_id: None, start: at(sunday, 600), end: at(sunday, 660), work: true, title: "x".into() };
         let v = validate(&[p], &[], &r, monday());
         assert!(v.iter().any(|x| x.message.contains("non travaillé")) && v.iter().any(|x| x.message.contains("passé")), "{v:?}");
+    }
+
+    #[test]
+    fn cancelled_or_unregistered_sessions_are_not_busy_time() {
+        let item = |title: &str, status: Option<&str>, cancelled: bool| crate::mydata::AgendaItem { kind: "activity", title: title.into(), day: "2026-03-02".into(), start: Some("2026-03-02T09:00:00Z".into()), end: Some("2026-03-02T10:00:00Z".into()), module: None, detail: None, mine: true, mandatory: false, exam: false, repo_path: None, until: None, status: status.map(str::to_string), event_id: None, project_key: None, account: "student", room: None, cancelled, changed: None, feed: true };
+        let agenda = [item("Kept", Some("registered"), false), item("Cancelled", Some("registered"), true), item("Not mine", Some("not_registered"), false)];
+        let busy = busy_from(&[], &agenda);
+        assert_eq!(busy.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["Kept"]);
     }
 }

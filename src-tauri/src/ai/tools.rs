@@ -227,7 +227,7 @@ fn calendar_items(w: &World, from: i64, to: i64) -> Vec<Value> {
         let day = crate::planner::parse_local(&format!("{}T00:00", a.day)).unwrap_or(0);
         let t = start.unwrap_or(day);
         if t >= from && t < to && (a.mine || a.kind == "deadline" || a.kind == "holiday" || a.kind == "start") {
-            items.push((t, json!({"kind": format!("école:{}", a.kind), "title": a.title, "start": start.map(schedule::local_iso).unwrap_or_else(|| a.day.clone()), "end": a.end.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| schedule::local_iso(d.timestamp())), "module": a.module, "project": a.repo_path, "registered": a.status.as_deref() != Some("not_registered"), "exam": a.exam})));
+            items.push((t, json!({"kind": format!("école:{}", a.kind), "title": a.title, "start": start.map(schedule::local_iso).unwrap_or_else(|| a.day.clone()), "end": a.end.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| schedule::local_iso(d.timestamp())), "module": a.module, "project": a.repo_path, "registered": a.status.as_deref() != Some("not_registered"), "exam": a.exam, "room": a.room, "cancelled": a.cancelled})));
         }
     }
     items.sort_by_key(|(t, _)| *t);
