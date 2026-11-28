@@ -11,6 +11,7 @@ import { useDevMode, useEnv, useNow, usePref, useRepos } from "../lib/hooks";
 import { displayName } from "../lib/repos";
 import { useUi, type Page } from "../lib/store";
 import { PAGE_ICON } from "./pageIcons";
+import { preloadPages } from "./lazyPages";
 import { entryOf, pageLabel, SECTIONS, sectionOf, visiblePages } from "./sections";
 import { t } from "../lib/i18n";
 
@@ -64,10 +65,11 @@ export function Sidebar() {
 
   /** A screen of a tabbed section (Projects, Settings) lights its section's entry. */
   const isOn = (p: Page) => (sectionOf(p).tabs ? current.id === sectionOf(p).id : page === p);
-  const go = (p: Page) => setPage(sectionOf(p).tabs ? entryOf(sectionOf(p)) : p);
+  const target = (p: Page) => (sectionOf(p).tabs ? entryOf(sectionOf(p)) : p);
+  const go = (p: Page) => setPage(target(p));
 
   const item = (p: Page, extra?: ReactNode) => (
-    <NavItem key={p} rail={rail} on={isOn(p)} icon={PAGE_ICON[p]} label={sectionOf(p).tabs ? sectionOf(p).label : pageLabel(p)} hint={shortcutOf(p)} onClick={() => go(p)}>
+    <NavItem key={p} rail={rail} on={isOn(p)} icon={PAGE_ICON[p]} label={sectionOf(p).tabs ? sectionOf(p).label : pageLabel(p)} hint={shortcutOf(p)} onClick={() => go(p)} onPreload={() => preloadPages([target(p)])}>
       {extra}
     </NavItem>
   );
@@ -140,12 +142,14 @@ export function Sidebar() {
   );
 }
 
-function NavItem({ rail, on, icon, label, hint, onClick, children }: { rail: boolean; on: boolean; icon: ReactNode; label: string; hint?: string; onClick: () => void; children?: ReactNode }) {
+function NavItem({ rail, on, icon, label, hint, onClick, onPreload, children }: { rail: boolean; on: boolean; icon: ReactNode; label: string; hint?: string; onClick: () => void; onPreload?: () => void; children?: ReactNode }) {
   return (
     <button
       type="button"
       aria-current={on ? "page" : undefined}
       onClick={onClick}
+      onPointerEnter={onPreload}
+      onFocus={onPreload}
       title={rail ? (hint ? `${label} · ${hint}` : label) : hint}
       className={cn("nav-item relative flex h-7 shrink-0 items-center gap-2.5 text-sm", rail ? "justify-center" : "px-2.5", on ? "font-medium text-fg" : "text-muted hover:bg-ink/5 hover:text-fg")}
     >
@@ -239,6 +243,7 @@ export function SectionTabs() {
           role="tab"
           aria-selected={p.page === page}
           onClick={() => setPage(p.page)}
+          onPointerEnter={() => preloadPages([p.page])}
           className={cn("h-7 rounded-(--btn-radius) px-2.5 text-sm transition-colors duration-(--dur-fast)", p.page === page ? "bg-ink/7 font-medium text-fg" : "text-muted hover:bg-ink/4 hover:text-fg")}
         >
           {p.label}
