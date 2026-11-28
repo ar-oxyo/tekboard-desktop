@@ -80,6 +80,8 @@ export const COMMAND_DOMAINS: Record<string, Domain[]> = {
   git_switch_branch: ["repos"],
   plan_task_save: ["plan", "insights", "brain"],
   plan_task_delete: ["plan", "brain"],
+  plan_task_dep_add: ["plan"],
+  plan_task_dep_remove: ["plan"],
   brain_save: ["brain", "plan"],
   brain_edit: ["brain", "plan"],
   brain_convert: ["brain", "plan"],

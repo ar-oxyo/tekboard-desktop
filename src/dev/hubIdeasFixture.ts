@@ -41,7 +41,7 @@ const state = {
 const projects = [
   { id: 1, name: "Covoit'Tek", stage: "dev", pitch: "Le covoiturage entre étudiants du campus, sans compte à créer.", cover: "rings:aqua-pink" },
   { id: 2, name: "Bot d'entraide C", stage: "idea", pitch: null, cover: null },
-  { id: 3, name: "Robot suiveur de ligne", stage: "testing", pitch: "Un robot Arduino qui suit une ligne et évite les obstacles.", cover: "blocks:teal-sun" },
+  { id: 3, name: "Robot suiveur de ligne", stage: "final", pitch: "Un robot Arduino qui suit une ligne et évite les obstacles.", cover: "blocks:teal-sun" },
 ];
 const notes = [{ id: 11, title: "Cache LRU pour mytop", ctype: "idea" }];
 

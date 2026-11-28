@@ -1,6 +1,7 @@
-// Projects → HUB: the student's HUB projects, from the first idea to the presentation. A
-// project is created with a name; the rest is added when it exists (HubDetail). Progress is
-// shown as facts, credits as the student's own estimate, never an official figure.
+// HUB → Projects: the student's HUB projects as a portfolio of generated covers, from the
+// first idea to the presentation, the finished ones on their own shelf. A project is created
+// with a name; the rest is added when it exists (HubDetail). Progress is shown as facts,
+// credits as the student's own estimate, never an official figure. Light mode keeps rows.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Plus, Rocket, Users, X } from "lucide-react";
 import { useState } from "react";
@@ -8,12 +9,13 @@ import { Detail, Hint, useLite } from "../../components/lite";
 import { Button, cn, EmptyState, ErrorNote, IconButton, Input, Meter, PageHeader, Spinner } from "../../components/ui";
 import { api, asAppError, type HubFacts, type HubProject } from "../../lib/api";
 import { usePref } from "../../lib/hooks";
-import { creditTotals, STAGES, stageIndex, stageLabel } from "../../lib/hub";
+import { creditTotals, stageIndex, stageLabel, text, WORK_STAGES } from "../../lib/hub";
 import { locale, plural, t } from "../../lib/i18n";
 import { fmtDur } from "../../lib/plan";
 import { useUi } from "../../lib/store";
 import { accept, useHubInvites } from "./collab";
 import { HubDetail } from "./HubDetail";
+import { Cover } from "./marks";
 
 export const HUB_KEY = ["hub"] as const;
 
@@ -39,14 +41,18 @@ function HubList({ rows, loading, error, onOpen }: { rows?: Array<{ project: Hub
     },
     onError: (e) => toast({ kind: "error", title: t("Projet non créé"), detail: asAppError(e).message }),
   });
+  const lite = useLite();
   const all = rows ?? [];
   const active = all.filter((r) => r.project.stage !== "archived");
   const archived = all.filter((r) => r.project.stage === "archived");
+  // Furthest along first; then the most recently touched.
+  const working = active.filter((r) => r.project.stage !== "done").sort((a, b) => stageIndex(b.project.stage) - stageIndex(a.project.stage) || b.project.updatedAt - a.project.updatedAt);
+  const finished = active.filter((r) => r.project.stage === "done").sort((a, b) => b.project.updatedAt - a.project.updatedAt);
   return (
     <>
       <PageHeader
         title={t("Projet HUB")}
-        subtitle={all.length ? plural(active.length, "{n} projet en cours", "{n} projets en cours") : undefined}
+        subtitle={all.length ? plural(working.length, "{n} projet en cours", "{n} projets en cours") : undefined}
         actions={
           <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
             {t("Nouveau projet")}
@@ -83,24 +89,26 @@ function HubList({ rows, loading, error, onOpen }: { rows?: Array<{ project: Hub
           {t("Une idée suffit pour commencer : TekBoard t'accompagne jusqu'à la présentation.")}
         </EmptyState>
       ) : (
-        <div className="flex flex-col gap-8">
+        <div className="flex flex-col gap-10">
           <Credits projects={all.map((r) => r.project)} />
-          <ul>
-            {(["pitch", "testing", "dev", "prep", "idea", "done"] as const).flatMap((s) => active.filter((r) => r.project.stage === s)).map((r) => (
-              <HubRow key={r.project.id} project={r.project} facts={r.facts} onOpen={() => onOpen(r.project.id)} />
-            ))}
-          </ul>
+          {working.length > 0 && <Shelf rows={working} lite={lite} onOpen={onOpen} />}
+          {finished.length > 0 && (
+            <section className="flex flex-col gap-3">
+              <h2 className="text-sm font-medium">
+                {t("Portfolio")} <span className="font-normal text-muted">· {plural(finished.length, "{n} projet terminé", "{n} projets terminés")}</span>
+              </h2>
+              <Shelf rows={finished} lite={lite} onOpen={onOpen} />
+            </section>
+          )}
           {archived.length > 0 && (
             <div>
-              <button type="button" onClick={() => setShowArchived(!showArchived)} className="text-xs text-faint hover:text-muted">
+              <button type="button" onClick={() => setShowArchived(!showArchived)} aria-expanded={showArchived} className="text-xs text-faint hover:text-muted">
                 {plural(archived.length, "{n} projet archivé", "{n} projets archivés")}
               </button>
               {showArchived && (
-                <ul className="mt-2">
-                  {archived.map((r) => (
-                    <HubRow key={r.project.id} project={r.project} facts={r.facts} onOpen={() => onOpen(r.project.id)} />
-                  ))}
-                </ul>
+                <div className="mt-3">
+                  <Shelf rows={archived} lite onOpen={onOpen} />
+                </div>
               )}
             </div>
           )}
@@ -110,15 +118,79 @@ function HubList({ rows, loading, error, onOpen }: { rows?: Array<{ project: Hub
   );
 }
 
-/** One project: its stage on a small track, and the facts that matter now. */
+type Row = { project: HubProject; facts: HubFacts };
+
+/** Projects as cover cards (rows in light mode). */
+function Shelf({ rows, lite, onOpen }: { rows: Row[]; lite: boolean; onOpen: (id: number) => void }) {
+  if (lite)
+    return (
+      <ul>
+        {rows.map((r) => (
+          <HubRow key={r.project.id} project={r.project} facts={r.facts} onOpen={() => onOpen(r.project.id)} />
+        ))}
+      </ul>
+    );
+  return (
+    <ul className="grid grid-cols-1 gap-x-5 gap-y-7 @2xl:grid-cols-2 @5xl:grid-cols-3">
+      {rows.map((r) => (
+        <CoverCard key={r.project.id} project={r.project} facts={r.facts} onOpen={() => onOpen(r.project.id)} />
+      ))}
+    </ul>
+  );
+}
+
+const factsOf = (f: HubFacts, lite: boolean) =>
+  [f.milestones > 0 ? t("{a}/{b} jalons", { a: f.milestonesDone, b: f.milestones }) : null, f.tasks > 0 && !lite ? t("{a}/{b} tâches", { a: f.tasksDone, b: f.tasks }) : null, f.minutesWorked > 0 ? t("{d} travaillées", { d: fmtDur(f.minutesWorked) }) : null].filter(Boolean) as string[];
+
+/** One project in the portfolio: its print, its name, where it stands. */
+function CoverCard({ project: p, facts: f, onOpen }: { project: HubProject; facts: HubFacts; onOpen: () => void }) {
+  const step = stageIndex(p.stage);
+  const facts = factsOf(f, false);
+  const pitch = text(p, "pitch");
+  return (
+    <li>
+      <button type="button" onClick={onOpen} className="group lift flex w-full flex-col gap-2.5 text-left">
+        <span className="relative block aspect-[16/10] w-full overflow-hidden rounded-sm border border-line group-hover:border-line-strong">
+          <Cover bare seed={`project:${p.id}`} value={text(p, "cover")} className="size-full" />
+          {p.owner && (
+            <span className="absolute top-2 left-2 flex items-center gap-1 rounded-sm bg-surface px-1.5 py-0.5 text-2xs text-muted" title={p.role === "viewer" ? t("Partagé avec toi, en lecture seule") : t("Partagé avec toi")}>
+              <Users className="size-3" />
+              {p.ownerNick}
+            </span>
+          )}
+        </span>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex items-baseline gap-2">
+            <span className="min-w-0 flex-1 truncate text-base font-medium" title={p.name}>{p.name}</span>
+            {f.nextDue && p.stage !== "done" && (
+              <span className="shrink-0 text-xs text-muted tabular-nums" title={f.nextMilestone ?? undefined}>
+                {new Date(`${f.nextDue}T12:00`).toLocaleDateString(locale(), { day: "numeric", month: "short" })}
+              </span>
+            )}
+          </span>
+          <span className="line-clamp-2 min-h-[2lh] text-sm text-muted">{pitch || facts.join(" · ") || t("Rien d'autre pour l'instant")}</span>
+          <span className="mt-1 flex items-center gap-3">
+            <span className="text-xs text-muted">{stageLabel(p.stage)}</span>
+            {/* Where the project stands among the stages: a position, not a percentage of work. */}
+            <span className="flex gap-0.5" aria-hidden>
+              {WORK_STAGES.map((s, i) => (
+                <span key={s.id} className={cn("h-1 w-3 rounded-full", i <= step ? "bg-accent" : "bg-ink/10")} />
+              ))}
+            </span>
+            {pitch && facts.length > 0 && <span className="ml-auto truncate text-xs text-faint">{facts.join(" · ")}</span>}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** One project as a row (light mode, archives): its stage on a small track, and the facts that matter now. */
 function HubRow({ project: p, facts: f, onOpen }: { project: HubProject; facts: HubFacts; onOpen: () => void }) {
   const lite = useLite();
   const step = stageIndex(p.stage);
-  const facts = [
-    f.milestones > 0 ? t("{a}/{b} jalons", { a: f.milestonesDone, b: f.milestones }) : null,
-    f.tasks > 0 && !lite ? t("{a}/{b} tâches", { a: f.tasksDone, b: f.tasks }) : null,
-    f.minutesWorked > 0 ? t("{d} travaillées", { d: fmtDur(f.minutesWorked) }) : null,
-  ].filter(Boolean);
+  const facts = factsOf(f, lite);
+  const pitch = text(p, "pitch");
   return (
     <li>
       <button type="button" onClick={onOpen} className="group ink-row flex min-h-14 w-full items-center gap-4 border-b border-line px-2 py-2 text-left">
@@ -132,9 +204,9 @@ function HubRow({ project: p, facts: f, onOpen }: { project: HubProject; facts: 
               </span>
             )}
           </span>
-          <span className="block truncate text-xs text-muted">{typeof p.fields.pitch === "string" && p.fields.pitch ? p.fields.pitch : facts.join(" · ") || t("Rien d'autre pour l'instant")}</span>
+          <span className="block truncate text-xs text-muted">{pitch || facts.join(" · ") || t("Rien d'autre pour l'instant")}</span>
         </span>
-        {!lite && facts.length > 0 && typeof p.fields.pitch === "string" && p.fields.pitch && <span className="hidden shrink-0 text-xs text-faint @3xl:block">{facts.join(" · ")}</span>}
+        {!lite && facts.length > 0 && pitch && <span className="hidden shrink-0 text-xs text-faint @3xl:block">{facts.join(" · ")}</span>}
         {f.nextDue && (
           <span className="shrink-0 text-xs text-muted" title={f.nextMilestone ?? undefined}>
             {new Date(`${f.nextDue}T12:00`).toLocaleDateString(locale(), { day: "numeric", month: "short" })}
@@ -142,10 +214,9 @@ function HubRow({ project: p, facts: f, onOpen }: { project: HubProject; facts: 
         )}
         <span className="flex w-36 shrink-0 flex-col items-end gap-1">
           <span className="text-xs text-muted">{stageLabel(p.stage)}</span>
-          {/* The stage on a track of six steps: a position, not a percentage of work. */}
           <span className="flex gap-0.5" aria-hidden>
-            {STAGES.slice(0, 6).map((s, i) => (
-              <span key={s.id} className={cn("h-1 w-4 rounded-full", i <= step ? "bg-accent" : "bg-ink/10")} />
+            {WORK_STAGES.map((s, i) => (
+              <span key={s.id} className={cn("h-1 w-3 rounded-full", i <= step ? "bg-accent" : "bg-ink/10")} />
             ))}
           </span>
         </span>

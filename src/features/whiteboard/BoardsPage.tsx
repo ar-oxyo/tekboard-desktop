@@ -210,7 +210,7 @@ function Thumb({ src }: { src: string }) {
   );
 }
 
-export function BoardGrid({ boards, onOpen, menu, projectName, compact }: { boards: BoardMeta[]; onOpen: (id: string) => void; menu?: (b: BoardMeta) => React.ReactNode; projectName?: (p: string | null) => string | null | undefined; compact?: boolean }) {
+export function BoardGrid({ boards, onOpen, menu, projectName, compact, ordered }: { boards: BoardMeta[]; onOpen: (id: string) => void; menu?: (b: BoardMeta) => React.ReactNode; projectName?: (p: string | null) => string | null | undefined; compact?: boolean; /** The order is the student's own (HUB): no pin mark. */ ordered?: boolean }) {
   return (
     <ul className={cn("grid gap-3", compact ? "grid-cols-[repeat(auto-fill,minmax(180px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(230px,1fr))]")}>
       {boards.map((b) => (
@@ -221,7 +221,7 @@ export function BoardGrid({ boards, onOpen, menu, projectName, compact }: { boar
             </div>
             <div className="space-y-0.5 px-3 py-2">
               <div className="flex items-center gap-1.5">
-                {b.position > 0 && <Pin className="size-3 shrink-0 text-accent" />}
+                {b.position > 0 && !ordered && <Pin className="size-3 shrink-0 text-accent" />}
                 <span className="truncate text-sm font-medium text-fg">{b.name}</span>
               </div>
               <div className="flex items-center gap-1.5 text-xs text-faint">

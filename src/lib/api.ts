@@ -1419,8 +1419,9 @@ export interface CalRefresh {
   feeds: CalFeedStatus[];
 }
 // ── Projet HUB (src-tauri/src/hub.rs)
-export type HubStage = "idea" | "prep" | "dev" | "testing" | "pitch" | "done" | "archived";
-export type HubItemKind = "milestone" | "link" | "file" | "log" | "decision" | "member";
+export type HubStage = "idea" | "concept" | "prototype" | "mvp" | "dev" | "final" | "pitch" | "done" | "archived";
+/** `stage` is written by the backend when the maturity changes (the timeline), never by the window. */
+export type HubItemKind = "milestone" | "link" | "file" | "log" | "decision" | "member" | "stage";
 export interface HubProject {
   id: number;
   name: string;
@@ -1455,6 +1456,14 @@ export interface HubItem {
   role: "editor" | "viewer" | null;
   author: string | null;
   createdAt: number;
+  /** When a milestone was reached (absent for older ones). */
+  doneAt?: number | null;
+}
+/** A text Artix proposes for a project (job `hub-structure`), applied only once accepted. */
+export interface HubFieldProposal {
+  key: string;
+  value: string;
+  why: string;
 }
 export interface HubFacts {
   milestones: number;
@@ -1671,6 +1680,12 @@ export interface PlanState {
   events: PlanEvent[];
   projects: ProjectPlan[];
   log: WorkLog[];
+  /** `taskId` waits for `dependsOn` (absent from older answers). */
+  deps?: TaskDep[];
+}
+export interface TaskDep {
+  taskId: number;
+  dependsOn: number;
 }
 /** One change of a proposed plan; local times `YYYY-MM-DDTHH:MM`. Applied only after review. */
 export type ScheduleAction =
@@ -1963,6 +1978,8 @@ export const api = {
   myFreeSlots: (eventId: number) => invoke<Array<{ start: string; end: string }>>("my_free_slots", { eventId }),
   planTaskSave: (task: Partial<PlanTask> & { title: string }) => invoke<PlanTask>("plan_task_save", { task }),
   planTaskDelete: (id: number) => invoke<void>("plan_task_delete", { id }),
+  planTaskDepAdd: (task: number, on: number) => invoke<TaskDep[]>("plan_task_dep_add", { task, on }),
+  planTaskDepRemove: (task: number, on: number) => invoke<TaskDep[]>("plan_task_dep_remove", { task, on }),
   planEventSave: (event: Partial<PlanEvent> & { title: string; kind: PlanEventKind; start: number; end: number }) => invoke<PlanEvent>("plan_event_save", { event }),
   planEventDelete: (id: number) => invoke<void>("plan_event_delete", { id }),
   planProjectSet: (key: string, patch: { priority?: number; estimateMin?: number | null; color?: string | null }) => invoke<ProjectPlan>("plan_project_set", { key, patch }),
@@ -2229,6 +2246,9 @@ export const api = {
   hubOpenLink: (projectId: number, item: number | null) => invoke<void>("hub_open_link", { projectId, item }),
   hubRepo: (id: number) => invoke<HubRepoView | null>("hub_repo", { id }),
   hubExport: (path: string, markdown: string) => invoke<string>("hub_export", { path, markdown }),
+  hubExportPdf: (path: string, markdown: string) => invoke<string>("hub_export_pdf", { path, markdown }),
+  hubOpenInnovation: (projectId: number) => invoke<void>("hub_open_innovation", { projectId }),
+  hubStructure: (id: number) => invoke<number>("hub_structure", { id }),
   hubSnapshot: (id: number) => invoke<Record<string, unknown>>("hub_snapshot", { id }),
   hubMemberRole: (id: number, fp: string) => invoke<"editor" | "viewer" | null>("hub_member_role", { id, fp }),
   hubImport: (owner: string, ownerNick: string, remoteId: number, role: string, snapshot: Record<string, unknown>) => invoke<HubProject>("hub_import", { owner, ownerNick, remoteId, role, snapshot }),

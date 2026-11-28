@@ -1558,3 +1558,57 @@ code,
 @media (prefers-reduced-motion: reduce) {
   .cst-new { animation: none; }
 }
+
+/* HUB: the stamp printed once when a milestone or a stage is reached. Ink only (blue and
+   orange keep their meaning), a second pass off register like a Riso print. Never shown when
+   animations are off (celebrate() checks it before printing). */
+.hub-stamp {
+  transform: rotate(-5deg);
+  animation: hub-stamp 1.9s var(--ease) both;
+}
+.hub-stamp-ink,
+.hub-stamp-pass {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 12px;
+  border: 2px solid var(--color-fg);
+  border-radius: var(--btn-radius);
+  color: var(--color-fg);
+  background: var(--color-bg);
+}
+.hub-stamp-pass {
+  position: absolute;
+  inset: 0;
+  transform: translate(2px, 1.5px);
+  opacity: 0.28;
+  background: none;
+}
+.hub-stamp-ink {
+  position: relative;
+}
+@keyframes hub-stamp {
+  0% { opacity: 0; transform: rotate(-5deg) scale(1.35); }
+  14% { opacity: 1; transform: rotate(-5deg) scale(0.97); }
+  22% { transform: rotate(-5deg) scale(1); }
+  82% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(-5deg) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub-stamp { display: none; }
+}
+
+/* HUB timeline: a hairline with a mark per event; the events ahead are drawn hollow. */
+.hub-tl {
+  position: relative;
+}
+.hub-tl::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 5px;
+  width: 1px;
+  background: var(--color-line-strong);
+}

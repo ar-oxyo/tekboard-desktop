@@ -98,9 +98,9 @@ export function CoverArt({ seed, choice, w, h }: { seed: string; choice: CoverCh
 }
 
 /** A project's cover as a block (list rows, the project's header). */
-export function Cover({ seed, value, className }: { seed: string; value: string | null | undefined; className?: string }) {
+export function Cover({ seed, value, className, bare }: { seed: string; value: string | null | undefined; className?: string; /** No frame: the parent draws it. */ bare?: boolean }) {
   return (
-    <span className={`block overflow-hidden rounded-[4px] border border-line ${className ?? ""}`} aria-hidden>
+    <span className={`block overflow-hidden ${bare ? "" : "rounded-sm border border-line"} ${className ?? ""}`} aria-hidden>
       <CoverArt seed={seed} choice={coverOf(value, seed)} w={160} h={100} />
     </span>
   );
