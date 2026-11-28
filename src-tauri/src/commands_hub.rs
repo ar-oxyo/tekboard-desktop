@@ -138,7 +138,7 @@ pub fn hub_file_add(state: State<'_, AppState>, project_id: i64, path: String) -
     Ok(it)
 }
 
-fn kept_file(state: &AppState, item: i64) -> Result<(Item, PathBuf)> {
+pub(crate) fn kept_file(state: &AppState, item: i64) -> Result<(Item, PathBuf)> {
     let it = hub::get_item(&state.conn(), item)?;
     let name = it.path.clone().filter(|n| !n.contains('/') && !n.contains("..")).ok_or_else(|| AppError::new("not_found", "Pas de fichier"))?;
     let path = files_dir(state, it.project_id).join(name);

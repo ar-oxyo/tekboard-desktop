@@ -18,7 +18,7 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 ## État des lots
 - [x] 1a Agenda ICS (`evo/agenda`) : fusionné le 28/11 (migration `cal_feed_*` placée après `progress_pct`)
 - [x] 1b Statuts, progression réelle, fluidité (`evo/daily`) : fusionné le 28/11
-- [ ] 1c Stats et TekShare (`evo/stats-share`)
+- [x] 1c Stats et TekShare (`evo/stats-share`) : fusionné le 28/11
 - [ ] 2 HUB : passe 1 idées et constellation, passe 2 espace projet et pitch (`evo/hub`)
 - [ ] 3 TekSpace (`evo/space`)
 - [ ] 4 Windows (`evo/windows`)
@@ -47,6 +47,7 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
   - Labo et HUB : spinner Suspense ~270 ms même module préchargé (React garde le repli ~300 ms) : préchargement au survol + rendu direct une fois chargé, 10 frames de spinner → 0 ; HUB avait un `lazy` sans `Suspense` propre (retombait sur celui de la racine) : corrigé ;
   - panneau Artix qui plantait à la fermeture (`destroy is not a function`, `scrollIntoView` renvoyé par un effet) : corrigé, même motif dans TekSpace ;
   - sans défaut : changement de mode (fond monotone, aucun flash), menus/Select/pastille de statut (une seule position), changements de page (aucune image vide).
+- 28/11/2026 : Lot 1c terminé sur `evo/stats-share` (Parcours des Stats réorganisé ; feuille TekShare sans sélecteur système sauf pour un fichier de l'ordinateur, carte « Reçu », fichiers HUB envoyés par élément). Appairage, TLS, quarantaine et contrôles d'archive inchangés.
 
 ## Points ouverts
 - 1b : l'ouverture d'Artix fait reflow `<main>` (le panneau est ancré, la mise en page suit la largeur) : voulu, à confirmer.

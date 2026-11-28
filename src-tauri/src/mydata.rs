@@ -459,6 +459,9 @@ pub struct Mark {
     pub mark: Option<f64>,
     pub evaluator: Option<String>,
     pub comment: Option<String>,
+    /// The event part of the title as the site gives it (`Follow-up - 101pong`): the window
+    /// splits the full title into module, kind and name with it.
+    pub event: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -561,7 +564,7 @@ pub fn academic(conn: &Connection, overview: &Overview) -> Academic {
         a.xp_to_next = v["xpToNext"].as_i64();
     }
     if let Ok(v) = cached(conn, "/students/evaluations/marks") {
-        a.marks = v.as_array().into_iter().flatten().filter_map(|m| Some(Mark { date: s(&m["date"]), title: s(&m["activityTitle"]).or_else(|| s(&m["eventTitle"]))?, mark: m["mark"].as_f64(), evaluator: s(&m["evaluator"]), comment: s(&m["comment"]) })).collect();
+        a.marks = v.as_array().into_iter().flatten().filter_map(|m| Some(Mark { date: s(&m["date"]), title: s(&m["activityTitle"]).or_else(|| s(&m["eventTitle"]))?, mark: m["mark"].as_f64(), evaluator: s(&m["evaluator"]), comment: s(&m["comment"]), event: s(&m["eventTitle"]) })).collect();
         a.marks.sort_by(|x, y| y.date.cmp(&x.date));
     }
     match cached(conn, "/students/logtime") {
@@ -777,8 +780,10 @@ mod tests {
         put(&conn, "/students/logtime", 200, r#"[{"date":"2026-09-17","log_time":"PT1H30M","promo_log_time":null},{"date":"2026-09-16","log_time":"PT5365S","promo_log_time":"PT1576.857S"},{"date":"bad"}]"#);
         put(&conn, "/evaluations/validations/graph/me", 200, r#"{"nodes":[{"kind":"project","status":"completed"},{"kind":"project","status":"completed"},{"kind":"skill","status":"available"},{"kind":"skill"}]}"#);
         put(&conn, "/units/instances/projects/2/test-results", 200, r#"{"results":[{"properties":{"date":"2026-11-10T12:21:47Z"},"achievementSummary":{"passed":20,"total":24},"codingStyle":{"value":{"major":1,"minor":2}}}]}"#);
+        put(&conn, "/students/evaluations/marks", 200, r#"[{"date":"2026-11-02T10:00:00Z","activityTitle":"G1 - Mathematics - Follow-up - 101pong","eventTitle":"Follow-up - 101pong","mark":14.5,"type":"mark"},{"date":"2026-11-16T10:00:00Z","eventTitle":"MCQ"}]"#);
         let o = myview::overview_at(&conn, &[], now());
         let a = academic(&conn, &o);
+        assert_eq!(a.marks.iter().map(|m| (m.title.as_str(), m.event.as_deref(), m.mark)).collect::<Vec<_>>(), vec![("MCQ", Some("MCQ"), None), ("G1 - Mathematics - Follow-up - 101pong", Some("Follow-up - 101pong"), Some(14.5))], "newest first, with the event part kept");
         assert_eq!((a.credits_acquired, a.credits_total, a.semester), (Some(3), Some(5), Some(1)));
         assert_eq!((a.units[0].validated, a.units[0].total, a.units[0].outcomes.len()), (1, 4, 2));
         assert_eq!(a.units[0].outcomes[0], Outcome { title: "Solve".into(), validated: true, mandatory: true, points: Some(3.0), total: Some(4.0) });

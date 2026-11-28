@@ -53,6 +53,8 @@ pub enum Resource {
     Note { title: String, text: String },
     Board { id: String },
     Config {},
+    /// A file kept with a HUB project: its path is found here, never taken from the window.
+    HubFile { item: i64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -144,7 +146,18 @@ pub fn build(state: &AppState, r: &Resource) -> Result<Built> {
         }
         Ok(c)
     };
+    // A HUB file is sent like any other file, with the same checks, from the path the HUB keeps.
+    let hub_file;
+    let r = match r {
+        Resource::HubFile { item } => {
+            let (_, path) = crate::commands_hub::kept_file(state, *item)?;
+            hub_file = Resource::File { path: path.to_string_lossy().into_owned() };
+            &hub_file
+        }
+        _ => r,
+    };
     let mut b = match r {
+        Resource::HubFile { .. } => return Err(AppError::new("not_found", "Pas de fichier")),
         Resource::File { path } => {
             let p = real(path)?;
             let meta = std::fs::metadata(&p)?;
@@ -856,6 +869,31 @@ mod tests {
         until("limit", || status(&a, &last) == "declined").await;
         a.svc.stop().await;
         b.svc.stop().await;
+    }
+
+    #[test]
+    fn a_hub_file_is_found_by_its_item_and_checked_like_any_file() {
+        let a = node("A");
+        {
+            let conn = a.state.conn();
+            conn.execute("INSERT INTO hub_projects (id, name, created_at, updated_at) VALUES (1, 'p', 0, 0)", []).unwrap();
+            conn.execute("INSERT INTO hub_items (id, project_id, kind, title, path, created_at) VALUES (5, 1, 'file', 'Plan', 'plan.pdf', 0), (6, 1, 'file', 'Ruse', '../secret', 0)", []).unwrap();
+        }
+        let dir = a.state.data_dir.join("hub").join("1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plan.pdf"), b"%PDF").unwrap();
+        // Unknown item, or a stored name that leaves the folder: nothing is read.
+        assert_eq!(build(&a.state, &Resource::HubFile { item: 99 }).err().map(|e| e.code()), Some("not_found"));
+        assert_eq!(build(&a.state, &Resource::HubFile { item: 6 }).err().map(|e| e.code()), Some("not_found"));
+        // The kept file goes through the checks of a chosen file: here the test folder is
+        // outside the home folder, so it is refused like any file from there would be.
+        let home_ok = std::env::var_os("HOME").is_some_and(|h| dir.starts_with(h));
+        let r = build(&a.state, &Resource::HubFile { item: 5 });
+        if home_ok {
+            assert_eq!(r.unwrap().manifest.kind, "file");
+        } else {
+            assert_eq!(r.err().map(|e| e.code()), Some("outside_home"));
+        }
     }
 
     #[test]

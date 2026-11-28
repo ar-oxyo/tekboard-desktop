@@ -6,6 +6,7 @@ import { mouliReport, mouliSuite } from "./mouliFixture";
 import { compareJob, drafts } from "./playgroundFixture";
 import { boards } from "./boardsFixture";
 import { calFixtures, isFeedOn } from "./calFixture";
+import { extraPeers, shareFixtures } from "./shareFixture";
 
 type Fixture = unknown | ((args: Record<string, unknown>, params: URLSearchParams) => unknown);
 
@@ -234,7 +235,26 @@ const academic = {
   units: unitTitles.map((title, i) => ({ title, grade: i < 6 ? ["A", "B", "C", "B", "Acquis", "A"][i] : i < 10 ? "in progress" : null, credits: [8, 6, 5, 6, 4, 3, 2, 2, 3, 4, 3, 4, 4, 3][i], validated: [5, 4, 3, 4, 3, 2, 1, 1, 0, 2, 1, 0, 0, 1][i], total: [5, 5, 4, 5, 3, 3, 2, 2, 2, 4, 3, 3, 3, 2][i], countsInGpa: true, alert: null, outcomes: [{ title: "Écrire un Makefile propre", validated: true, mandatory: true, points: 4, total: 4 }, { title: "Gérer la mémoire sans fuite", validated: i % 2 === 0, mandatory: false, points: i % 2 === 0 ? 3 : 1, total: 3 }] })),
   competencies: ["Développement", "Système", "Algorithmique", "Communication"].map((name, i) => ({ name, available: [24, 12, 10, 8][i], secure: [14, 6, 4, 4][i], reachable: [6, 3, 4, 2][i], alert: null })),
   exams: [{ label: "Examen C · semaine 6", best: 12, required: 10, max: 20 }, { label: "Examen Shell", best: 7, required: 10, max: 20 }],
-  marks: ["Bootstrap my_ls", "my_ls", "Bootstrap secured", "mysudo", "cuddle", "mytop", "Organized", "Lem-in"].map((title, i) => ({ date: day(-i * 6), title, mark: [17, 14, 20, 12, 15, 9, 13, 16][i], evaluator: null, comment: null })),
+  // Titles written the way MY Epitech writes them: "<code> - <module> - <event>".
+  marks: (
+    [
+      ["B2 - Unix Programming", "Defense - mysudo", 12, "Bonne gestion des signaux, tests à étoffer."],
+      ["B2 - Unix Programming", "Follow-up - mysudo", 15, null],
+      ["B2 - Unix Programming", "Defense - my_ls", 14, null],
+      ["B2 - Unix Programming", "Follow-up - Bootstrap my_ls", 17, null],
+      ["B2 - Elementary Programming in C", "Defense - secured", 20, null],
+      ["B2 - Elementary Programming in C", "Follow-up - Bootstrap secured", 16, null],
+      ["B2 - Elementary Programming in C", "Exam - Attempt 1/2", 9, null],
+      ["B2 - Elementary Programming in C", "Exam - Attempt 2/2", 13, null],
+      ["B2 - Mathematics", "Follow-up - 102architect", null, null],
+      ["B2 - Mathematics", "Follow-up - 101pong", 11, null],
+      ["B2 - Mathematics", "Review - 103cipher", 16, null],
+      ["B2 - Graphical Programming", "Defense - my_hunter", 13, "Jeu fluide."],
+      ["B2 - Graphical Programming", "Follow-up - my_radar", 10, null],
+      ["B2 - Professional Communication", "MCQ", 18, null],
+      ["B2 - English", "TEPitech", 735, null],
+    ] as const
+  ).map(([prefix, event, mark, comment], i) => ({ date: day(-2 - i * 4), title: `${prefix} - ${event}`, event, mark, evaluator: i % 3 === 0 ? "Léa Martin" : null, comment })),
   logtime: Array.from({ length: 30 }, (_, i) => ({ date: day(i - 29), mine: [0, 6, 7, 5, 8, 2, 0][i % 7] * 3600, promo: 5 * 3600 })),
   tests: [{ project: "secured", module: "B-CPE-200", date: new Date((now - 7200) * 1000).toISOString(), passed: 42, total: 50, runs: 3, styleMajor: 0, styleMinor: 2 }, { project: "mysudo", module: "B-PSU-200", date: null, passed: 18, total: 24, runs: 1, styleMajor: 1, styleMinor: 4 }],
   graph: [],
@@ -263,6 +283,7 @@ const connect = {
   peers: [
     { fp: "f00dbabe00112233", short: "f00d-babe", profile: { nick: "Léo", avatar: "owl", status: "available" }, online: true, discovered: true, trusted: true, blocked: false, addr: "192.168.1.31:47310", app: "0.9.0", since: now - 20 * D, lastSeen: now - 60 },
     { fp: "c0ffee0044556677", short: "c0ff-ee00", profile: { nick: "Inès", avatar: "cat", status: "coding" }, online: false, discovered: false, trusted: true, blocked: false, addr: null, app: "0.8.0", since: now - 40 * D, lastSeen: now - 2 * D },
+    ...extraPeers,
   ],
   requests: [],
   problems: [],
@@ -331,6 +352,7 @@ function withFeed(a: typeof agenda, p: URLSearchParams): typeof agenda {
 
 export const fixtures: Record<string, Fixture> = {
   ...calFixtures,
+  ...(shareFixtures as Record<string, Fixture>),
   my_overview: { syncedAt: now - 40 * 60, account: "camille.martin@epitech.eu", projects: [], creditsAcquired: 12, creditsTotal: 60, blocks: [], exams: [] },
   my_logtime: logtime,
   my_skill_tree: skillTree,

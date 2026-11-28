@@ -19,7 +19,7 @@ Where things are (keep these as the single source; this file doesn't repeat them
 - Every UI string goes through `t("French text")`, and its English goes in `src/locales/en.ts`. Tests are "test/tester", never "vérifier".
 
 ## Seeing a screen without Tauri
-`npx vite --port 1420` serves the UI with the dev-only fake backend in `src/dev/` (never in production builds). URL parameters: `?page=projects&mode=light&theme=aurora&sheet=<path>&open=artix|inbox|palette|shortcuts&stab=design&empty=1&fail=cmd`. For captures, use Playwright WebKit (close to the app's WebKitGTK), installed outside the repository. An object command without a fixture answers "Pas de donnée de démonstration…": add one to `src/dev/fixtures.ts`.
+`npx vite --port 1420` serves the UI with the dev-only fake backend in `src/dev/` (never in production builds). URL parameters: `?page=projects&mode=light&theme=aurora&sheet=<path>&open=artix|inbox|palette|shortcuts|share|share-note|received&stab=design&empty=1&fail=cmd`. For captures, use Playwright WebKit (close to the app's WebKitGTK), installed outside the repository. An object command without a fixture answers "Pas de donnée de démonstration…": add one to `src/dev/fixtures.ts`.
 
 ## Definition of done
 Follow `task_completion` (typecheck, `npm test`, and build when imports change). For UI changes, add: look at the screen in both modes, run the detector, and check that no English string is left without an `en.ts` entry. Commit in French (`Domaine : ce qui change`), with no co-author line. Never push or release without an explicit request.

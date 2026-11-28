@@ -412,7 +412,7 @@ function TablePanel({ space, meFp, def, state, dndInFocus, setDndInFocus }: { sp
             </>
           )}
           <MenuItem icon={<Star className="size-4" />} onSelect={() => setFav(fav === def.id ? null : def.id)}>{fav === def.id ? t("Ne plus en faire ma table favorite") : t("En faire ma table favorite")}</MenuItem>
-          <MenuItem icon={<Share2 className="size-4" />} disabled={others.length === 0} onSelect={() => { const text = window.prompt(t("Note à partager avec la table")); if (text?.trim()) useUi.getState().openShare({ kind: "note", title: text.trim().split("\n")[0].slice(0, 60), text }, others.map((p) => p.fp)); }}>{t("Partager une note avec la table…")}</MenuItem>
+          <MenuItem icon={<Share2 className="size-4" />} disabled={others.length === 0} onSelect={() => useUi.getState().openSharePicker("note", others.map((p) => p.fp))}>{t("Partager une note avec la table…")}</MenuItem>
           <MenuItem icon={<Send className="size-4" />} disabled={!live?.link || others.length === 0} onSelect={() => void Promise.all(others.filter((p) => sameSpace.has(p.fp)).map((p) => api.liveInvite(p.fp))).then(() => toast({ kind: "ok", title: t("Session TekLive proposée à la table") }), (e) => toast({ kind: "error", title: "TekLive", detail: asAppError(e).message }))}>{t("Inviter la table dans ma session TekLive")}</MenuItem>
           <MenuItem onSelect={() => send({ t: "space.stand", space: space.id })}>{t("Se lever")}</MenuItem>
         </Menu>
