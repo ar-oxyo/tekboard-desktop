@@ -71,6 +71,7 @@ pub mod templates;
 pub mod testing;
 pub mod teklive;
 pub mod testrepo;
+pub mod textpdf;
 pub mod toolenv;
 pub mod updates;
 pub mod workspace;
@@ -380,6 +381,9 @@ pub fn run() {
             commands_hub::hub_open_link,
             commands_hub::hub_repo,
             commands_hub::hub_export,
+            commands_hub::hub_export_pdf,
+            commands_hub::hub_open_innovation,
+            commands_hub::hub_structure,
             commands_hub::hub_snapshot,
             commands_hub::hub_member_role,
             commands_hub::hub_import,
@@ -440,6 +444,8 @@ pub fn run() {
             desktop::desktop_status,
             desktop::desktop_apply,
             commands_plan::plan_task_delete,
+            commands_plan::plan_task_dep_add,
+            commands_plan::plan_task_dep_remove,
             commands_plan::plan_event_save,
             commands_plan::plan_event_delete,
             commands_plan::plan_project_set,

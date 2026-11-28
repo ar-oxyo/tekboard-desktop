@@ -26,6 +26,17 @@ pub fn plan_task_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
     planner::delete_task(&state.conn(), id)
 }
 
+/// Makes a task wait for another one (refused when it would make a loop).
+#[tauri::command(async)]
+pub fn plan_task_dep_add(state: State<'_, AppState>, task: i64, on: i64) -> Result<Vec<planner::TaskDep>> {
+    planner::add_dep(&state.conn(), task, on)
+}
+
+#[tauri::command(async)]
+pub fn plan_task_dep_remove(state: State<'_, AppState>, task: i64, on: i64) -> Result<Vec<planner::TaskDep>> {
+    planner::remove_dep(&state.conn(), task, on)
+}
+
 #[tauri::command(async)]
 pub fn plan_event_save(state: State<'_, AppState>, event: PlanEvent) -> Result<PlanEvent> {
     planner::save_event(&state.conn(), &event, now())

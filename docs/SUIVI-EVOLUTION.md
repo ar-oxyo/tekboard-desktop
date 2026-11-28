@@ -19,7 +19,7 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 - [x] 1a Agenda ICS (`evo/agenda`) : fusionné le 28/11 (migration `cal_feed_*` placée après `progress_pct`)
 - [x] 1b Statuts, progression réelle, fluidité (`evo/daily`) : fusionné le 28/11
 - [x] 1c Stats et TekShare (`evo/stats-share`) : fusionné le 28/11
-- [ ] 2 HUB : passe 1 idées et constellation **fusionnée le 28/11** (migration `hub_*` placée après `cal_feed_*`), passe 2 espace projet et pitch à faire
+- [ ] 2 HUB : passe 1 idées et constellation **fusionnée le 28/11** (migration `hub_*` placée après `cal_feed_*`) ; passe 2 espace projet, portfolio, tableaux, Pitch Studio **faite sur `evo/hub`**, à fusionner (migration `task_deps` / `hub_items.done_at` / étapes renommées, en fin de liste après `hub_*`)
 - [ ] 3 TekSpace (`evo/space`)
 - [x] 4 Windows (`evo/windows`) : fusionné le 28/11 ; CI Windows jamais lancée (push d'evolution sur accord), rien n'a encore tourné sur un vrai Windows (checklist dans `docs/WINDOWS.md`)
 - [ ] 5 Alpha MY en écriture (`alpha/my-write-access`)
@@ -34,6 +34,21 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 - Windows : pas de bac à sable, donc agents, moulinette, Playground et Arena désactivés (jamais sans isolation) ; IPC d'Artix en tube nommé ; données dans `%APPDATA%\dev.tekboard.app` (identifiant Tauri, pas `%APPDATA%\TekBoard` comme écrit dans le plan) ; `cargo test` complet sous Windows informatif tant que la liste d'échecs n'est pas traitée.
 - Artix (polish après Windows) : fenêtre large, le panneau reste ancré et pousse la page (lire et parler à Artix en même temps), avec une transition de largeur courte au lieu d'un saut, coupée si les animations le sont ; fenêtre étroite, il passe par-dessus le contenu, sans reflow.
 - Constellation : disposition par force maison, déterministe et sans dépendance (pas `d3-force`), pour une carte identique à chaque ouverture. La passe 2 règle le chevauchement des libellés : anticollision, troncature avec infobulle, libellés masqués aux faibles zooms sauf pour le nœud survolé ou choisi.
+
+- HUB passe 2 (choix d'ergonomie délégués) :
+  - Projets du HUB = portfolio de couvertures (cartes 16:10, plus avancés d'abord), étagère « Portfolio » pour les terminés, archives repliées ; le mode allégé garde des lignes.
+  - Couverture : clic sur la vignette à côté du nom, sélecteur en place (4 motifs, 5 paires d'encres, « Par défaut »), pas de modale.
+  - Maturité : 8 étapes cliquables dans n'importe quel ordre (Archivé reste dans le menu) ; chaque changement est daté pour la frise.
+  - Création progressive : une seule carte « À préciser » à la fois, « Plus tard » passe à la suivante (rien n'est obligatoire) ; temps et crédits se remplissent dans la carte ; membres, échéances, dépôt, ressources ouvrent l'onglet concerné.
+  - « Structurer avec Artix » : job dédié avec propositions champ par champ (Garder / Laisser), au lieu d'un message dans le panneau.
+  - ADN du projet en trois phrases (Ambition, Public, Valeurs) en Inter : Archivo reste réservé au nom du projet (règle Narrow Voice).
+  - Frise : verticale, un filet et une marque par événement (pleine = étape ou jalon atteint, anneau = décision ou fichier, anneau pâle = jalon à venir) ; pas de frise horizontale qui déborde.
+  - Tâches : arbre tâche → sous-tâches dépliable, priorité et dépendances dans un seul menu par tâche, « attend n tâches » avec cadenas ; le menu ne propose jamais une dépendance qui ferait une boucle (Rust la refuse de toute façon).
+  - Tableaux : grille des tableaux du projet, « Nouveau tableau » avec gabarits (Vide, Brainstorming, Architecture, Design, Parcours utilisateur, Roadmap, Pitch) dessinés par `boardSpec` ; ordre par « Avancer / Reculer » (pas de glisser-déposer) ; renommage en place.
+  - Pitch Studio : « Répéter » est le seul bouton encre de l'écran ; pitch 30 s compté en direct (150 mots/min) avec sa place sur une piste 0–45 s ; répétition en modale ancrée en haut (chrono, prompteur qui suit le rythme, Espace).
+  - Tampon de célébration en encre seule (ni bleu ni orange), jamais affiché si les animations sont coupées.
+  - Intranet Innovation : étudié (SPA « Epitech Intranet Innovation » derrière la connexion Microsoft, pages `/project/<id>`, jetons d'API réservés aux administrateurs, aucune API étudiante) → lien collé + checklist + export, aucune synchro.
+  - Constellation : libellés placés sans chevauchement en pixels écran (survolé et choisi d'abord, puis projets, puis idées par maturité), coupés à 24 caractères avec le titre complet en infobulle, masqués au zoom lointain sauf survol ou choix ; force maison conservée.
 
 ## Journal
 - 27/11/2026 : worktrees et garde-fou en place.
@@ -55,7 +70,12 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 - 28/11/2026 : Lot 4 sur `evo/windows` : `platform.rs` (dossier perso, permissions, arbre de processus, ouverture de liens, aléa, fichiers temporaires, WSL), bac à sable refusé sous Windows, IPC en tube nommé, toolenv avec PATHEXT, Doctor « Nécessite WSL/Linux », NSIS par utilisateur + mise à jour `nsis`, `tauri.ps1`, CI ubuntu + windows-latest, release avec job windows et brouillon commun, `docs/WINDOWS.md`. Vérifié : `cargo check --target x86_64-pc-windows-gnu --all-targets` 0 erreur 0 avertissement (47 erreurs avant ; dépendances C remplacées par un faux compilateur, donc Rust seul, rien de lié ni exécuté) ; Linux : typecheck, vitest 230/230, `test:rust` 422 passés 0 échec, build OK, `missing-en` 0. Rien n'a tourné sous Windows.
 - 28/11/2026 : Artix sur `evo/artix` : panneau ancré dès 1280 px de fenêtre (largeur animée 200 ms, contenu à largeur fixe), en surimpression au bord en dessous (sans reflow de <main>, Échap ferme, le focus revient au déclencheur). Mesure WebKit : <main> sautait en 1 image (1276 → 876 px) ; il glisse maintenant sur plusieurs images, sans aucun changement à 1000 px. Coupé par le réglage d'animations, `prefers-reduced-motion` et le mode allégé. Typecheck, vitest 230/230, build, `missing-en` 0.
 
+- 28/11/2026 : Lot 2 passe 2 sur `evo/hub` : maturité étendue (migration prep→concept, testing→final, `hub::stage_of` pour les copies d'un TekBoard 1.2), frise (items `stage`, `done_at` des jalons), champs ADN/pitch 30 s/valeur/résultats/lien Innovation, job Artix `hub-structure`, PDF du dossier sans dépendance (`textpdf.rs`), dépendances de tâches (`task_deps`, cycles refusés), espace projet (HubDetail/HubWork/HubBoards/PitchStudio), portfolio, `HubTransport`, libellés de la constellation. Vérifié : typecheck, vitest 242/242, `test:rust` 432 passés 0 échec (1 ignoré), build OK, `missing-en` 0, captures WebKit clair/sombre/allégé (constellation et Plan en allégé sombre compris).
+
 ## Points ouverts
+- 2 : à la fusion, la migration HUB passe 2 reste après celle des idées (`hub_*`) ; une copie partagée par un TekBoard 1.2 reçoit `concept`/`final`… qu'elle lit comme `idea` (l'ancien client filtre les étapes inconnues) : sans perte côté propriétaire.
+- 2 : le PDF du dossier n'utilise que les polices de base (WinAnsi) : un caractère hors Latin-1 devient « ? ». Les gabarits de tableaux sont posés à la première ouverture du tableau vide (pas de rendu de miniature avant).
+- 2 : l'éditeur reçoit les propositions d'un contributeur par Connect (jalons, liens, journal) ; tâches, sous-tâches et dépendances restent locales au planning de chacun.
 - 4 : premier run de la CI Windows à lancer (push d'evolution, accord requis) ; l'étape `cargo test` complète y est informative, ses échecs sont à traiter avant de la rendre bloquante.
 - 4 : checklist manuelle de `docs/WINDOWS.md` sur un vrai PC ; installateur non signé Authenticode (SmartScreen) : à décider.
 - 1b : l'ouverture d'Artix fait reflow `<main>` (le panneau est ancré, la mise en page suit la largeur) : voulu, à confirmer.

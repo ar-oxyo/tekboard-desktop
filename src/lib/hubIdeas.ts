@@ -412,3 +412,72 @@ export function planOf(s: Scene, groups: Array<{ id: number; name: string }>): A
   }
   return out;
 }
+
+// ───────────────────────────── labels ─────────────────────────────
+
+/** A label is at most this many characters on the map; the full title is its tooltip. */
+export const LABEL_CHARS = 24;
+export const shortLabel = (s: string) => (s.length > LABEL_CHARS ? `${s.slice(0, LABEL_CHARS - 1).trimEnd()}…` : s);
+
+export interface LabelPlace {
+  text: string;
+  /** Under the mark (the default) or above it, when below is taken. */
+  side: "below" | "above";
+  /** The second line (category or kind) fits too. */
+  sub: boolean;
+}
+
+/** Approximate width of a 12 px label, in screen pixels (Inter: about 0.56 em per character). */
+const labelWidth = (s: string) => s.length * 6.7 + 6;
+
+/**
+ * Which labels the constellation prints, and where, so that none overlaps another: computed in
+ * screen pixels (labels keep their size at any zoom). The hovered and chosen nodes come first
+ * and are always shown; then projects, then ideas by how far they are worked on, then the rest.
+ * A label that fits neither under nor above its mark is left out (its node keeps its tooltip).
+ * Far out (`lod` "far"), only the hovered and chosen nodes keep a label.
+ */
+export function placeLabels(nodes: SceneNode[], pos: Map<string, Point>, k: number, radius: (n: SceneNode) => number, keep: ReadonlySet<string>, lod: "far" | "mid" | "near"): Map<string, LabelPlace> {
+  const rank = (n: SceneNode) => (keep.has(n.key) ? 0 : n.type === "project" ? 1 : n.maturity === "solid" ? 2 : n.maturity === "explored" ? 3 : n.type === "idea" ? 4 : 5);
+  const order = nodes.filter((n) => pos.has(n.key) && (lod !== "far" || keep.has(n.key))).sort((a, b) => rank(a) - rank(b) || a.key.localeCompare(b.key));
+  const taken: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+  // Marks are obstacles too: a label never covers another node.
+  for (const n of nodes) {
+    const p = pos.get(n.key);
+    if (!p) continue;
+    const r = radius(n) * k;
+    taken.push({ x0: p.x * k - r, y0: p.y * k - r, x1: p.x * k + r, y1: p.y * k + r });
+  }
+  const free = (b: { x0: number; y0: number; x1: number; y1: number }) => taken.every((o) => b.x1 <= o.x0 || b.x0 >= o.x1 || b.y1 <= o.y0 || b.y0 >= o.y1);
+  const out = new Map<string, LabelPlace>();
+  for (const n of order) {
+    const p = pos.get(n.key)!;
+    const text = shortLabel(n.label);
+    const w = labelWidth(text);
+    const r = radius(n) * k;
+    const cx = p.x * k;
+    const cy = p.y * k;
+    const wantSub = lod === "near";
+    const box = (side: "below" | "above", sub: boolean) => {
+      const h = sub ? 30 : 16;
+      return side === "below" ? { x0: cx - w / 2, y0: cy + r + 2, x1: cx + w / 2, y1: cy + r + 2 + h } : { x0: cx - w / 2, y0: cy - r - 2 - 16, x1: cx + w / 2, y1: cy - r - 2 };
+    };
+    const forced = keep.has(n.key);
+    const tries: Array<["below" | "above", boolean]> = wantSub ? [["below", true], ["below", false], ["above", false]] : [["below", false], ["above", false]];
+    let placed: LabelPlace | null = null;
+    for (const [side, sub] of tries) {
+      const b = box(side, sub);
+      if (free(b)) {
+        taken.push(b);
+        placed = { text, side, sub };
+        break;
+      }
+    }
+    if (!placed && forced) {
+      taken.push(box("below", false));
+      placed = { text, side: "below", sub: false };
+    }
+    if (placed) out.set(n.key, placed);
+  }
+  return out;
+}

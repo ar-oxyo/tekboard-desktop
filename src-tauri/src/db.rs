@@ -520,6 +520,19 @@ const MIGRATIONS: &[&str] = &[
         y REAL NOT NULL,
         PRIMARY KEY (kind, id)
      );",
+    // HUB, pass 2: the wider maturity scale (1.2's `prep` is now `concept`, `testing` is
+    // `final`), the date a milestone was reached (the project's timeline), and dependencies
+    // between planning tasks (cycles are refused by `planner::add_dep`).
+    "UPDATE hub_projects SET stage = 'concept' WHERE stage = 'prep';
+     UPDATE hub_projects SET stage = 'final' WHERE stage = 'testing';
+     ALTER TABLE hub_items ADD COLUMN done_at INTEGER;
+     CREATE TABLE task_deps (
+        task_id INTEGER NOT NULL,
+        depends_on INTEGER NOT NULL,
+        PRIMARY KEY (task_id, depends_on),
+        CHECK (task_id <> depends_on)
+     );
+     CREATE INDEX task_deps_on ON task_deps (depends_on);",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -998,6 +1011,27 @@ mod tests {
         assert_eq!((kind.as_str(), maturity.as_str(), category.as_str()), ("idea", "raw", "idea"));
         conn.execute("INSERT INTO hub_links (a_kind, a_id, b_kind, b_id, created_at) VALUES ('idea', '1', 'project', '1', 1)", []).unwrap();
         assert!(conn.execute("INSERT INTO hub_links (a_kind, a_id, b_kind, b_id, created_at) VALUES ('idea', '1', 'project', '1', 2)", []).is_err(), "a link exists once");
+    }
+
+    #[test]
+    fn hub_maturity_migration_renames_old_stages_and_adds_task_dependencies() {
+        // A database just before this migration, with projects at 1.2's stages.
+        let conn = Connection::open_in_memory().unwrap();
+        let at = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE task_deps")).unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(at) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        for (name, stage) in [("A", "prep"), ("B", "testing"), ("C", "dev")] {
+            conn.execute("INSERT INTO hub_projects (name, stage, created_at, updated_at) VALUES (?1, ?2, 1, 1)", [name, stage]).unwrap();
+        }
+        migrate(&conn).unwrap();
+        let stages: Vec<String> = conn.prepare("SELECT stage FROM hub_projects ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(stages, ["concept", "final", "dev"]);
+        conn.execute("INSERT INTO hub_items (project_id, kind, title, created_at, done_at) VALUES (1, 'milestone', 'M', 1, 2)", []).unwrap();
+        conn.execute("INSERT INTO task_deps (task_id, depends_on) VALUES (1, 2)", []).unwrap();
+        assert!(conn.execute("INSERT INTO task_deps (task_id, depends_on) VALUES (1, 2)", []).is_err(), "a dependency exists once");
+        assert!(conn.execute("INSERT INTO task_deps (task_id, depends_on) VALUES (3, 3)", []).is_err(), "never on itself");
     }
 
     #[test]

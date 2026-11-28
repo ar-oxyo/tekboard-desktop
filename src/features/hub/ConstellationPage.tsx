@@ -13,7 +13,7 @@ import { Button, cn, EmptyState, ErrorNote, IconButton, Input, Notice, PageHeade
 import { api, asAppError, type IdeaCategory, type LinkSuggestion, type NodePlace } from "../../lib/api";
 import { between, boundsOf, centreOn, fitBox, mapWheel, toWorld, visibleBox, zoomAt, type View } from "../../lib/camera";
 import { usePref } from "../../lib/hooks";
-import { CATEGORIES, categoryLabel, envelopePath, inRect, isFiltering, layout, nearestInDirection, NO_FILTERS, NODE_TYPES, planOf, scene as sceneOf, shownBy, typeLabel, type Filters, type NodeType, type Point, type Scene, type SceneNode } from "../../lib/hubIdeas";
+import { CATEGORIES, categoryLabel, envelopePath, inRect, isFiltering, layout, nearestInDirection, NO_FILTERS, NODE_TYPES, placeLabels, planOf, scene as sceneOf, shownBy, typeLabel, type Filters, type NodeType, type Point, type Scene, type SceneNode } from "../../lib/hubIdeas";
 import { t } from "../../lib/i18n";
 import { useJob } from "../../lib/jobs";
 import { useUi } from "../../lib/store";
@@ -214,6 +214,7 @@ function MapView({ scene, pos: laid, groups, selected, setSelected, filters, set
   /** "L": the next node chosen is linked to this one. */
   const [linking, setLinking] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
   const [writing, setWriting] = useState<Point | null>(null);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const known = useRef<Set<string> | null>(null);
@@ -451,6 +452,12 @@ function MapView({ scene, pos: laid, groups, selected, setSelected, filters, set
   }
 
   const lod = view.k < 0.42 ? "far" : view.k < 0.75 ? "mid" : "near";
+  // Labels never overlap: placed in screen pixels, chosen and hovered nodes first (lib/hubIdeas.ts).
+  const kq = Math.round(view.k * 50) / 50;
+  const labels = useMemo(() => {
+    const keep = new Set([...selected, ...(hover ? [hover] : []), ...(focus ? [focus] : [])]);
+    return placeLabels(scene.nodes.filter((n) => shown.has(n.key)), pos, kq, (n) => NODE_R[n.type], keep, lod);
+  }, [scene, shown, pos, kq, selected, hover, focus, lod]);
   const single = selected.length === 1 ? selected[0] : null;
   const touching = (e: { a: string; b: string }) => sel.has(e.a) || sel.has(e.b);
   const linkingNode = linking ? scene.byKey.get(linking) : null;
@@ -517,19 +524,25 @@ function MapView({ scene, pos: laid, groups, selected, setSelected, filters, set
             if (!p) return null;
             const r = NODE_R[n.type];
             const on = sel.has(n.key);
+            const lbl = labels.get(n.key);
             return (
-              <g key={n.key} transform={`translate(${p.x} ${p.y})`} className={cn("cst-node", !shown.has(n.key) && "is-dim")} onPointerDown={(e) => downNode(e, n.key)}>
+              <g key={n.key} transform={`translate(${p.x} ${p.y})`} className={cn("cst-node", !shown.has(n.key) && "is-dim")} onPointerDown={(e) => downNode(e, n.key)} onPointerEnter={() => setHover(n.key)} onPointerLeave={() => setHover((h) => (h === n.key ? null : h))}>
+                <title>{n.label}</title>
                 <g className={cn(fresh.has(n.key) && "cst-new")}>
                   <NodeMark type={n.type} maturity={n.maturity} seed={n.key} cover={n.cover} became={!!n.became} />
                 </g>
                 {on && <circle r={r + 5} className="cst-ring" />}
                 {focus === n.key && <circle r={r + 9} className="cst-focus" />}
-                <text y={n.type === "project" ? r : r} dy="1.35em" textAnchor="middle" className={cn("cst-label", (n.type === "project" || on) && "cst-keep")}>
-                  {n.label.length > 30 ? `${n.label.slice(0, 28)}…` : n.label}
-                </text>
-                <text y={r} dy="2.75em" textAnchor="middle" className="cst-sub">
-                  {n.type === "idea" && n.category ? categoryLabel(n.category) : typeLabel(n.type)}
-                </text>
+                {lbl && (
+                  <text y={lbl.side === "below" ? r : -r} dy={lbl.side === "below" ? "1.35em" : "-0.6em"} textAnchor="middle" className="cst-label cst-keep">
+                    {lbl.text}
+                  </text>
+                )}
+                {lbl?.sub && (
+                  <text y={r} dy="2.75em" textAnchor="middle" className="cst-sub">
+                    {n.type === "idea" && n.category ? categoryLabel(n.category) : typeLabel(n.type)}
+                  </text>
+                )}
               </g>
             );
           })}
