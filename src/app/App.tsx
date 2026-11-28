@@ -48,7 +48,7 @@ import { PromptsPage } from "../features/prompts/PromptsPage";
 import { TestingPage } from "../features/testing/TestingPage";
 import { PackageDialog } from "../features/tools/PackageDialog";
 import { ReadmeDialog } from "../features/tools/ReadmeDialog";
-import { remember, entryOf, isDevPage, SECTIONS, sectionOf } from "./sections";
+import { remember, entryOf, isDevPage, sectionForKey, sectionOf } from "./sections";
 import { goBack, goForward } from "./history";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { SectionTabs, Sidebar } from "./Sidebar";
@@ -64,6 +64,9 @@ const BoardsPage = lazy(() => import("../features/whiteboard/BoardsPage"));
 // TekSpace loads only when opened: nothing of it runs or draws before.
 const SpacePage = lazy(() => import("../features/space/SpacePage"));
 const HubPage = lazy(() => import("../features/hub/HubPage"));
+// HUB's ideas and constellation load the first time HUB is opened.
+const IdeasPage = lazy(() => import("../features/hub/IdeasPage"));
+const ConstellationPage = lazy(() => import("../features/hub/ConstellationPage"));
 
 const UPDATE_KEY = "tekboard.update.lastCheck";
 
@@ -104,7 +107,7 @@ export function navigateTo(page: string, project: string | null, tab: string | n
     if (tab === "libraries") return ui.openLibrary(project);
     return ui.openSheet(project);
   }
-  const map: Record<string, Page> = { today: "overview", projects: "projects", planning: "agenda", school: "logtime", stats: "analytics", lab: "playground", connect: "connect", resources: "templates", settings: "settings" };
+  const map: Record<string, Page> = { today: "overview", projects: "projects", hub: "ideas", planning: "agenda", school: "logtime", stats: "analytics", lab: "playground", connect: "connect", resources: "templates", settings: "settings" };
   ui.setPage(map[page] ?? "overview");
 }
 
@@ -315,9 +318,11 @@ export function App() {
       } else if (key === "n" && !e.shiftKey) {
         e.preventDefault();
         openLauncher({ mode: "new" });
-      } else if (/^[1-9]$/.test(key)) {
+      } else if (/^[1-9,]$/.test(key)) {
+        const section = sectionForKey(key);
+        if (!section) return;
         e.preventDefault();
-        setPage(entryOf(SECTIONS[Number(key) - 1]));
+        setPage(entryOf(section));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -408,6 +413,14 @@ export function App() {
     );
   }
 
+  const pageBar = (className: string) => (
+    <div className={className}>
+      <h1 className="display title-gradient shrink-0 text-xl font-(--title-weight) tracking-[-0.01em]">{sectionOf(page).label}</h1>
+      <SectionTabs />
+      <div ref={setBarSlot} className="flex min-w-0 flex-1 items-center justify-end gap-3" />
+    </div>
+  );
+
   return (
     <div className="flex h-full">
       <div className="app-bg" aria-hidden />
@@ -417,18 +430,28 @@ export function App() {
           <div key={page} className="anim-rise h-full">
             <PlanningPage />
           </div>
+        ) : page === "constellation" ? (
+          // The constellation fills the screen under the page bar: nothing here scrolls, the
+          // wheel belongs to the map.
+          <div key={page} className="anim-rise flex h-full flex-col overflow-hidden">
+            {pageBar("mx-auto flex min-h-9 w-full max-w-[1360px] shrink-0 items-center gap-4 px-10 pt-8 pb-4 @[96rem]:px-14")}
+            <PageBarSlot.Provider value={barSlot ?? "pending"}>
+              <Suspense fallback={<Spinner />}>
+                <ConstellationPage />
+              </Suspense>
+            </PageBarSlot.Provider>
+          </div>
         ) : (
         <div key={page} className="anim-rise mx-auto max-w-[1360px] px-10 pt-8 pb-12 @[96rem]:px-14">
-          {tabbed && (
-            <div className="mb-5 flex min-h-9 items-center gap-4">
-              <h1 className="display title-gradient shrink-0 text-xl font-(--title-weight) tracking-[-0.01em]">{sectionOf(page).label}</h1>
-              <SectionTabs />
-              <div ref={setBarSlot} className="flex min-w-0 flex-1 items-center justify-end gap-3" />
-            </div>
-          )}
+          {tabbed && pageBar("mb-5 flex min-h-9 items-center gap-4")}
           <PageBarSlot.Provider value={tabbed ? (barSlot ?? "pending") : null}>
           {page === "overview" && <OverviewPage />}
           {page === "projects" && <ProjectsPage />}
+          {page === "ideas" && (
+            <Suspense fallback={<Spinner />}>
+              <IdeasPage />
+            </Suspense>
+          )}
           {page === "hub" && <HubPage />}
           {page === "git" && <GitPage />}
           {page === "library" && <LibraryPage />}
