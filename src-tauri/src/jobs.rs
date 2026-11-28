@@ -284,9 +284,7 @@ impl Job {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let temp = |tag: &str| -> Result<std::fs::File> {
             let path = std::env::temp_dir().join(format!("tekboard-job-{}-{}-{tag}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
-            let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
-            let _ = std::fs::remove_file(&path);
-            Ok(file)
+            Ok(crate::platform::scratch_file(&path)?)
         };
         let out_file = temp("out")?;
         let err_file = if split_streams { Some(temp("err")?) } else { None };

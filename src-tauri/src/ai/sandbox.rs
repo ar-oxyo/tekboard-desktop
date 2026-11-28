@@ -261,8 +261,7 @@ pub fn exec(work: &Path, command: &str, l: &Limits) -> Result<Exec> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let path = std::env::temp_dir().join(format!("tekboard-exec-{}-{n}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
-    let _ = std::fs::remove_file(&path);
+    let mut file = crate::platform::scratch_file(&path)?;
     let started = Instant::now();
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::from(file.try_clone()?)).stderr(Stdio::from(file.try_clone()?));

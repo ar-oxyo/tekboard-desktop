@@ -152,6 +152,24 @@ pub fn add_exec_bits(p: &Path) -> std::io::Result<()> {
     }
 }
 
+/// A new read/write file at `path` that disappears once closed (a child's output, read back
+/// by the app). Unix: created, then unlinked at once. Windows, where an open file cannot be
+/// removed: opened with `FILE_FLAG_DELETE_ON_CLOSE`, removed when the last handle closes.
+pub fn scratch_file(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
+        let _ = std::fs::remove_file(path);
+        Ok(file)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        OpenOptions::new().read(true).write(true).create_new(true).custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(path)
+    }
+}
+
 // ───────────────────────────── processes ─────────────────────────────
 
 /// Windows creation flags: no console window, own process group.
@@ -385,6 +403,23 @@ mod tests {
         for f in ["notes.pdf", "photo.png", "README", "main.c", "report.docx"] {
             assert!(!runs_when_opened(Path::new(f)), "{f}");
         }
+    }
+
+    #[test]
+    fn a_scratch_file_is_read_back_then_leaves_nothing_behind() {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("out");
+        {
+            let mut f = scratch_file(&p).unwrap();
+            let mut w = f.try_clone().unwrap();
+            w.write_all(b"hello").unwrap();
+            f.seek(SeekFrom::Start(0)).unwrap();
+            let mut s = String::new();
+            f.read_to_string(&mut s).unwrap();
+            assert_eq!(s, "hello");
+        }
+        assert!(!p.exists(), "gone once closed");
     }
 
     #[test]
