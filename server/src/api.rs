@@ -1,0 +1,340 @@
+//! Request and response types of the v1 API. Every request type refuses unknown
+//! fields; sizes are checked in the handlers. The desktop client (phase B) mirrors these.
+
+use serde::{Deserialize, Serialize};
+
+// ---- auth ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChallengeReq {
+    /// Ed25519 public key, base64url (32 bytes).
+    pub pubkey: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ChallengeRes {
+    pub challenge_id: String,
+    pub nonce: String,
+    pub origin: String,
+    pub expires_at: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginReq {
+    pub challenge_id: String,
+    pub pubkey: String,
+    /// Signature of `crypto::auth_message`, base64url (64 bytes).
+    pub signature: String,
+    pub device_name: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct LoginRes {
+    pub token: String,
+    pub account_id: String,
+    pub device_id: String,
+    pub expires_at: i64,
+    pub created: bool,
+}
+
+// ---- account ----
+
+#[derive(Serialize, Deserialize)]
+pub struct MeRes {
+    pub account_id: String,
+    pub display_name: String,
+    pub fingerprint: String,
+    pub device_id: String,
+    pub scope: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatchMeReq {
+    pub display_name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct DeviceRes {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_seen_at: Option<i64>,
+    pub current: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WrappedKeyReq {
+    /// Data key K wrapped for this device, base64url (opaque to the server).
+    pub wrapped_key: String,
+}
+
+// ---- relations ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FriendRequestReq {
+    pub to: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct FriendRequestRes {
+    /// `pending` or `friends`. A request to someone who blocked you also says
+    /// `pending`: blocking is never revealed.
+    pub status: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PersonRes {
+    pub account_id: String,
+    pub display_name: String,
+    pub fingerprint: String,
+    pub since: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct RequestRes {
+    pub id: String,
+    pub account_id: String,
+    pub display_name: String,
+    pub fingerprint: String,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct FriendsRes {
+    pub friends: Vec<PersonRes>,
+    pub incoming: Vec<RequestRes>,
+    pub outgoing: Vec<RequestRes>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockReq {
+    pub account_id: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct BlockRes {
+    pub account_id: String,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct NotificationRes {
+    pub id: String,
+    pub kind: String,
+    pub payload: serde_json::Value,
+    pub created_at: i64,
+    pub read: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadReq {
+    #[serde(default)]
+    pub ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub all: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PresenceRes {
+    pub account_id: String,
+    pub status: crate::presence::Status,
+}
+
+// ---- invitations ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InviteKind {
+    Friend,
+    Space,
+    Hub,
+}
+
+impl InviteKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Friend => "friend",
+            Self::Space => "space",
+            Self::Hub => "hub",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "friend" => Some(Self::Friend),
+            "space" => Some(Self::Space),
+            "hub" => Some(Self::Hub),
+            _ => None,
+        }
+    }
+    /// Permissions an invitation of this kind may grant.
+    pub fn allowed_permissions(self) -> &'static [&'static str] {
+        match self {
+            Self::Friend => &[],
+            Self::Space => &["join", "chat"],
+            Self::Hub => &["view", "comment", "edit"],
+        }
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InvitePreview {
+    #[serde(default)]
+    pub show_name: bool,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateInviteReq {
+    pub kind: InviteKind,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub ttl_days: Option<u32>,
+    #[serde(default)]
+    pub max_uses: Option<u32>,
+    /// Client-side id of the space or HUB project (opaque to the server).
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub preview: Option<InvitePreview>,
+}
+
+/// The owner's view of an invitation.
+#[derive(Serialize, Deserialize)]
+pub struct InviteRes {
+    pub id: String,
+    pub kind: InviteKind,
+    pub permissions: Vec<String>,
+    pub target: Option<String>,
+    pub preview: InvitePreview,
+    pub max_uses: u32,
+    pub uses: u32,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub revoked: bool,
+    pub url: String,
+    pub deep_link: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct InviterRes {
+    pub account_id: String,
+    /// Only when the inviter chose to show it.
+    pub display_name: Option<String>,
+    /// Ed25519 public key (base64url) and its fingerprint, for the safety code.
+    pub pubkey: String,
+    pub fingerprint: String,
+}
+
+/// What an invited (signed-in) person sees.
+#[derive(Serialize, Deserialize)]
+pub struct InviteDetailsRes {
+    pub id: String,
+    pub kind: InviteKind,
+    pub permissions: Vec<String>,
+    pub target: Option<String>,
+    pub inviter: InviterRes,
+    pub title: Option<String>,
+    pub message: Option<String>,
+    pub expires_at: i64,
+    pub uses_left: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct AcceptRes {
+    pub kind: InviteKind,
+    pub permissions: Vec<String>,
+    pub target: Option<String>,
+    pub inviter_account_id: String,
+}
+
+// ---- pairing ----
+
+#[derive(Serialize, Deserialize)]
+pub struct PairCreateRes {
+    pub pair_id: String,
+    pub expires_at: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairOfferReq {
+    /// The phone's P-256 public key, raw uncompressed (65 bytes), base64url.
+    pub phone_pubkey: String,
+    /// HMAC-SHA256 with the QR secret (32 bytes), base64url. Checked by the desktop.
+    pub mac: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PairOfferRes {
+    /// Shown once; the server keeps only its hash.
+    pub claim: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PairStateRes {
+    /// `open`, `offered`, `confirmed` or `consumed`.
+    pub state: String,
+    pub phone_pubkey: Option<String>,
+    pub mac: Option<String>,
+    pub device_id: Option<String>,
+    pub expires_at: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairConfirmReq {
+    pub wrapped_key: String,
+    pub device_name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PairConfirmRes {
+    pub device_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairClaimReq {
+    pub claim: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PairClaimRes {
+    pub token: String,
+    pub account_id: String,
+    pub device_id: String,
+    pub wrapped_key: String,
+    pub expires_at: i64,
+}
+
+// ---- sync ----
+
+#[derive(Serialize, Deserialize)]
+pub struct SyncItemRes {
+    pub category: String,
+    pub size: i64,
+    pub version: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SyncKeyRes {
+    pub device_id: String,
+    pub wrapped_key: String,
+}
