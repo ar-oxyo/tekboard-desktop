@@ -5,6 +5,7 @@ import { skillTree } from "./skilltreeFixture";
 import { mouliReport, mouliSuite } from "./mouliFixture";
 import { compareJob, drafts } from "./playgroundFixture";
 import { boards } from "./boardsFixture";
+import { myWriteFixtures } from "./myWriteFixture";
 
 type Fixture = unknown | ((args: Record<string, unknown>, params: URLSearchParams) => unknown);
 
@@ -299,6 +300,7 @@ const hubItems = [
 ];
 
 export const fixtures: Record<string, Fixture> = {
+  ...myWriteFixtures,
   my_overview: { syncedAt: now - 40 * 60, account: "camille.martin@epitech.eu", projects: [], creditsAcquired: 12, creditsTotal: 60, blocks: [], exams: [] },
   my_logtime: logtime,
   my_skill_tree: skillTree,
