@@ -70,6 +70,19 @@ function FeedRow({ feed: f, several }: { feed: CalFeedStatus; several: boolean }
   const problem = link ? linkProblem(link) : null;
   const error = fetchLink.error ?? setOne.error ?? remove.error;
   const busy = fetchLink.isPending || setOne.isPending;
+  const fetchButton = (
+    <Button
+      size="sm"
+      icon={<CalendarSync className="size-3.5" />}
+      busy={fetchLink.isPending}
+      disabled={!f.canFetch || busy}
+      disabledReason={f.canFetch ? null : f.account === "aer" ? t("Connecte d'abord le compte AER (Synchroniser ci-dessous).") : t("Connecte-toi d'abord à MY Epitech.")}
+      title={t("Demande ton lien d'abonnement à MY Epitech, sur ton propre compte.")}
+      onClick={() => fetchLink.mutate()}
+    >
+      {f.configured ? t("Récupérer à nouveau") : t("Récupérer sur MY Epitech")}
+    </Button>
+  );
 
   return (
     <div className="space-y-2">
@@ -93,7 +106,10 @@ function FeedRow({ feed: f, several }: { feed: CalFeedStatus; several: boolean }
             </span>
           </>
         ) : (
-          <span className="text-xs text-faint">{t("Aucun lien d'agenda")}</span>
+          <>
+            <span className="min-w-0 flex-1 text-xs text-faint">{t("Aucun lien d'agenda : récupère-le sur MY Epitech, ou colle-le.")}</span>
+            {fetchButton}
+          </>
         )}
       </div>
       {f.configured && f.error && <p className="text-xs text-warn">{f.error}</p>}
@@ -129,43 +145,33 @@ function FeedRow({ feed: f, several }: { feed: CalFeedStatus; several: boolean }
       )}
       {problem && <p className="text-xs text-warn">{problem}</p>}
 
-      <div className={cn("flex flex-wrap items-center gap-2", confirm && "rounded-md border border-danger/30 bg-danger/10 px-3 py-2")}>
-        {confirm ? (
-          <>
-            <span className="mr-auto text-xs text-danger">{t("Retirer ce lien et les séances lues dans l'abonnement ?")}</span>
-            <Button size="sm" variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
-              {t("Retirer")}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-              {t("Garder")}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              size="sm"
-              icon={<CalendarSync className="size-3.5" />}
-              busy={fetchLink.isPending}
-              disabled={!f.canFetch || busy}
-              disabledReason={f.canFetch ? null : f.account === "aer" ? t("Connecte d'abord le compte AER (Synchroniser ci-dessous).") : t("Connecte-toi d'abord à MY Epitech.")}
-              title={t("Demande ton lien d'abonnement à MY Epitech, sur ton propre compte.")}
-              onClick={() => fetchLink.mutate()}
-            >
-              {f.configured ? t("Récupérer à nouveau") : t("Récupérer")}
-            </Button>
-            {f.configured && !pasting && (
-              <Button size="sm" variant="ghost" onClick={() => setPasting(true)}>
-                {t("Coller un autre lien")}
+      {f.configured && (
+        <div className={cn("flex flex-wrap items-center gap-2", confirm && "rounded-md border border-danger/30 bg-danger/10 px-3 py-2")}>
+          {confirm ? (
+            <>
+              <span className="mr-auto text-xs text-danger">{t("Retirer ce lien et les séances lues dans l'abonnement ?")}</span>
+              <Button size="sm" variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
+                {t("Retirer")}
               </Button>
-            )}
-            {f.configured && (
+              <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+                {t("Garder")}
+              </Button>
+            </>
+          ) : (
+            <>
+              {fetchButton}
+              {!pasting && (
+                <Button size="sm" variant="ghost" onClick={() => setPasting(true)}>
+                  {t("Coller un autre lien")}
+                </Button>
+              )}
               <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
                 {t("Retirer…")}
               </Button>
-            )}
-          </>
-        )}
-      </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
