@@ -23,6 +23,7 @@ import { invalidate, listenData, setQueryClient } from "../lib/sync";
 import { listenConnect } from "../lib/connect";
 import { ConnectPage } from "../features/connect/ConnectPage";
 import { ShareDialog } from "../features/connect/ShareDialog";
+import { ReceivedDialog } from "../features/connect/Received";
 import { LIVE_KEY, LivePage } from "../features/connect/LivePage";
 import "../features/space/lobby";
 import { listenSessions } from "../lib/sessionBus";
@@ -118,6 +119,8 @@ export function App() {
   const sheetPath = useUi((s) => s.sheetPath);
   const tool = useUi((s) => s.tool);
   const share = useUi((s) => s.share);
+  const sharePicking = useUi((s) => s.sharePicking);
+  const received = useUi((s) => s.received);
   const settings = useSettings();
   const qc = useQueryClient();
   const tabbed = sectionOf(page).tabs ?? false;
@@ -485,7 +488,8 @@ export function App() {
       {launch && <LauncherDialog key={JSON.stringify(launch)} request={launch} />}
       {tool?.kind === "package" && <PackageDialog key={tool.repo} repo={tool.repo} />}
       {tool?.kind === "readme" && <ReadmeDialog key={tool.repo} repo={tool.repo} />}
-      {share && <ShareDialog key={JSON.stringify(share)} resource={share} />}
+      {(share || sharePicking) && <ShareDialog key={share ? JSON.stringify(share) : sharePicking} resource={share} start={sharePicking} />}
+      {received && <ReceivedDialog key={received} id={received} />}
       <EventDialog />
       <TaskDialog />
       <QuickCapture />

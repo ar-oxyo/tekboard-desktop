@@ -962,7 +962,9 @@ export type ShareResource =
   | { kind: "patch"; repo: string }
   | { kind: "note"; title: string; text: string }
   | { kind: "board"; id: string }
-  | { kind: "config" };
+  | { kind: "config" }
+  /** A file kept with a HUB project, found by its item on the Rust side. */
+  | { kind: "hubFile"; item: number };
 export interface ShareCheck {
   kind: string;
   title: string;

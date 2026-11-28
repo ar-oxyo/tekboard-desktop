@@ -5,6 +5,7 @@ import { skillTree } from "./skilltreeFixture";
 import { mouliReport, mouliSuite } from "./mouliFixture";
 import { compareJob, drafts } from "./playgroundFixture";
 import { boards } from "./boardsFixture";
+import { extraPeers, shareFixtures } from "./shareFixture";
 
 type Fixture = unknown | ((args: Record<string, unknown>, params: URLSearchParams) => unknown);
 
@@ -268,6 +269,7 @@ const connect = {
   peers: [
     { fp: "f00dbabe00112233", short: "f00d-babe", profile: { nick: "Léo", avatar: "owl", status: "available" }, online: true, discovered: true, trusted: true, blocked: false, addr: "192.168.1.31:47310", app: "0.9.0", since: now - 20 * D, lastSeen: now - 60 },
     { fp: "c0ffee0044556677", short: "c0ff-ee00", profile: { nick: "Inès", avatar: "cat", status: "coding" }, online: false, discovered: false, trusted: true, blocked: false, addr: null, app: "0.8.0", since: now - 40 * D, lastSeen: now - 2 * D },
+    ...extraPeers,
   ],
   requests: [],
   problems: [],
@@ -318,6 +320,7 @@ const hubItems = [
 ];
 
 export const fixtures: Record<string, Fixture> = {
+  ...(shareFixtures as Record<string, Fixture>),
   my_overview: { syncedAt: now - 40 * 60, account: "camille.martin@epitech.eu", projects: [], creditsAcquired: 12, creditsTotal: 60, blocks: [], exams: [] },
   my_logtime: logtime,
   my_skill_tree: skillTree,
