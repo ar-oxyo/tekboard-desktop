@@ -854,6 +854,16 @@ export interface ConnectConfig {
   interface: string;
   space: boolean;
 }
+/** A TekSpace invitation: names and the host's public fingerprint, never a secret. */
+export interface SpaceInvite {
+  to: string;
+  space: string;
+  name: string;
+  hostNick: string;
+  host: string;
+  v: number;
+}
+
 export interface PeerView {
   fp: string;
   short: string;
@@ -2136,6 +2146,13 @@ export const api = {
   liveDecline: (id: string) => invoke<void>("live_decline", { id }),
   sessionSend: (fp: string, msg: Record<string, unknown>) => tauriInvoke<void>("session_send", { fp, msg }),
   sessionBroadcast: (fps: string[], msg: Record<string, unknown>) => tauriInvoke<number>("session_broadcast", { fps, msg }),
+  /** TekSpace invitation to a paired contact: sent now, or kept (SQLite) until they reconnect. */
+  spaceInvite: (invite: SpaceInvite) => tauriInvoke<"sent" | "queued">("space_invite", { invite }),
+  /** Contacts whose invitation to this space waits for them to come back. */
+  spaceInvitesPending: (space: string) => tauriInvoke<string[]>("space_invites_pending", { space }),
+  spaceInviteCancel: (to: string, space: string) => tauriInvoke<void>("space_invite_cancel", { to, space }),
+  /** We left the space: the invitations still waiting are dropped. */
+  spaceInvitesClear: (space: string) => tauriInvoke<void>("space_invites_clear", { space }),
   musicNow: (source: "mpris" | "spotify") => invoke<NowPlaying | null>("music_now", { source }),
   spotifyStatus: () => invoke<{ clientId: string | null; connected: boolean; redirectUri: string }>("spotify_status"),
   spotifyLogin: (clientId: string) => invoke<string>("spotify_login", { clientId }),
