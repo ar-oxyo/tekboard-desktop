@@ -30,14 +30,14 @@ Branche `alpha/tekconnect-cloud` (locale, jamais poussée, tirée de `feature/te
 - **Journaux** : route modèle, statut, durée ; jamais URL brute, en-têtes, corps ni IP ; passe `redact` finale.
 - La config serveur ne contient **aucun secret** : pas de `.env` nécessaire en phase A (le `.gitignore` racine exclut `.env.*`, il faudra `!.env.example` en phase B).
 
-## Points à décider
+## Décisions (orchestrateur, 28/11/2026, choix délégué par l'utilisateur)
 
-1. Un seul desktop par compte en alpha : faut-il lier un deuxième desktop (et comment récupérer un compte si la clé est perdue) ?
-2. Durée des sessions (30 jours, desktop et téléphone) et renouvellement glissant ou non.
-3. Préfixe d'empreinte de l'invitant dans le fragment du lien `/i/<id>#…` (proposé, phase B).
-4. Le téléphone peut lire la présence des amis (`GET /v1/presence`) : à garder pour l'onglet TekConnect minimal, ou à retirer pour que Mobile Sync reste strictement séparé.
-5. Protection contre le retour en arrière des copies : version dans l'AAD et mémoire de la dernière version vue côté client (proposé, phase B).
-6. Le risque d'une PWA servie par un serveur compromis : accepter pour l'alpha, ou viser une application installée plus tard.
+1. **Compte et perte de clé** : à la création, un **kit de récupération** est généré. C'est une seconde clé Ed25519 de récupération, montrée une seule fois sous forme de code à imprimer ou à copier, et jamais stockée sur le disque. Le serveur ne garde que sa clé publique. Elle sert seulement à enregistrer une nouvelle clé d'appareil desktop et à révoquer l'ancienne. Sans le kit, l'utilisateur crée un nouveau compte. Un deuxième desktop se lie par le même parcours qu'un téléphone (QR + code à 6 chiffres), avec une portée `full`.
+2. **Sessions** : renouvellement glissant. Chaque usage repousse l'expiration à 30 jours, mais une session vit au plus 90 jours. Ensuite, le desktop se reconnecte seul par défi-réponse ; le téléphone doit être réassocié. La révocation reste immédiate.
+3. **Lien d'invitation** : oui, on met un préfixe d'empreinte de l'invitant (16 octets, en base32) dans le fragment `/i/<id>#<fp>`. Le fragment n'est jamais envoyé au serveur. Le client compare cette empreinte à celle que renvoie le serveur et refuse si elles diffèrent : un serveur compromis ne peut pas substituer l'invitant. Le code de sécurité reste affiché.
+4. **Présence sur le téléphone** : on la garde, mais comme une **catégorie à part, désactivée par défaut** (« Présence de mes amis »), activable dans Réglages › Confidentialité › Mobile. Sans elle, le jeton du téléphone n'a pas accès à `GET /v1/presence`, et la portée `sync_read` est séparée de `presence_read`.
+5. **Retour en arrière** : oui. Un compteur de version monotone par catégorie est inclus dans l'AAD d'AES-GCM. Le client mémorise la dernière version vue et refuse une version inférieure, en affichant un message clair.
+6. **PWA et serveur compromis** : le risque est accepté pour l'alpha et documenté en clair. Il est atténué par une CSP stricte, des scripts sans `eval`, une version de la coquille et son empreinte SHA-256 affichées sur le desktop pour comparaison, et la clé K non extractible côté WebCrypto. Une application installée est notée comme piste pour plus tard.
 
 ## Journal
 
