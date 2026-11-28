@@ -1,13 +1,18 @@
 name: Release
 
-# Pushing a tag `vX.Y.Z` builds the Linux packages and prepares a DRAFT release with them.
-# Nothing is public until the draft is published by hand on GitHub (Releases → Edit → Publish).
-# Users' apps only see a version once it is published (releases/latest).
+# Pushing a tag `vX.Y.Z` builds the Linux packages and the Windows installer, then prepares a
+# DRAFT release with them. Nothing is public until the draft is published by hand on GitHub
+# (Releases → Edit → Publish). Users' apps only see a version once it is published
+# (releases/latest).
+#
+# The Windows installer is optional for a release: if its job fails, the draft is still made
+# with the Linux packages only (and latest.json has no Windows entry). See docs/WINDOWS.md.
 #
 # Repository secrets needed (Settings → Secrets and variables → Actions):
 #   TAURI_SIGNING_PRIVATE_KEY           content of the private key (npx tauri signer generate)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password
 # The matching public key is `plugins.updater.pubkey` in src-tauri/tauri.conf.json.
+# The Windows installer itself is not Authenticode-signed (SmartScreen warns on first run).
 
 on:
   push:
@@ -57,21 +62,94 @@ jobs:
         # Signed updater artifacts (.sig) only here: a local `npm run app:build` needs no key.
         run: npx tauri build --bundles deb,appimage --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
+      - name: Keep the packages for the draft
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-linux
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/deb/*.deb.sig
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/appimage/*.AppImage.sig
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versions and changelog agree with the tag
+        run: node scripts/release.mjs check "$GITHUB_REF_NAME"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm test
+      - name: Windows-specific backend tests
+        run: |
+          git config --global user.name CI
+          git config --global user.email ci@example.com
+          git config --global init.defaultBranch main
+          cargo test --manifest-path src-tauri/Cargo.toml -- 'platform::' 'ai::sandbox::' 'ai::mcp::' 'toolenv::' 'doctor::'
+      - name: Build and sign the installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}'
+      - name: Keep the installer for the draft
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+          if-no-files-found: error
+
+  draft:
+    needs: [linux, windows]
+    # The Linux packages are required; the Windows installer is added when its job succeeded.
+    if: ${{ !cancelled() && needs.linux.result == 'success' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle-linux
+          path: bundle
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.windows.result == 'success' }}
+        with:
+          name: bundle-windows
+          path: bundle/nsis
+
       - name: Updater manifest, checksums, notes
-        id: files
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          B=src-tauri/target/release/bundle
+          B=bundle
           mkdir -p out
           cp $B/deb/*_"$VERSION"_*.deb $B/deb/*_"$VERSION"_*.deb.sig out/
           cp $B/appimage/*_"$VERSION"_*.AppImage $B/appimage/*_"$VERSION"_*.AppImage.sig out/
+          if ls $B/nsis/*_"$VERSION"_*-setup.exe >/dev/null 2>&1; then
+            cp $B/nsis/*_"$VERSION"_*-setup.exe $B/nsis/*_"$VERSION"_*-setup.exe.sig out/
+          fi
           node scripts/release.mjs manifest "$VERSION" "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" "$B" > out/latest.json
-          (cd out && sha256sum *.deb *.AppImage > SHA256SUMS)
+          (cd out && sha256sum *.deb *.AppImage $(ls *-setup.exe 2>/dev/null) > SHA256SUMS)
           node scripts/release.mjs notes "$VERSION" > notes.md
           {
             echo
             echo "---"
             echo "**Installer** : télécharge le fichier .deb (Ubuntu, Debian) et ouvre-le d'un double-clic, ou l'AppImage pour les autres distributions. Guide : https://github.com/${GITHUB_REPOSITORY}#installer"
+            if ls out/*-setup.exe >/dev/null 2>&1; then
+              echo
+              echo "**Windows (aperçu)** : le fichier *-setup.exe s'installe pour ton compte, sans droits administrateur. Il n'est pas signé Authenticode : Windows SmartScreen peut demander une confirmation. Ce qui marche et ce qui demande Linux : docs/WINDOWS.md."
+            fi
             echo
             echo "Tekboard se met ensuite à jour tout seul (Réglages → Mises à jour). Empreintes SHA-256 : fichier SHA256SUMS."
           } >> notes.md
@@ -85,6 +163,7 @@ jobs:
           subject-path: |
             out/*.deb
             out/*.AppImage
+            out/*-setup.exe
 
       - name: Draft release
         env:
