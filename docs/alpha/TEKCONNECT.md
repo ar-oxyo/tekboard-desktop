@@ -22,9 +22,12 @@ TekConnect Cloud ajoute deux services **facultatifs** à TekBoard, qui reste ent
 - **Horloge injectée** (`Clock`) : les tests avancent le temps pour les expirations au lieu d'attendre.
 - **Validation** : chaque corps JSON est un type `#[serde(deny_unknown_fields)]` lu par un extracteur qui renvoie une erreur générique (aucun écho de l'entrée) ; tailles maximales par route ; longueurs maximales et caractères de contrôle refusés sur chaque texte ; ids vérifiés (32 caractères hexadécimaux) ; catégories en liste blanche.
 - **Erreurs** : `{"error":"<code>"}` avec un statut HTTP ; la ressource d'un autre compte répond 404 comme une ressource inexistante.
-- **Limitation de débit** : seau à jetons par clé (IP, et compte pour les écritures), en mémoire, borné en taille. Derrière Caddy, l'IP vient de l'en-tête `X-Forwarded-For` seulement si `TEKCONNECT_TRUST_PROXY=1`.
+- **Limitation de débit** (`ratelimit.rs`) : seaux à jetons en mémoire, bornés à 100 000 clés (au-delà, les nouvelles clés sont refusées tant que rien ne se libère). Trois niveaux : toutes les requêtes par adresse (rafale 120, 300/min), routes publiques sensibles par adresse (connexion, association, page d'invitation : rafale 10, 20/min), écritures par compte (rafale 60, 120/min). Derrière Caddy, l'adresse vient de la dernière entrée de `X-Forwarded-For` seulement si `TEKCONNECT_TRUST_PROXY=1`. Écart assumé avec le plan (`tower_governor`) : un limiteur de 60 lignes piloté par l'horloge injectée se teste de façon déterministe, gère le proxy de confiance et ne tire aucune dépendance ; ce n'est pas de la cryptographie.
+- **En-têtes** sur toutes les réponses : `nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`.
+- **Pas de cookie, pas de CORS** : l'authentification passe par l'en-tête `Authorization` (ou le premier message du WebSocket), donc ni CSRF ni détournement de WebSocket inter-sites ; aucune origine tierce n'est autorisée (la PWA sera servie par le même domaine).
 - **Journaux** : une ligne par requête (méthode, route modèle, statut, durée), jamais l'URL brute, les en-têtes, le corps ni l'IP ; passe finale `log::redact`.
-- **Purge** toutes les 60 s : défis et associations expirés, sessions expirées ou révoquées, notifications de plus de 30 jours, invitations mortes depuis plus de 30 jours.
+- **Suppression du compte** (`DELETE /v1/account`) : cascade sur toutes les tables, défis de la clé, notifications d'autres comptes qui le nomment, puis `wal_checkpoint(TRUNCATE)` ; `secure_delete` écrase les pages libérées.
+- **Purge** toutes les 60 s : défis et associations expirés (avec le téléphone confirmé mais jamais réclamé), sessions expirées (une session révoquée est effacée sur-le-champ), notifications de plus de 30 jours, invitations mortes depuis plus de 30 jours, téléphones révoqués depuis plus de 30 jours. Les clés de desktop révoquées restent, pour qu'elles ne puissent pas revenir.
 
 ### Comptes et sessions
 - Un compte = une clé publique Ed25519 d'appareil, **distincte** de l'identité LAN de Connect (qui reste un certificat mTLS épinglé). Pas de mot de passe, pas d'e-mail.
@@ -59,10 +62,10 @@ Portée `full` (desktop) :
 Portée `sync_read` (téléphone) : `GET /v1/sync`, `GET /v1/sync/{cat}`, `GET /v1/sync/key`, `GET /v1/presence`, `GET /v1/me`, `POST /v1/auth/logout`. Tout le reste répond 403.
 
 ### Présence
-- Le client ouvre `/v1/ws`, s'authentifie, puis envoie `{"type":"ping","status":"online|away|busy|invisible"}` toutes les **25 s**. Sans message pendant **60 s**, le serveur ferme et passe le compte hors ligne.
+- Le client ouvre `/v1/ws`, s'authentifie (réponse `{"type":"ready","friends":[{account_id,status}]}`), puis envoie `{"type":"ping","status":"online|away|busy|invisible"}` toutes les **25 s**. Sans message pendant **60 s**, le serveur ferme et passe le compte hors ligne.
 - La présence n'est visible que des amis acceptés et non bloqués ; `invisible` apparaît hors ligne. Le serveur pousse `presence` et `notification` aux connexions ouvertes.
 - Reconnexion (client, phase B) : attente progressive 1 s → 60 s avec jitter complet ; hors ligne, les notifications attendent en base et sont relues à la reconnexion.
-- Au plus 4 connexions WebSocket par compte.
+- Au plus 4 connexions WebSocket par compte, messages de 4 Kio au plus ; seule une session `full` ouvre la présence en temps réel (le téléphone lit `GET /v1/presence`). La session est revérifiée à chaque battement, et la déconnexion, la révocation ou la suppression du compte ferment le socket immédiatement.
 
 ### Relations et notifications
 - Une demande d'ami vise un `account_id` (obtenu par une invitation de type `friend`, ou donné hors bande). Accepter crée l'amitié et notifie le demandeur. Une demande croisée en attente devient une amitié.
