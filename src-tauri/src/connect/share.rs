@@ -138,7 +138,7 @@ fn text_bundle(kind: &str, title: &str, name: &str, text: &str, meta: Value) -> 
 }
 
 pub fn build(state: &AppState, r: &Resource) -> Result<Built> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = crate::platform::home_canonical().unwrap_or_default();
     let real = |p: &str| -> Result<PathBuf> {
         let c = std::fs::canonicalize(p).map_err(|_| AppError::new("not_found", format!("{p} n'existe plus")))?;
         if !c.starts_with(&home) {
@@ -399,8 +399,7 @@ pub fn extract(files: &[(PathBuf, Vec<u8>)], dest: &Path) -> Result<()> {
         }
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
         f.write_all(data)?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        crate::platform::set_mode(&path, 0o644)?;
     }
     Ok(())
 }
@@ -506,9 +505,7 @@ fn new_id() -> String {
 
 fn rand_bytes() -> [u8; 16] {
     let mut b = [0u8; 16];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        let _ = f.read_exact(&mut b);
-    }
+    crate::platform::fill_random(&mut b);
     b
 }
 
@@ -887,7 +884,7 @@ mod tests {
         assert_eq!(build(&a.state, &Resource::HubFile { item: 6 }).err().map(|e| e.code()), Some("not_found"));
         // The kept file goes through the checks of a chosen file: here the test folder is
         // outside the home folder, so it is refused like any file from there would be.
-        let home_ok = std::env::var_os("HOME").is_some_and(|h| dir.starts_with(h));
+        let home_ok = crate::platform::home_canonical().zip(std::fs::canonicalize(&dir).ok()).is_some_and(|(h, d)| d.starts_with(h));
         let r = build(&a.state, &Resource::HubFile { item: 5 });
         if home_ok {
             assert_eq!(r.unwrap().manifest.kind, "file");

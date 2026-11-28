@@ -21,7 +21,7 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env(backups: PathBuf) -> Option<Paths> {
-        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let home = crate::platform::home_dir()?;
         let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
         let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".cache"));
         Some(Paths { widgets: config.join("cozy-glass/widgets.json"), fox_cmd: cache.join("cozy-glass/fox-cmd"), backups })

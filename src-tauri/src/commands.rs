@@ -113,7 +113,7 @@ pub fn ui_prefs_set(state: State<'_, AppState>, prefs: serde_json::Value) -> Res
 
 #[tauri::command(async)]
 pub fn suggest_roots() -> Vec<RootSuggestion> {
-    std::env::var_os("HOME").map(|h| settings::suggest_roots(Path::new(&h))).unwrap_or_default()
+    crate::platform::home_dir().map(|h| settings::suggest_roots(&h)).unwrap_or_default()
 }
 
 #[tauri::command(async)]
@@ -382,7 +382,7 @@ pub fn open_remote(state: State<'_, AppState>, path: String) -> Result<OpenedRem
             "firefox"
         }
         None => {
-            workspace::spawn_detached(&["xdg-open".to_string(), url.clone()], &dir).map_err(|e| AppError::new("no_browser", format!("Firefox n'est pas installé et le navigateur par défaut n'a pas pu démarrer : {e}")))?;
+            crate::platform::open_url(&url, &dir).map_err(|e| AppError::new("no_browser", format!("Firefox n'est pas installé et le navigateur par défaut n'a pas pu démarrer : {e}")))?;
             "default"
         }
     };
@@ -518,7 +518,7 @@ pub fn template_delete(state: State<'_, AppState>, id: String) -> Result<()> {
 /// Only checks that they exist; nothing is read or copied here.
 #[tauri::command(async)]
 pub fn template_sources() -> Vec<String> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return vec![] };
+    let Some(home) = crate::platform::home_dir() else { return vec![] };
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
     let mut out = Vec::new();
     let tekinit = config.join("tekinit/blueprint");

@@ -386,7 +386,6 @@ struct Prepared {
 }
 
 fn prepare(store: &Path, id: &str, target: &Path, vars: &Vars) -> Result<Vec<Prepared>> {
-    use std::os::unix::fs::PermissionsExt;
     let base = template_dir(store, id)?.join("files");
     if !target.is_dir() {
         return Err(AppError::new("invalid_target", format!("{} is not an existing directory", target.display())));
@@ -404,7 +403,8 @@ fn prepare(store: &Path, id: &str, target: &Path, vars: &Vars) -> Result<Vec<Pre
             return Err(AppError::new("template_incompatible", format!("Deux fichiers du modèle donnent « {dest_s} »")));
         }
         let src_path = base.join(&source);
-        let mode = src_path.metadata()?.permissions().mode();
+        // Only the execute bits are used (Unix); Windows has none.
+        let mode = crate::platform::mode_of(&src_path.metadata()?).unwrap_or(0);
         let raw = fs::read(&src_path)?;
         let content = match String::from_utf8(raw) {
             Ok(text) => render(&text, vars).into_bytes(),
@@ -445,7 +445,6 @@ pub struct ApplyReport {
 /// Writes the `selected` entries. Existing files are replaced only when also
 /// listed in `overwrite`, and the previous version is copied to `backup_root` first.
 pub fn apply(store: &Path, id: &str, target: &Path, vars: &Vars, selected: &[String], overwrite: &[String], backup_root: &Path) -> Result<ApplyReport> {
-    use std::os::unix::fs::PermissionsExt;
     let prepared = prepare(store, id, target, vars)?;
     let target_canon = fs::canonicalize(target)?;
     let mut report = ApplyReport::default();
@@ -493,9 +492,7 @@ pub fn apply(store: &Path, id: &str, target: &Path, vars: &Vars, selected: &[Str
             f.write_all(&p.content)?;
         }
         if p.mode & 0o111 != 0 {
-            let mut perms = fs::metadata(&path)?.permissions();
-            perms.set_mode(perms.mode() | 0o111);
-            fs::set_permissions(&path, perms)?;
+            crate::platform::add_exec_bits(&path)?;
         }
         report.written.push(dest.clone());
     }
@@ -691,6 +688,7 @@ mod tests {
         assert_eq!(fs::read_to_string(target.join("src")).unwrap(), "i am a file");
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlinked_folder_cannot_redirect_writes_outside() {
         let (tmp, store, target) = setup();
@@ -706,6 +704,7 @@ mod tests {
         assert!(fs::read_dir(&outside).unwrap().next().is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn import_copies_without_git_and_symlinks() {
         let (tmp, store, _target) = setup();

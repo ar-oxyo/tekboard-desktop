@@ -10,9 +10,10 @@
 //!   killing the whole process group.
 //!
 //! When bubblewrap is missing or cannot start, nothing runs: there is no unsandboxed fallback.
+//! Bubblewrap only exists on Linux: on Windows the sandbox is reported unavailable (`check`)
+//! and `exec` / `wrap_argv` refuse before anything starts.
 
 use crate::error::{AppError, Result};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -52,8 +53,21 @@ pub struct Exec {
     pub duration_ms: u64,
 }
 
+/// Whether this system can have the sandbox at all (bubblewrap: Linux).
+pub const SUPPORTED: bool = cfg!(unix);
+
+/// Why nothing is ever run on a system without bubblewrap.
+pub const UNSUPPORTED: &str = "Pas de bac à sable sous Windows : les commandes d'agent, la moulinette, le Playground et l'Arena y sont désactivés, et TekBoard ne les lance jamais sans isolation. Nécessite WSL/Linux : TekBoard pour Linux, dans WSL, les fait tourner.";
+
+fn unsupported() -> AppError {
+    AppError::new("sandbox_unsupported", UNSUPPORTED)
+}
+
 /// Why the sandbox cannot be used, or `Ok` when a probe command ran inside it.
 pub fn check() -> std::result::Result<(), String> {
+    if !SUPPORTED {
+        return Err(UNSUPPORTED.into());
+    }
     let Some(bwrap) = crate::toolenv::which("bwrap") else {
         return Err("bubblewrap (bwrap) n'est pas installé : `sudo apt install bubblewrap`.".into());
     };
@@ -72,7 +86,7 @@ pub fn check() -> std::result::Result<(), String> {
 }
 
 fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    crate::platform::home_dir()
 }
 
 /// Folders of the child `PATH` that are inside the home folder (and what they link to).
@@ -164,6 +178,9 @@ pub fn scope_available() -> bool {
 /// sandbox with a clean environment (`envs` only, plus PATH, HOME, TMPDIR), for a job to
 /// stream and cancel. Memory and process limits go to a cgroup when possible.
 pub fn wrap_argv(work: &Path, inner: &[String], envs: &[(&str, &str)], l: &Limits) -> Result<Vec<String>> {
+    if !SUPPORTED {
+        return Err(unsupported());
+    }
     let bwrap = crate::toolenv::which("bwrap").ok_or_else(|| AppError::new("sandbox_missing", "bubblewrap (bwrap) n'est pas installé : `sudo apt install bubblewrap`."))?;
     if inner.is_empty() {
         return Err(AppError::new("not_configured", "Aucune commande à lancer"));
@@ -235,6 +252,9 @@ fn unsafe_uid() -> u32 {
 /// Runs `command` (shell syntax allowed: it only reaches bash inside the sandbox) in `work`.
 pub fn exec(work: &Path, command: &str, l: &Limits) -> Result<Exec> {
     use std::io::{Read, Seek, SeekFrom};
+    if !SUPPORTED {
+        return Err(unsupported());
+    }
     let bwrap = crate::toolenv::which("bwrap").ok_or_else(|| AppError::new("sandbox_missing", "bubblewrap (bwrap) n'est pas installé : `sudo apt install bubblewrap`."))?;
     let argv = bwrap_argv(&bwrap, work, command, l);
     // One file per command: several commands may run at the same time.
@@ -244,7 +264,9 @@ pub fn exec(work: &Path, command: &str, l: &Limits) -> Result<Exec> {
     let mut file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
     let _ = std::fs::remove_file(&path);
     let started = Instant::now();
-    let mut child = Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::from(file.try_clone()?)).stderr(Stdio::from(file.try_clone()?)).process_group(0).spawn()?;
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::from(file.try_clone()?)).stderr(Stdio::from(file.try_clone()?));
+    let mut child = crate::platform::own_group(&mut cmd).spawn()?;
     let mut timed_out = false;
     let status = loop {
         if let Some(st) = child.try_wait()? {
@@ -252,7 +274,7 @@ pub fn exec(work: &Path, command: &str, l: &Limits) -> Result<Exec> {
         }
         if started.elapsed() >= l.wall {
             timed_out = true;
-            let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).status();
+            crate::platform::kill_tree(child.id());
             let _ = child.kill();
             break child.wait()?;
         }
@@ -267,8 +289,7 @@ pub fn exec(work: &Path, command: &str, l: &Limits) -> Result<Exec> {
     if truncated {
         output = format!("… ({} octets coupés au début)\n{output}", buf.len() - l.output_cap);
     }
-    use std::os::unix::process::ExitStatusExt;
-    Ok(Exec { code: if timed_out { None } else { status.code() }, signal: status.signal(), timed_out, output, truncated, duration_ms: started.elapsed().as_millis() as u64 })
+    Ok(Exec { code: if timed_out { None } else { status.code() }, signal: crate::platform::exit_signal(&status), timed_out, output, truncated, duration_ms: started.elapsed().as_millis() as u64 })
 }
 
 /// A readable summary for the agent and the log.
@@ -310,6 +331,20 @@ mod tests {
             }
             Err(e) => panic!("{e}"),
         }
+    }
+
+    #[test]
+    fn where_bubblewrap_cannot_exist_nothing_ever_runs() {
+        if SUPPORTED {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ran");
+        assert!(check().unwrap_err().starts_with("Pas de bac à sable sous Windows"));
+        let cmd = format!("echo x > \"{}\"", marker.display());
+        assert_eq!(exec(dir.path(), &cmd, &Limits::default()).unwrap_err().code(), "sandbox_unsupported");
+        assert_eq!(wrap_argv(dir.path(), &["cmd".into(), "/C".into(), cmd.clone()], &[], &Limits::default()).unwrap_err().code(), "sandbox_unsupported");
+        assert!(!marker.exists(), "no unisolated fallback");
     }
 
     #[test]

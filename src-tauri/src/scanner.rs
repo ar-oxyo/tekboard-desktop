@@ -194,6 +194,7 @@ mod tests {
         assert_eq!(found, vec![school.clone(), school.join("Maths/101pong")], "independent repos inside a repo are found, submodules are not");
     }
 
+    #[cfg(unix)]
     #[test]
     fn links_are_followed_once_without_loops() {
         let tmp = tempfile::tempdir().unwrap();

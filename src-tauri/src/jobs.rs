@@ -8,7 +8,6 @@ use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering};
@@ -301,7 +300,8 @@ impl Job {
             Some(f) => Stdio::from(f.try_clone()?),
             None => Stdio::from(out_file.try_clone()?),
         };
-        cmd.args(&argv[1..]).envs(envs.iter().copied()).current_dir(cwd).stdin(stdin_cfg).stdout(Stdio::from(out_file.try_clone()?)).stderr(stderr_cfg).process_group(0);
+        cmd.args(&argv[1..]).envs(envs.iter().copied()).current_dir(cwd).stdin(stdin_cfg).stdout(Stdio::from(out_file.try_clone()?)).stderr(stderr_cfg);
+        crate::platform::own_group(&mut cmd);
         crate::toolenv::scrub_env(&mut cmd);
         let mut child = cmd
             .spawn()
@@ -374,7 +374,7 @@ impl Job {
     }
 
     fn kill_group(&self, pid: u32) {
-        let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        crate::platform::kill_tree(pid);
         if let Some(argv) = self.on_kill.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             let _ = Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }

@@ -140,7 +140,7 @@ pub fn hub_file_add(state: State<'_, AppState>, project_id: i64, path: String) -
 
 pub(crate) fn kept_file(state: &AppState, item: i64) -> Result<(Item, PathBuf)> {
     let it = hub::get_item(&state.conn(), item)?;
-    let name = it.path.clone().filter(|n| !n.contains('/') && !n.contains("..")).ok_or_else(|| AppError::new("not_found", "Pas de fichier"))?;
+    let name = it.path.clone().filter(|n| !crate::platform::is_path_like(n) && !n.contains("..")).ok_or_else(|| AppError::new("not_found", "Pas de fichier"))?;
     let path = files_dir(state, it.project_id).join(name);
     if !path.is_file() {
         return Err(AppError::new("not_found", "Le fichier n'est plus là"));
@@ -151,7 +151,7 @@ pub(crate) fn kept_file(state: &AppState, item: i64) -> Result<(Item, PathBuf)> 
 #[tauri::command(async)]
 pub fn hub_file_open(state: State<'_, AppState>, item: i64) -> Result<()> {
     let (_, path) = kept_file(&state, item)?;
-    crate::workspace::spawn_detached(&["xdg-open".to_string(), path.to_string_lossy().into_owned()], &std::env::temp_dir())
+    crate::platform::open_path(&path, &std::env::temp_dir())
 }
 
 /// An image kept with the project, as a `data:` URL for its preview (the window shows no file path).
@@ -175,7 +175,7 @@ pub fn hub_open_link(state: State<'_, AppState>, project_id: i64, item: Option<i
         None => hub::get(&state.conn(), project_id)?.repo_url,
     };
     let url = url.filter(|u| u.starts_with("https://") || u.starts_with("http://")).ok_or_else(|| AppError::new("not_found", "Pas d'adresse web"))?;
-    crate::workspace::spawn_detached(&["xdg-open".to_string(), url], &std::env::temp_dir())
+    crate::platform::open_url(&url, &std::env::temp_dir())
 }
 
 // ───────────────────────────── repository ─────────────────────────────
@@ -214,7 +214,7 @@ pub fn hub_repo(state: State<'_, AppState>, id: i64) -> Result<Option<RepoView>>
 #[tauri::command(async)]
 pub fn hub_export(path: String, markdown: String) -> Result<String> {
     let p = PathBuf::from(&path);
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = crate::platform::home_canonical().unwrap_or_default();
     let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| d.starts_with(&home));
     if !p.is_absolute() || ext_of(&p) != "md" || !parent_ok || markdown.len() > 2 * 1024 * 1024 {
         return Err(AppError::new("invalid_path", "Choisis un fichier .md dans ton dossier personnel"));

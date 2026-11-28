@@ -11,7 +11,6 @@
 use crate::error::Result;
 use serde_json::{Map, Value};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -68,12 +67,12 @@ pub fn set_in(path: &Path, name: &str, value: Option<&str>) -> Result<()> {
     };
     let tmp = path.with_extension("json.tmp");
     {
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        let mut f = crate::platform::private(std::fs::OpenOptions::new().write(true).create(true).truncate(true)).open(&tmp)?;
         f.write_all(Value::Object(all).to_string().as_bytes())?;
         f.sync_all()?;
     }
     std::fs::rename(&tmp, path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    crate::platform::restrict_file(path)?;
     Ok(())
 }
 
@@ -114,8 +113,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("secrets.json");
         set_in(&p, OPENROUTER, Some("  sk-or-v1-abcdef123456  ")).unwrap();
-        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        if cfg!(unix) {
+            assert_eq!(crate::platform::mode_of(&std::fs::metadata(&p).unwrap()), Some(0o600));
+        }
         assert_eq!(read_all(&p)[OPENROUTER], "sk-or-v1-abcdef123456");
         set_in(&p, "other", Some("x")).unwrap();
         set_in(&p, OPENROUTER, None).unwrap();

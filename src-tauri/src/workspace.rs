@@ -139,7 +139,7 @@ pub fn reveal(dir: &Path) -> Result<()> {
         return Err(AppError::new("invalid_target", format!("{} no longer exists", dir.display())));
     }
     let cwd = if dir.is_dir() { dir } else { dir.parent().unwrap_or(Path::new("/")) };
-    spawn_detached(&["xdg-open".to_string(), dir.to_string_lossy().into_owned()], cwd)
+    crate::platform::open_path(dir, cwd)
 }
 
 #[cfg(test)]
