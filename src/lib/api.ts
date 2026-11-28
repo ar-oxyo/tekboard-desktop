@@ -37,6 +37,8 @@ export interface Settings {
   terminalRunCmd: string;
   mySyncMinutes: number;
   myAutoReconnect: boolean;
+  /** Minutes between two reads of the agenda subscription feeds (0 = only when asked). */
+  calSyncMinutes: number;
   /** Interface language. */
   language: "fr" | "en";
   /** Only Epitech projects in lists, planning and Artix. */
@@ -1377,6 +1379,42 @@ export interface AgendaItem {
   projectKey: string | null;
   /** Whose agenda: the student account, the AER one, or the same session in both. */
   account: "student" | "aer" | "both";
+  /** Room, from the agenda subscription feed. */
+  room: string | null;
+  /** Cancelled in the feed, or gone from it while still ahead. */
+  cancelled: boolean;
+  /** What the feed changed lately. */
+  changed: "new" | "moved" | "room" | "cancelled" | null;
+  /** Read from the subscription feed, or confirmed by it. */
+  feed: boolean;
+}
+// ── Agenda subscription (src-tauri/src/calfeed.rs, commands_cal.rs)
+export type CalAccount = "student" | "aer";
+/** One account's feed. The link itself never reaches the window: its host and a masked end only. */
+export interface CalFeedStatus {
+  account: CalAccount;
+  configured: boolean;
+  host: string | null;
+  tail: string | null;
+  fetchedAt: number | null;
+  okAt: number | null;
+  error: string | null;
+  failures: number;
+  /** Sessions ahead read from the feed. */
+  events: number;
+  /** A MY Epitech session of this account is in memory: the link can be fetched from it. */
+  canFetch: boolean;
+  /** Offered: always for the student account, once added for the AER one. */
+  available: boolean;
+}
+export interface CalStatus {
+  minutes: number;
+  feeds: CalFeedStatus[];
+}
+export interface CalRefresh {
+  changes: number;
+  failed: number;
+  feeds: CalFeedStatus[];
 }
 // ── Projet HUB (src-tauri/src/hub.rs)
 export type HubStage = "idea" | "prep" | "dev" | "testing" | "pitch" | "done" | "archived";
@@ -2107,6 +2145,11 @@ export const api = {
   myImportSubjects: () => invoke<{ imported: number; problems: string[] }>("my_import_subjects"),
   myAgenda: () => invoke<Agenda>("my_agenda"),
   myAerStatus: () => invoke<AerStatus>("my_aer_status"),
+  calStatus: () => invoke<CalStatus>("cal_status"),
+  calSetLink: (account: CalAccount, link: string) => invoke<CalFeedStatus>("cal_set_link", { account, link }),
+  calFetchLink: (account: CalAccount) => invoke<CalFeedStatus>("cal_fetch_link", { account }),
+  calRemove: (account: CalAccount) => invoke<void>("cal_remove", { account }),
+  calRefresh: () => invoke<CalRefresh>("cal_refresh"),
   hubList: () => invoke<Array<{ project: HubProject; facts: HubFacts }>>("hub_list"),
   hubGet: (id: number) => invoke<{ project: HubProject; items: HubItem[]; facts: HubFacts }>("hub_get", { id }),
   hubSave: (project: Partial<HubProject> & { name: string }) => invoke<HubProject>("hub_save", { project }),

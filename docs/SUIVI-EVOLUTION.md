@@ -16,7 +16,7 @@ La copie principale (`redesign/tekboard-ui`), `experience-v2`, `productivity-hub
 Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; je les renumérote à la fusion.
 
 ## État des lots
-- [ ] 1a Agenda ICS (`evo/agenda`)
+- [x] 1a Agenda ICS (`evo/agenda`) : fusionné le 28/11 (migration `cal_feed_*` placée après `progress_pct`)
 - [x] 1b Statuts, progression réelle, fluidité (`evo/daily`) : fusionné le 28/11
 - [ ] 1c Stats et TekShare (`evo/stats-share`)
 - [ ] 2 HUB : passe 1 idées et constellation, passe 2 espace projet et pitch (`evo/hub`)

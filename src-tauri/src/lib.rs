@@ -3,6 +3,7 @@ pub mod arena;
 pub mod analytics;
 pub mod credits;
 pub mod bench;
+pub mod calfeed;
 pub mod board_contract;
 pub mod boards;
 pub mod brain;
@@ -12,6 +13,7 @@ pub mod claude;
 pub mod commands;
 pub mod commands_ai;
 pub mod commands_boards;
+pub mod commands_cal;
 pub mod commands_brain;
 pub mod commands_connect;
 pub mod commands_app;
@@ -119,6 +121,7 @@ fn start(app: &mut tauri::App) -> std::result::Result<(), String> {
     }
     app.manage(AppState { db, data_dir, cache_dir, jobs: jobs::Jobs::default(), my: Mutex::new(myepitech::Session::default()), my_aer: Mutex::new(myepitech::Session::default()), my_syncing: Mutex::new(false) });
     commands_my::start_background(app.handle().clone());
+    commands_cal::start_background(app.handle().clone());
     commands_ai::start_background(app.handle().clone());
     // Artix's tools, reachable by the Claude Code runs TekBoard starts (see ai::ipc).
     if let Err(e) = ai::ipc::serve(app.handle().clone()) {
@@ -384,6 +387,11 @@ pub fn run() {
             commands_my::my_overview,
             commands_my::my_apply_deadlines,
             commands_my::my_agenda,
+            commands_cal::cal_status,
+            commands_cal::cal_set_link,
+            commands_cal::cal_fetch_link,
+            commands_cal::cal_remove,
+            commands_cal::cal_refresh,
             commands_my::my_documents,
             commands_my::my_import_subjects,
             commands_my::my_academic,

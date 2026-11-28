@@ -449,6 +449,33 @@ const MIGRATIONS: &[&str] = &[
      CREATE INDEX hub_items_project ON hub_items(project_id, kind);",
     // How far along the student says the project is (0 to 100). Never guessed: NULL until typed.
     "ALTER TABLE repo_meta ADD COLUMN progress_pct INTEGER;",
+    // 1.3: calendar subscription feeds (`calfeed`), one per account (`student`, `aer`). The
+    // link itself is a credential and lives in `secrets.json`, never here.
+    "CREATE TABLE cal_feed_state (
+        account TEXT PRIMARY KEY,
+        etag TEXT,
+        last_modified TEXT,
+        fetched_at INTEGER,
+        ok_at INTEGER,
+        error TEXT,
+        failures INTEGER NOT NULL DEFAULT 0
+     );
+     CREATE TABLE cal_feed_events (
+        account TEXT NOT NULL,
+        uid TEXT NOT NULL,
+        recurrence_id TEXT NOT NULL DEFAULT '',
+        start_at TEXT NOT NULL,
+        end_at TEXT,
+        all_day INTEGER NOT NULL DEFAULT 0,
+        title TEXT NOT NULL,
+        location TEXT,
+        status TEXT NOT NULL DEFAULT 'CONFIRMED',
+        hash TEXT NOT NULL,
+        first_seen INTEGER NOT NULL,
+        changed_at INTEGER,
+        change TEXT,
+        PRIMARY KEY (account, uid, recurrence_id)
+     );",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -886,6 +913,26 @@ mod tests {
         migrate(&conn).unwrap();
         let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(v as usize, MIGRATIONS.len());
+    }
+
+    #[test]
+    fn the_calendar_feed_migration_adds_its_tables_to_an_older_database() {
+        // A database written by 1.2 (every migration but the last) gains the two tables, empty.
+        let conn = Connection::open_in_memory().unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(MIGRATIONS.len() - 1) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        let has = |t: &str| conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [t], |r| r.get::<_, i64>(0)).unwrap() == 1;
+        assert!(!has("cal_feed_state") && !has("cal_feed_events"));
+        migrate(&conn).unwrap();
+        assert!(has("cal_feed_state") && has("cal_feed_events"));
+        conn.execute("INSERT INTO cal_feed_events (account, uid, start_at, title, hash, first_seen) VALUES ('student', 'u1', '2026-11-27T08:00:00Z', 'Kick-off', 'h', 1)", []).unwrap();
+        // One row per (account, uid, recurrence_id): an instance of a series has its own.
+        assert!(conn.execute("INSERT INTO cal_feed_events (account, uid, start_at, title, hash, first_seen) VALUES ('student', 'u1', '2026-11-27T08:00:00Z', 'Again', 'h', 1)", []).is_err());
+        conn.execute("INSERT INTO cal_feed_events (account, uid, recurrence_id, start_at, title, hash, first_seen) VALUES ('student', 'u1', '20261204T080000Z', '2026-12-04T08:00:00Z', 'Again', 'h', 1)", []).unwrap();
+        let failures: i64 = { conn.execute("INSERT INTO cal_feed_state (account) VALUES ('aer')", []).unwrap(); conn.query_row("SELECT failures FROM cal_feed_state", [], |r| r.get(0)).unwrap() };
+        assert_eq!(failures, 0);
     }
 
     #[test]

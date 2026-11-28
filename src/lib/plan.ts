@@ -159,6 +159,8 @@ export interface CalItem {
   exam: boolean;
   /** A session of one of your projects you are not registered to: shown, but not busy time. */
   unregistered: boolean;
+  /** Cancelled in the agenda subscription feed: drawn struck out, never busy time. */
+  cancelled: boolean;
   event?: PlanEvent;
   agenda?: AgendaItem;
 }
@@ -190,7 +192,7 @@ export function calItems(state: PlanState | undefined, agenda: AgendaItem[], pro
   const out: CalItem[] = [];
   for (const e of state?.events ?? []) {
     const p = e.project ? byKey.get(e.project) : undefined;
-    out.push({ id: `p${e.id}`, source: "plan", kind: e.kind, title: e.title, start: e.start * 1000, end: e.end * 1000, allDay: e.allDay, project: e.project, color: entryColor(e, p, categories), detail: e.notes || null, module: p?.module ?? null, done: e.done, exam: false, unregistered: false, event: e });
+    out.push({ id: `p${e.id}`, source: "plan", kind: e.kind, title: e.title, start: e.start * 1000, end: e.end * 1000, allDay: e.allDay, project: e.project, color: entryColor(e, p, categories), detail: e.notes || null, module: p?.module ?? null, done: e.done, exam: false, unregistered: false, cancelled: false, event: e });
   }
   agenda.forEach((a, n) => {
     // A project left out of the calendar (a year-long one, say): its school items are not drawn.
@@ -214,7 +216,7 @@ export function calItems(state: PlanState | undefined, agenda: AgendaItem[], pro
       } else end = Number.isNaN(stop) || stop <= at ? at + 60 * MIN : stop;
     }
     const p = a.repoPath ? byKey.get(a.repoPath) : undefined;
-    out.push({ id: `m${n}-${a.kind}-${a.start ?? a.day}`, source: "my", kind, title: a.title, start, end, allDay, project: a.repoPath, color: a.kind === "deadline" ? KIND_COLOR.deadline : (p?.color ?? KIND_COLOR[kind]), detail: a.detail, module: a.module, done: false, exam: a.exam, unregistered: a.status === "not_registered", agenda: a });
+    out.push({ id: `m${n}-${a.kind}-${a.start ?? a.day}`, source: "my", kind, title: a.title, start, end, allDay, project: a.repoPath, color: a.kind === "deadline" ? KIND_COLOR.deadline : (p?.color ?? KIND_COLOR[kind]), detail: a.detail, module: a.module, done: false, exam: a.exam, unregistered: a.status === "not_registered", cancelled: !!a.cancelled, agenda: a });
   });
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }
@@ -228,7 +230,7 @@ export interface Span {
 
 /** Time that cannot hold a work session: personal entries and the school sessions that are yours. */
 export function busySpans(items: CalItem[]): Span[] {
-  return items.filter((i) => !i.allDay && !i.unregistered && i.kind !== "deadline" && i.kind !== "start" && i.kind !== "campus" && i.kind !== "reminder").map((i) => ({ start: i.start, end: i.end }));
+  return items.filter((i) => !i.allDay && !i.unregistered && !i.cancelled && i.kind !== "deadline" && i.kind !== "start" && i.kind !== "campus" && i.kind !== "reminder").map((i) => ({ start: i.start, end: i.end }));
 }
 
 /** Free spans of at least `minMinutes` inside working hours, between `from` and `to`. */
@@ -337,7 +339,7 @@ export function workload(items: CalItem[], prefs: PlanPrefs, from: number, days:
     for (const i of items) {
       if (i.end <= day || i.start >= addDays(day, 1)) continue;
       if (i.kind === "deadline") load.handIns.push(i.title);
-      else if (i.allDay || i.unregistered || i.kind === "campus" || i.kind === "start" || i.kind === "reminder") continue;
+      else if (i.allDay || i.unregistered || i.cancelled || i.kind === "campus" || i.kind === "start" || i.kind === "reminder") continue;
       else if (i.kind === "activity") load.school += overlap(i, day);
       else if (i.kind === "session" || i.kind === "task") load.work += overlap(i, day);
       else load.other += overlap(i, day);
@@ -532,4 +534,4 @@ export function parseDur(text: string, bare: "h" | "min" = "h"): number | null {
 export const durInput = (minutes: number | null) => (minutes === null ? "" : minutes < 60 ? `${minutes}m` : minutes % 60 === 0 ? `${minutes / 60}h` : `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}`);
 
 /** Mandatory sessions of your projects, still ahead, that you are not registered to. */
-export const toRegister = (items: CalItem[], now: number, days = 21) => items.filter((i) => i.unregistered && i.agenda?.mandatory && i.start > now && i.start < addDays(now, days));
+export const toRegister = (items: CalItem[], now: number, days = 21) => items.filter((i) => i.unregistered && !i.cancelled && i.agenda?.mandatory && i.start > now && i.start < addDays(now, days));

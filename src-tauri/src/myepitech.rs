@@ -22,7 +22,8 @@ pub const TITLE_PREFIX: &str = "TEKBOARD_TOKEN:";
 /// Routes read at each sync, found in the site's public front-end code and limited to the
 /// ones a student account may read (staff dashboards answer 403). All are GET and concern
 /// the signed-in user only. `{from}` / `{to}` are replaced by a date window around today.
-/// The calendar token route is left out on purpose: its answer is a credential.
+/// The calendar token route is left out on purpose: its answer is a credential. It is read
+/// apart, on a click only (`read_calendar_link`), and its answer goes to `secrets.json`.
 pub const ROUTES: &[(&str, &str)] = &[
     ("/auth/verify", "Account"),
     ("/units/instances/projects?page=1&limit=50&status=ongoing&registeredOnly=true", "Ongoing projects"),
@@ -46,6 +47,33 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("/events?startDate={from}&endDate={to}&registered=me", "My timetable (sessions I am registered to)"),
     ("/students/evaluations/marks", "Marks"),
 ];
+
+/// The account's calendar subscription token, as the site's own "export calendar" menu reads
+/// it (`GET /calendar_token` → `{ "token": … }`; its `PATCH` renews the link and is never sent).
+pub const CALENDAR_TOKEN_ROUTE: &str = "/calendar_token";
+
+/// The subscription link the site builds from that token: `{API}/events/calendar/{token}`,
+/// here with the sessions you are registered to (`registered=me`). Without dates, the site
+/// serves one month back and six months ahead.
+pub fn calendar_link(body: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let token = v["token"].as_str().or_else(|| v["data"]["token"].as_str())?.trim();
+    let ok = (8..=512).contains(&token.len()) && token.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    ok.then(|| format!("{API}/events/calendar/{token}?registered=me"))
+}
+
+/// One GET of `CALENDAR_TOKEN_ROUTE` with the token in memory. The answer is never logged
+/// nor quoted in an error.
+pub fn read_calendar_link(token: &str) -> Result<String> {
+    let (status, body) = get(&agent(), token, CALENDAR_TOKEN_ROUTE);
+    match status {
+        200..=299 => calendar_link(&body).ok_or_else(|| AppError::new("no_calendar_link", "MY Epitech n'a pas donné de lien d'agenda pour ce compte. Ouvre son Planning (menu « Exporter le calendrier ») une fois, puis réessaie, ou colle le lien toi-même.")),
+        401 => Err(AppError::new("my_unauthorized", "MY Epitech a refusé la session : reconnecte-toi, puis réessaie.")),
+        404 => Err(AppError::new("no_calendar_link", "MY Epitech n'a pas encore de lien d'agenda pour ce compte. Ouvre son Planning (menu « Exporter le calendrier ») une fois, puis réessaie, ou colle le lien toi-même.")),
+        0 => Err(AppError::new("my_unreachable", "MY Epitech ne répond pas. Réessaie plus tard.")),
+        s => Err(AppError::new("my_refused", format!("MY Epitech a répondu HTTP {s} au lieu du lien d'agenda."))),
+    }
+}
 
 /// Per-project details read after the list of ongoing projects, for at most this many projects.
 pub const MAX_PROJECT_DETAILS: usize = 12;
@@ -432,6 +460,17 @@ mod tests {
         assert!(ROUTES.iter().all(|(r, _)| r.starts_with('/') && !r.contains("token") && !r.contains("..") && !r.contains("students/{")));
         let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 10).unwrap();
         assert_eq!(expand("/events?startDate={from}&endDate={to}", day), "/events?startDate=2026-11-03T00:00:00.000Z&endDate=2026-12-17T00:00:00.000Z");
+        assert!(!ROUTES.iter().any(|(r, _)| *r == CALENDAR_TOKEN_ROUTE));
+    }
+
+    #[test]
+    fn the_subscription_link_is_built_like_the_site_builds_it() {
+        // Made-up token: the real answer is a credential.
+        assert_eq!(calendar_link(r#"{"token":"FAKE-token_0123456789"}"#).as_deref(), Some("https://my.epitech.eu/api/events/calendar/FAKE-token_0123456789?registered=me"));
+        assert_eq!(calendar_link(r#"{"data":{"token":"FAKEtoken0123"}}"#).as_deref(), Some("https://my.epitech.eu/api/events/calendar/FAKEtoken0123?registered=me"));
+        for bad in [r#"{"token":null}"#, r#"{"token":"short"}"#, r#"{"token":"../../x/../y/zzzz"}"#, r#"{"token":"a b c d e f g h"}"#, "not json"] {
+            assert_eq!(calendar_link(bad), None, "{bad}");
+        }
     }
 
     #[test]

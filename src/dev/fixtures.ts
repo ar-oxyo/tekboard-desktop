@@ -5,6 +5,7 @@ import { skillTree } from "./skilltreeFixture";
 import { mouliReport, mouliSuite } from "./mouliFixture";
 import { compareJob, drafts } from "./playgroundFixture";
 import { boards } from "./boardsFixture";
+import { calFixtures, isFeedOn } from "./calFixture";
 
 type Fixture = unknown | ((args: Record<string, unknown>, params: URLSearchParams) => unknown);
 
@@ -37,6 +38,7 @@ const settings: Settings = {
   claudePath: null,
   terminalRunCmd: "",
   mySyncMinutes: 30,
+  calSyncMinutes: 30,
   myAutoReconnect: true,
   language: "fr",
   epitechOnly: false,
@@ -175,8 +177,8 @@ const board: BoardItem[] = repos
 
 const agenda = {
   items: [
-    { kind: "activity", title: "Follow-up CPE", day: day(1), start: iso(1, 14), end: iso(1, 15), module: "G-CPE-110", detail: "Salle 2", mine: true, mandatory: true, exam: false, repoPath: null, until: null, status: "registered", eventId: 501, projectKey: null, account: "student" },
-    { kind: "activity", title: "Keynote PSU", day: day(0), start: iso(0, 10), end: iso(0, 11), module: "G-PSU-100", detail: "Amphi", mine: true, mandatory: true, exam: false, repoPath: null, until: null, status: "registered", eventId: 502, projectKey: null, account: "both" },
+    { kind: "activity", title: "Follow-up CPE", day: day(1), start: iso(1, 14), end: iso(1, 15), module: "G-CPE-110", detail: "Salle 2", mine: true, mandatory: true, exam: false, repoPath: null, until: null, status: "registered", eventId: 501, projectKey: null, account: "student", room: null, cancelled: false, changed: null, feed: false },
+    { kind: "activity", title: "Keynote PSU", day: day(0), start: iso(0, 10), end: iso(0, 11), module: "G-PSU-100", detail: "Amphi", mine: true, mandatory: true, exam: false, repoPath: null, until: null, status: "registered", eventId: 502, projectKey: null, account: "both", room: null, cancelled: false, changed: null, feed: false },
   ],
   syncedAt: now - 40 * 60,
   modules: ["G-CPE-110", "G-PSU-100", "G-SYN-100", "G-AIA-200", "G-MUL-100"],
@@ -310,7 +312,25 @@ const hubItems = [
   hubItem(11, "member", "Lou", { role: "editor" }),
 ];
 
+// ?ics=1: the agenda subscription feed is read. It sets the rooms, moved one session and
+// cancelled another (struck out), and adds one MY Epitech did not list yet.
+function withFeed(a: typeof agenda, p: URLSearchParams): typeof agenda {
+  if (!isFeedOn(p)) return a;
+  const items = a.items.map((it) =>
+    it.eventId === 501 ? { ...it, start: iso(1, 15), end: iso(1, 16), room: "Salle 204", changed: "moved", feed: true } : it.eventId === 502 ? { ...it, room: "Amphi Turing", feed: true } : it,
+  );
+  return {
+    ...a,
+    items: [
+      ...items,
+      { kind: "activity", title: "Stand-up Synthèse", day: day(3), start: iso(3, 9), end: iso(3, 10), module: "G-SYN-100", detail: null, mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: null, eventId: null, projectKey: null, account: "student", room: "Salle 12", cancelled: true, changed: "cancelled", feed: true },
+      { kind: "activity", title: "Atelier Git", day: day(2), start: iso(2, 14), end: iso(2, 16), module: null, detail: null, mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: null, eventId: null, projectKey: null, account: "student", room: "Lab 3", cancelled: false, changed: "new", feed: true },
+    ] as typeof a.items,
+  };
+}
+
 export const fixtures: Record<string, Fixture> = {
+  ...calFixtures,
   my_overview: { syncedAt: now - 40 * 60, account: "camille.martin@epitech.eu", projects: [], creditsAcquired: 12, creditsTotal: 60, blocks: [], exams: [] },
   my_logtime: logtime,
   my_skill_tree: skillTree,
@@ -357,10 +377,12 @@ export const fixtures: Record<string, Fixture> = {
   project_run_info: { configured: null, detected: "secured", detectedFrom: "Makefile", effective: "secured", exists: true, args: null, terminal: false },
   deadline_board: board,
   // ?aer=1: an AER account is connected and its sessions sit beside the student's.
-  my_agenda: (_a: Record<string, unknown>, p: URLSearchParams) =>
+  my_agenda: (_a: Record<string, unknown>, p: URLSearchParams) => withFeed(
     p.has("aer")
-      ? { ...agenda, items: [...agenda.items, { kind: "activity", title: "Suivi de piscine (AER)", day: day(2), start: iso(2, 10), end: iso(2, 12), module: "B-PDG-100", detail: "AER · Piscine", mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: "registered", eventId: 9001, projectKey: null, account: "aer" }] }
+      ? { ...agenda, items: [...agenda.items, { kind: "activity", title: "Suivi de piscine (AER)", day: day(2), start: iso(2, 10), end: iso(2, 12), module: "B-PDG-100", detail: "AER · Piscine", mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: "registered", eventId: 9001, projectKey: null, account: "aer", room: null, cancelled: false, changed: null, feed: false }] }
       : agenda,
+    p,
+  ),
   my_aer_status: (_a: Record<string, unknown>, p: URLSearchParams) => (p.has("aer") ? { connected: true, account: "camille.martin.aer@epitech.eu", expiresAt: now + 3 * 3600, lastSync: now - 25 * 60, sessionStored: true, windowOpen: false } : { connected: false, account: null, expiresAt: null, lastSync: null, sessionStored: false, windowOpen: false }),
   startup: (_a: Record<string, unknown>, p: URLSearchParams) => ({ page: p.get("page"), sheet: p.get("sheet"), theme: p.get("theme"), repo: p.get("repo"), pick: null, tool: null, run: null, report: null, anchor: null }),
   get_settings: (_a: Record<string, unknown>, p: URLSearchParams) => ({ ...settings, onboarded: !p.has("onboarding"), theme: p.get("theme") ?? settings.theme }),

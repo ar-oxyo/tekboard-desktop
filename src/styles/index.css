@@ -1182,6 +1182,12 @@ code,
   opacity: 0.5;
   text-decoration: line-through;
 }
+/* Cancelled in the agenda subscription feed: kept in sight, struck out, never busy time. */
+.cal-event[data-cancelled],
+.cal-chip[data-cancelled] {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
 .cal-event[data-dragging] {
   opacity: 0.92;
   box-shadow: var(--shadow-pop);
