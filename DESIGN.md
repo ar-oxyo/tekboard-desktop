@@ -22,6 +22,11 @@ colors:
   warn-light: "#a8450b"
   danger-light: "#b92a37"
   teal-chart: "#00838a"
+  riso-aqua: "#5ec8e5"
+  riso-sun: "#ffb511"
+  riso-pink: "#ff48b0"
+  riso-green: "#00a95c"
+  riso-red: "#f15060"
 typography:
   display:
     fontFamily: "Archivo Variable, Inter Variable, system-ui, sans-serif"
@@ -193,7 +198,7 @@ Sheet background, 6px radius, hairline that turns blue on focus plus a 3px `acce
 - Tooltips (`Tooltips`, mounted once): every `title` attribute becomes a tooltip printed in reverse (paper text on ink). On focus only while navigating with the keyboard.
 
 ### Navigation (`app/Sidebar.tsx`)
-A flat list, no group headings: the everyday places (Today, Projects, Planning, Inbox with count), a small gap, one entry per other section (School, Stats, Lab, Connect), then pinned projects (favourites, dot size = hand-in urgency), and Artix, Templates, Settings and a single health line at the foot. A section with several screens shows them as tabs in the page bar. Active place: blue film + blue icon. Shortcuts: Ctrl+1…9 sections, Ctrl+K palette, Ctrl+B rail, Alt+←/→ history, Ctrl+/ shortcut sheet.
+A flat list, no group headings: the everyday places (Today, Projects, HUB, Planning, Inbox with count), a small gap, one entry per other section (School, Stats, Lab, Connect), then pinned projects (favourites, dot size = hand-in urgency), and Artix, Templates, Settings and a single health line at the foot. A section with several screens shows them as tabs in the page bar. Active place: blue film + blue icon. Shortcuts: Ctrl+1…9 sections (HUB is Ctrl+3), Ctrl+, Settings, Ctrl+K palette, Ctrl+B rail, Alt+←/→ history, Ctrl+/ shortcut sheet.
 
 ### Motion
 120ms (`--dur-fast`) for hovers, 180ms (`--dur-base`) for entrances, `--ease` = `cubic-bezier(0.22, 1, 0.36, 1)`. Pages rise 4px; the blocks of Today arrive 40ms apart (`.stagger`); meters fill on appear (`.meter-fill`); cards you open rise 1px (`.lift`); menus scale from their trigger; mode and design changes cross-fade colours for 200ms; a tab's content fades in (`.anim-fade`); new cards rise (`.anim-rise`); a copy turns its icon into a check for 1.6 s (`CopyButton`); a counted tap gives a little (`.tap-pop`); ticking a task draws the logo's ring then a check (`DoneCheck`, 300ms before the task is marked). Nothing loops except a spinner or a live state. Everything stops under `prefers-reduced-motion` **and** when the user turns animations off (pref `motion`, `html[data-motion="off"]`).
@@ -211,6 +216,19 @@ A flat list, no group headings: the everyday places (Today, Projects, Planning, 
 
 ### Feedback
 Reversible actions confirm with a toast that has **Annuler** (project status, classification, hide/archive, planning deletions, ticking a task). The sidebar health area shows when MY Epitech last synced; a click syncs. The palette lists recent projects first and, when you type a project's name, its actions.
+
+## HUB: l'atelier
+
+HUB (Ideas, Constellation, Projects) is where an idea becomes a project. It keeps the whole Riso sheet and adds **a little more paper**: the same two inks for meaning, a paper tooth, and printed marks.
+
+- **Paper tooth** (`.atelier`): two offset screens of tiny ink dots (`--atelier-grain`, set through the `--texture*` variables), on the quick capture and under the constellation only. Off in light mode (`data-lite`). Never an image, never `feTurbulence`.
+- **Cover inks** (`--riso-teal`, `aqua`, `sun`, `pink`, `green`, `red`, `ink`): Riso inks that exist **only** in generated covers and group envelopes. Never on a control, a text or a state. Blue and orange keep their meaning.
+- **Generated covers** (`lib/cover.ts`, `Cover` / `CoverArt` in `features/hub/marks.tsx`): two inks printed in two passes, the second through a halftone screen and 1.5–3px off register, overprinting (`--overprint`). Pattern (Trame, Anneaux, Vagues, Blocs) and pair of inks come from the project as a seed; the student may pick others (field `cover` = `<pattern>:<inks>`, nothing else is accepted).
+- **Maturity mark (the signature)**: an idea is a circle that fills with ink as it matures: a dot (raw), half (explored), full (solid); a small teal square when it became a project. Other nodes: diamond = technology, dashed circle = research, ring = objective, card = resource, folded sheet = note, hexagon in teal = skill, a cover = HUB project. The same marks in lists (`MiniMark`).
+- **Constellation**: a full-surface SVG under the page bar (no page scroll, so the plain wheel zooms). Threads are `line-strong` hairlines, blue when they touch the selection, **dotted blue + "Suggestion"** for Artix's proposals until accepted. Groups are soft envelopes (a hull with a thick round stroke, 13% of the group ink). Labels keep a constant size at any zoom (`--k`) and thin out when far. Floating controls (filters, zoom, minimap) sit on `surface` with a hairline; only the "new idea" input floats with a shadow.
+- **Plan view**: the same nodes as rows on hairlines, by group then by kind, with what each is linked to. Light mode opens on it; nothing is lost.
+- **Motion**: a new node rises out of the paper once (`.cst-new`, 180ms); the camera glides 420ms with the shared ease. Both stop when animations are off.
+- Still true here: two meaning inks, no glow, no glass, no card in a card, one ink-black primary per screen ("Noter" on Ideas, "Nouvelle idée" on the map).
 
 ## Do's and Don'ts
 

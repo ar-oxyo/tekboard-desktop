@@ -171,7 +171,7 @@ function GroupSelect({ ideas, graph, value }: { ideas: Idea[]; graph: HubGraph; 
         }}
       >
         <Input autoFocus className="h-7 w-40" value={naming} placeholder={t("Nom du groupe")} aria-label={t("Nom du groupe")} onChange={(e) => setNaming(e.target.value)} />
-        <Select<IdeaGroup["color"]> size="sm" value={ink} onChange={setInk} label={t("Encre du groupe")} options={GROUP_INKS.map((g) => ({ value: g.id, label: g.label, icon: <span className="size-2.5 rounded-full" style={{ background: `var(--riso-${g.id})` }} /> }))} />
+        <Select<IdeaGroup["color"]> size="sm" className="w-32" value={ink} onChange={setInk} label={t("Encre du groupe")} options={GROUP_INKS.map((g) => ({ value: g.id, label: g.label, icon: <span className="size-2.5 rounded-full" style={{ background: `var(--riso-${g.id})` }} /> }))} />
         <IconButton label={t("Créer le groupe")} type="submit">
           <Check className="size-4" />
         </IconButton>
@@ -185,6 +185,7 @@ function GroupSelect({ ideas, graph, value }: { ideas: Idea[]; graph: HubGraph; 
   return (
     <Select<string>
       size="sm"
+      className="w-40"
       value={value === null ? NONE : String(value)}
       label={t("Groupe")}
       onChange={(v) => (v === NEW ? setNaming("") : void actions.group(ids, v === NONE ? null : Number(v)))}
@@ -209,8 +210,8 @@ export function IdeaDetails({ idea, node, scene, graph, onPick, compact }: { ide
     <div className="flex flex-col gap-4">
       <IdeaText idea={idea} onSave={save} />
       <div className="flex flex-wrap items-center gap-2">
-        <Select<IdeaCategory> size="sm" value={idea.category} label={t("Catégorie")} onChange={(category) => save({ category })} options={CATEGORIES.map((c) => ({ value: c.id, label: c.label }))} />
-        <Select<string> size="sm" value={idea.kind} label={t("Sorte de nœud")} onChange={(kind) => save({ kind: kind as Idea["kind"] })} options={NODE_TYPES.filter((n) => ["idea", "technology", "research", "objective", "resource"].includes(n.id)).map((n) => ({ value: n.id, label: typeLabel(n.id) }))} />
+        <Select<IdeaCategory> size="sm" className="w-36" value={idea.category} label={t("Catégorie")} onChange={(category) => save({ category })} options={CATEGORIES.map((c) => ({ value: c.id, label: c.label }))} />
+        <Select<string> size="sm" className="w-36" value={idea.kind} label={t("Sorte de nœud")} onChange={(kind) => save({ kind: kind as Idea["kind"] })} options={NODE_TYPES.filter((n) => ["idea", "technology", "research", "objective", "resource"].includes(n.id)).map((n) => ({ value: n.id, label: typeLabel(n.id) }))} />
         <GroupSelect ideas={[idea]} graph={graph} value={idea.groupId} />
       </div>
       {idea.kind === "idea" && <MaturityControl value={idea.maturity} onChange={(maturity) => save({ maturity })} />}

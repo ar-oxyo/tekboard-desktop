@@ -112,7 +112,7 @@ export default function ConstellationPage() {
       ) : (
         <div className="relative flex min-h-0 flex-1 border-t border-line">
           {view === "map" ? <MapView scene={scene} pos={pos} groups={graph.data.groups} selected={selected} setSelected={setSelected} filters={filters} setFilters={setFilters} /> : <PlanView scene={scene} groups={graph.data.groups} selected={selected} setSelected={setSelected} filters={filters} setFilters={setFilters} />}
-          <aside className={cn("w-[340px] shrink-0 overflow-y-auto border-l border-line bg-panel p-5", "@max-[52rem]:absolute @max-[52rem]:inset-y-0 @max-[52rem]:right-0 @max-[52rem]:z-10 @max-[52rem]:shadow-pop", !selected.length && !suggestions.length && !suggesting && "@max-[52rem]:hidden")} aria-label={t("Détails")}>
+          <aside className={cn("w-[340px] shrink-0 overflow-x-hidden overflow-y-auto border-l border-line bg-panel p-5", "@max-[52rem]:absolute @max-[52rem]:inset-y-0 @max-[52rem]:right-0 @max-[52rem]:z-10 @max-[52rem]:shadow-pop", !selected.length && !suggestions.length && !suggesting && "@max-[52rem]:hidden")} aria-label={t("Détails")}>
             {jobError && (
               <Notice tone="warn" className="mb-4" action={<IconButton label={t("Fermer")} onClick={() => setJob(null)}><X className="size-3.5" /></IconButton>}>
                 {jobError}
@@ -525,7 +525,7 @@ function MapView({ scene, pos: laid, groups, selected, setSelected, filters, set
                 {on && <circle r={r + 5} className="cst-ring" />}
                 {focus === n.key && <circle r={r + 9} className="cst-focus" />}
                 <text y={n.type === "project" ? r : r} dy="1.35em" textAnchor="middle" className={cn("cst-label", (n.type === "project" || on) && "cst-keep")}>
-                  {n.label.length > 34 ? `${n.label.slice(0, 32)}…` : n.label}
+                  {n.label.length > 30 ? `${n.label.slice(0, 28)}…` : n.label}
                 </text>
                 <text y={r} dy="2.75em" textAnchor="middle" className="cst-sub">
                   {n.type === "idea" && n.category ? categoryLabel(n.category) : typeLabel(n.type)}

@@ -148,6 +148,14 @@
    "description": "Printed in reverse: paper text on a block of ink.",
    "html": "<span class=\"ds-tip\">Ouvrir le Doctor</span>",
    "css": ".ds-tip{background:#1d1b19;color:#f3efe6;border-radius:5px;padding:4px 8px;font:12px/16px 'Inter Variable',sans-serif}"
+  },
+  {
+   "name": "Generated Cover",
+   "kind": "custom",
+   "refersTo": "hub-cover",
+   "description": "A HUB project's cover: two Riso inks in two passes, one through a halftone screen, slightly off register, shapes drawn from the project as a seed.",
+   "html": "<span class=\"ds-cover\"><i></i><b></b></span>",
+   "css": ".ds-cover{position:relative;display:block;width:160px;height:100px;border:1px solid #ddd6c7;border-radius:4px;background:#f9f7f1;overflow:hidden}.ds-cover i{position:absolute;left:70px;top:14px;width:70px;height:70px;border-radius:50%;background:radial-gradient(#ff48b0 35%,transparent 38%) 0 0/5px 5px;transform:translate(2px,1px)}.ds-cover b{position:absolute;left:24px;top:30px;width:40px;height:40px;border-radius:50%;background:#5ec8e5;mix-blend-mode:multiply}"
   }
  ],
  "narrative": {
@@ -179,6 +187,11 @@
     "name": "The No Ghost Card Rule",
     "body": "Hairline or shadow, never both; shadows only on floating layers.",
     "section": "elevation"
+   },
+   {
+    "name": "The Atelier Rule",
+    "body": "HUB adds paper tooth and Riso cover inks (teal, aqua, sun, pink, green, red) only for generated covers and group envelopes; blue and orange keep their meaning, never decoration.",
+    "section": "colors"
    }
   ],
   "dos": [

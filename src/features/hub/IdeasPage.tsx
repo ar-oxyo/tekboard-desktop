@@ -158,6 +158,7 @@ function Capture({ onNoted }: { onNoted: (i: Idea) => void }) {
         />
         <Select<string>
           size="sm"
+          className="w-44"
           value={chosen}
           label={t("Catégorie")}
           onChange={(v) => setChosen(v as IdeaCategory | typeof AUTO)}

@@ -1512,6 +1512,10 @@ code,
   stroke-width: calc(1px / var(--k));
   stroke-dasharray: calc(4px / var(--k)) calc(3px / var(--k));
 }
+/* The keyboard's place on the map, only while navigating with the keyboard. */
+.cst:not(:focus-visible) .cst-focus {
+  display: none;
+}
 .cst-envelope {
   stroke-linejoin: round;
   stroke-linecap: round;
