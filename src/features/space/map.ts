@@ -27,7 +27,9 @@ export interface TableDef {
   seats: Seat[];
 }
 
-export type DecoKind = "plant" | "shelf" | "counter" | "sofa" | "rug" | "board" | "lamp";
+/** Furniture on the floor, and things hung on a wall tile (`window`, `wallboard`, `menu`, `screen`,
+ * `sign`, `entrance`), which never change where people can walk. */
+export type DecoKind = "plant" | "shelf" | "counter" | "sofa" | "rug" | "board" | "lamp" | "armchair" | "stool" | "cooler" | "window" | "wallboard" | "menu" | "screen" | "sign" | "entrance";
 export interface Deco {
   kind: DecoKind;
   x: number;
@@ -37,7 +39,7 @@ export interface Deco {
   solid: boolean;
 }
 
-interface Room {
+export interface Room {
   zone: Zone;
   name: string;
   floor: Floor;
@@ -80,29 +82,59 @@ export const TABLES: TableDef[] = [
 ];
 
 export const DECO: Deco[] = [
+  // Coworking: a whiteboard over each table, windows between them, a water fountain.
   { kind: "plant", x: 1, y: 1, w: 1, h: 1, solid: true },
   { kind: "plant", x: 22, y: 1, w: 1, h: 1, solid: true },
   { kind: "plant", x: 1, y: 9, w: 1, h: 1, solid: true },
   { kind: "plant", x: 22, y: 9, w: 1, h: 1, solid: true },
   { kind: "rug", x: 8, y: 7, w: 7, h: 2, solid: false },
+  { kind: "wallboard", x: 3, y: 0, w: 4, h: 1, solid: false },
+  { kind: "wallboard", x: 10, y: 0, w: 4, h: 1, solid: false },
+  { kind: "wallboard", x: 17, y: 0, w: 4, h: 1, solid: false },
+  { kind: "window", x: 8, y: 0, w: 1, h: 1, solid: false },
+  { kind: "window", x: 15, y: 0, w: 1, h: 1, solid: false },
+  { kind: "cooler", x: 22, y: 5, w: 1, h: 1, solid: true },
+  // Library: shelves along the walls, high windows, a reading corner with a lamp.
   { kind: "shelf", x: 25, y: 1, w: 13, h: 1, solid: true },
   { kind: "shelf", x: 24, y: 9, w: 4, h: 1, solid: true },
   { kind: "shelf", x: 35, y: 9, w: 4, h: 1, solid: true },
   { kind: "lamp", x: 24, y: 1, w: 1, h: 1, solid: true },
+  { kind: "window", x: 28, y: 0, w: 2, h: 1, solid: false },
+  { kind: "window", x: 33, y: 0, w: 2, h: 1, solid: false },
+  { kind: "rug", x: 34, y: 3, w: 4, h: 5, solid: false },
+  { kind: "armchair", x: 35, y: 4, w: 1, h: 1, solid: true },
+  { kind: "armchair", x: 35, y: 6, w: 1, h: 1, solid: true },
+  { kind: "lamp", x: 37, y: 5, w: 1, h: 1, solid: true },
+  // Café: the counter and its machine, a menu on the wall, stools, sofas and plants.
   { kind: "counter", x: 1, y: 14, w: 5, h: 1, solid: true },
+  { kind: "menu", x: 9, y: 13, w: 3, h: 1, solid: false },
+  { kind: "stool", x: 2, y: 15, w: 1, h: 1, solid: false },
+  { kind: "stool", x: 4, y: 15, w: 1, h: 1, solid: false },
   { kind: "sofa", x: 2, y: 21, w: 4, h: 1, solid: true },
   { kind: "sofa", x: 7, y: 21, w: 4, h: 1, solid: true },
   { kind: "plant", x: 12, y: 22, w: 1, h: 1, solid: true },
+  { kind: "plant", x: 12, y: 15, w: 1, h: 1, solid: true },
+  { kind: "plant", x: 1, y: 22, w: 1, h: 1, solid: true },
+  // Focus: dimmed light (drawn over the room), a "quiet" sign, plants.
   { kind: "plant", x: 14, y: 22, w: 1, h: 1, solid: true },
   { kind: "plant", x: 23, y: 22, w: 1, h: 1, solid: true },
   { kind: "rug", x: 15, y: 15, w: 8, h: 6, solid: false },
-  { kind: "board", x: 26, y: 14, w: 4, h: 1, solid: true },
-  { kind: "board", x: 34, y: 14, w: 3, h: 1, solid: true },
+  { kind: "sign", x: 21, y: 13, w: 1, h: 1, solid: false },
+  // Meeting rooms: a screen on the wall, a plant.
+  { kind: "screen", x: 26, y: 13, w: 4, h: 1, solid: false },
+  { kind: "screen", x: 34, y: 13, w: 3, h: 1, solid: false },
+  { kind: "plant", x: 25, y: 22, w: 1, h: 1, solid: true },
+  { kind: "plant", x: 38, y: 22, w: 1, h: 1, solid: true },
+  // Corridor.
   { kind: "plant", x: 12, y: 11, w: 1, h: 1, solid: true },
   { kind: "plant", x: 26, y: 11, w: 1, h: 1, solid: true },
+  { kind: "entrance", x: 23, y: 10, w: 1, h: 1, solid: false },
 ];
 
-export const SPAWN = { x: 20, y: 12 };
+/** The entrance (a door in the corridor's wall): new arrivals step out of it. */
+export const ENTRANCE = { x: 23, y: 10 };
+
+export const SPAWN = { x: 23, y: 11 };
 
 function build(): { floor: Floor[][]; solid: boolean[][]; zone: (Zone | null)[][] } {
   const floor: Floor[][] = Array.from({ length: H }, () => Array<Floor>(W).fill("wall"));
@@ -142,6 +174,11 @@ export function zoneAt(x: number, y: number): Zone | null {
   const tx = Math.round(x);
   const ty = Math.round(y);
   return tx >= 0 && ty >= 0 && tx < W && ty < H ? MAP.zone[ty][tx] : null;
+}
+
+/** The room's rectangle, for things drawn per room (the focus room's dim light). */
+export function roomOf(zone: Zone): Room[] {
+  return ROOMS.filter((r) => r.zone === zone);
 }
 
 export function roomName(x: number, y: number): string | null {

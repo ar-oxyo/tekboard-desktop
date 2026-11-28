@@ -533,6 +533,19 @@ const MIGRATIONS: &[&str] = &[
         CHECK (task_id <> depends_on)
      );
      CREATE INDEX task_deps_on ON task_deps (depends_on);",
+    // v1.3: TekSpace invitations to contacts who are away (see `connect::invites`), handed
+    // over when their device reconnects. Names and the host's public fingerprint only.
+    "CREATE TABLE space_invites (
+        to_fp TEXT NOT NULL,
+        space TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        host_nick TEXT NOT NULL DEFAULT '',
+        host_fp TEXT NOT NULL,
+        v INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (to_fp, space)
+     );",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -991,6 +1004,24 @@ mod tests {
         conn.execute("INSERT INTO cal_feed_events (account, uid, recurrence_id, start_at, title, hash, first_seen) VALUES ('student', 'u1', '20261204T080000Z', '2026-12-04T08:00:00Z', 'Again', 'h', 1)", []).unwrap();
         let failures: i64 = { conn.execute("INSERT INTO cal_feed_state (account) VALUES ('aer')", []).unwrap(); conn.query_row("SELECT failures FROM cal_feed_state", [], |r| r.get(0)).unwrap() };
         assert_eq!(failures, 0);
+    }
+
+    #[test]
+    fn the_space_invites_migration_adds_an_empty_table_to_an_older_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        let at = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE space_invites")).unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(at) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        conn.execute("INSERT INTO connect_contacts (fp, nick, avatar, trusted, blocked, first_seen, last_seen) VALUES ('f', 'Léa', '', 1, 0, 1, 1)", []).unwrap();
+        migrate(&conn).unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM space_invites", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        let trusted: i64 = conn.query_row("SELECT trusted FROM connect_contacts WHERE fp = 'f'", [], |r| r.get(0)).unwrap();
+        assert_eq!(trusted, 1, "contacts are kept");
+        conn.execute("INSERT INTO space_invites (to_fp, space, host_fp, created_at, expires_at) VALUES ('f', 's1', 'h', 1, 2)", []).unwrap();
+        assert!(conn.execute("INSERT INTO space_invites (to_fp, space, host_fp, created_at, expires_at) VALUES ('f', 's1', 'h', 3, 4)", []).is_err(), "one per contact and space");
     }
 
     #[test]

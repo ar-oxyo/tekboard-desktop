@@ -292,6 +292,8 @@ const connect = {
   space: true,
 };
 
+const spaceWaiting = new Set<string>(["c0ffee0044556677"]);
+
 const local = (offset: number, hour: number, min = 0) => {
   const d = at(offset, hour, min);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -355,6 +357,13 @@ export const fixtures: Record<string, Fixture> = {
   connect_state: connect,
   my_academic: academic,
   connect_configure: (a: Record<string, unknown>) => Object.assign(connect, { profile: (a.config as { profile: unknown }).profile }),
+  // TekSpace: messages go nowhere in the demo; an invitation to Inès (away) is kept for her return.
+  session_send: null,
+  session_broadcast: 0,
+  space_invite: (a: Record<string, unknown>) => (((a.invite as { to?: string })?.to ?? "") === "f00dbabe00112233" ? "sent" : (spaceWaiting.add(String((a.invite as { to?: string })?.to)), "queued")),
+  space_invites_pending: () => [...spaceWaiting],
+  space_invite_cancel: (a: Record<string, unknown>) => void spaceWaiting.delete(String(a.to)),
+  space_invites_clear: () => void spaceWaiting.clear(),
   music_now: { title: "Midnight City", artist: "M83", art: null, playing: true, source: "mpris", player: "spotify" },
   spotify_status: { clientId: null, connected: false, redirectUri: "http://127.0.0.1:43821/callback" },
   git_detail: (a: Record<string, unknown>) => {

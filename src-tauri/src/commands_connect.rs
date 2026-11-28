@@ -243,6 +243,36 @@ pub fn session_broadcast(fps: Vec<String>, msg: serde_json::Value) -> Result<usi
     Ok(fps.iter().filter(|fp| s.send(fp, msg.clone()).is_ok()).count())
 }
 
+/// Invites a paired contact into a TekSpace space: now when connected, otherwise kept until
+/// their device comes back (see `connect::invites`). Returns `sent` or `queued`.
+#[tauri::command(async)]
+pub fn space_invite(invite: connect::invites::SpaceInvite) -> Result<&'static str> {
+    svc()?.invite_space(&invite)
+}
+
+/// Contacts whose invitation to this space is still waiting.
+#[tauri::command(async)]
+pub fn space_invites_pending(space: String) -> Result<Vec<String>> {
+    let s = svc()?;
+    let conn = s.db();
+    connect::invites::pending(&conn, &space, chrono::Utc::now().timestamp())
+}
+
+#[tauri::command(async)]
+pub fn space_invite_cancel(to: String, space: String) -> Result<()> {
+    let s = svc()?;
+    let conn = s.db();
+    connect::invites::cancel(&conn, &to, &space)
+}
+
+/// We left the space: the invitations still waiting end with it.
+#[tauri::command(async)]
+pub fn space_invites_clear(space: String) -> Result<()> {
+    let s = svc()?;
+    let conn = s.db();
+    connect::invites::clear(&conn, &space)
+}
+
 /// A Spotify Jam invitation link, and nothing else: https://open.spotify.com/socialsession/… or https://spotify.link/….
 pub fn valid_jam(url: &str) -> bool {
     let id_ok = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
