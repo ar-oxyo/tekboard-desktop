@@ -26,9 +26,67 @@ import { ProposalCard } from "./ProposalCard";
 import { suggestPlan, type PlanScope } from "./suggest";
 import { projectName, suggestionsFor, useScreen } from "./useScreen";
 
+/** From this window width the panel stays docked and pushes the page; below, it covers it. */
+const DOCK_QUERY = "(min-width: 1280px)";
+
+function useWide() {
+  const [wide, setWide] = useState(() => window.matchMedia(DOCK_QUERY).matches);
+  useEffect(() => {
+    const m = window.matchMedia(DOCK_QUERY);
+    const on = () => setWide(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
+
+/**
+ * Wide window: the dock's width grows from 0 to the panel's (a short transition, the content
+ * keeps its full width so its text never reflows). Narrow window: the panel slides over the page.
+ * Animations off (Settings, reduced motion, lite mode) are handled in CSS: the change is instant.
+ * The panel's content stays mounted until the closing transition is over.
+ */
 export function ArtixPanel() {
   const open = useUi((s) => s.assistantOpen);
-  return open ? <Panel /> : null;
+  const wide = useWide();
+  const [mounted, setMounted] = useState(open);
+  const [shown, setShown] = useState(false);
+  const trigger = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      const a = document.activeElement;
+      trigger.current = a instanceof HTMLElement && a !== document.body ? a : null;
+      setMounted(true);
+      // One frame later, so the closed state is painted first and the transition has a start.
+      const id = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
+      return () => cancelAnimationFrame(id);
+    }
+    setShown(false);
+    const back = trigger.current;
+    trigger.current = null;
+    if (back?.isConnected) back.focus({ preventScroll: true });
+    const id = window.setTimeout(() => setMounted(false), 240);
+    return () => window.clearTimeout(id);
+  }, [open]);
+
+  // Narrow: Escape closes the overlay (unless a dialog or menu took the key first).
+  useEffect(() => {
+    if (!open || wide) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector("[role='dialog'], [role='menu'], [role='listbox']")) return;
+      useUi.getState().closeAssistant();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, wide]);
+
+  return (
+    <div className="artix-dock" data-mode={wide ? "dock" : "overlay"} data-open={shown && open ? "true" : "false"}>
+      {mounted && <Panel />}
+    </div>
+  );
 }
 
 type View = "chat" | "history" | "memory";
@@ -162,7 +220,7 @@ function Panel() {
   const suggestions = suggestionsFor(screen, new Date().getHours());
 
   return (
-    <aside className="artix-panel anim-slide relative z-[30] flex h-full w-[400px] max-w-[42vw] shrink-0 flex-col" aria-label="Artix">
+    <aside className="artix-panel relative flex h-full w-[400px] max-w-[92vw] flex-col" aria-label="Artix">
       <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-ink/6 px-3.5">
         <Artix state={face} />
         <div className="min-w-0 flex-1 leading-tight">
