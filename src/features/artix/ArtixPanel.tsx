@@ -128,8 +128,13 @@ function Panel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask, data.loading]);
 
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages.data, job.data?.events.length, job.data?.summary.partial, pendingText] );
-  useEffect(() => input.current?.focus(), []);
+  // Braces: `scrollIntoView` returns a Promise in recent engines, and an effect may only return a cleanup.
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [messages.data, job.data?.events.length, job.data?.summary.partial, pendingText]);
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
 
   const byProposal = useMemo(() => new Map((proposals.data ?? []).map((p) => [p.id, p])), [proposals.data]);
   const byAction = useMemo(() => new Map((actions.data ?? []).map((a) => [a.id, a])), [actions.data]);
