@@ -8,6 +8,7 @@ import { t } from "./i18n";
 import { applyMode, crossFade, MODE_KEY, storedMode, type ColorMode } from "./appearance";
 import { ACCENT_KEY, applyAccent } from "./color";
 import { useLiteStore } from "../components/lite";
+import { changesTitle } from "./calfeed";
 
 export const keys = {
   settings: ["settings"] as const,
@@ -21,6 +22,8 @@ export const keys = {
   /** Under `repos` on purpose: whatever refreshes the repositories refreshes the deadlines. */
   board: ["repos", "board"] as const,
   prefs: ["ui-prefs"] as const,
+  /** The agenda subscription feeds (calfeed): their state, never their links. */
+  cal: ["cal-status"] as const,
 };
 
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: api.getSettings, staleTime: Infinity });
@@ -286,4 +289,20 @@ export function useLitePref(): [boolean, (on: boolean) => void] {
 /** Developer mode: diagnostics and experiments, off by default (Settings → About, 7 taps). */
 export function useDevMode(): [boolean, (on: boolean) => void] {
   return usePref<boolean>("devMode", false);
+}
+
+/** The agenda subscription feeds, as Settings and the planning show them. */
+export const useCalStatus = () => useQuery({ queryKey: keys.cal, queryFn: api.calStatus, staleTime: 60_000 });
+
+/** Reads every agenda feed now and says what changed (or that a read failed). */
+export function useCalRefresh() {
+  const toast = useUi((s) => s.toast);
+  return useMutation({
+    mutationFn: api.calRefresh,
+    onSuccess: (r) => {
+      if (r.failed > 0) toast({ kind: "error", title: t("L'agenda n'a pas pu être lu"), detail: r.feeds.find((f) => f.error)?.error ?? t("Les dernières séances lues restent affichées.") });
+      else toast({ kind: "ok", title: r.changes > 0 ? changesTitle(r.changes) : t("Agenda à jour") });
+    },
+    onError: (e) => toast({ kind: "error", title: t("L'agenda n'a pas pu être lu"), detail: asAppError(e).message }),
+  });
 }

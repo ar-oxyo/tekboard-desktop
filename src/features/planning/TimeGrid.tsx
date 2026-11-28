@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { cn } from "../../components/ui";
 import { addDays, fmtDur, hhmm, KIND_LABEL, layoutDay, MIN, offRanges, startOfDay, type CalItem, type PlanPrefs } from "../../lib/plan";
 import { locale, t } from "../../lib/i18n";
+import { feedLines } from "../../lib/calfeed";
 
 export const HOUR = 52;
 const SNAP = 15 * MIN;
@@ -32,7 +33,7 @@ export function dropTarget(x: number, y: number): DropTarget | null {
   return { day, time: atMinutes(day, minutes) };
 }
 
-export const itemTitle = (i: CalItem) => [`${KIND_LABEL[i.kind]} · ${i.title}`, i.allDay ? null : `${hhmm(i.start)} – ${hhmm(i.end)} (${fmtDur((i.end - i.start) / MIN)})`, i.module, i.detail, i.unregistered ? t("Tu n'es pas inscrit à cette séance") : null, i.agenda?.account === "aer" ? t("Agenda AER") : i.agenda?.account === "both" ? t("Dans tes agendas Student et AER") : null, i.source === "my" ? t("Depuis MY Epitech, en lecture seule") : null].filter(Boolean).join("\n");
+export const itemTitle = (i: CalItem) => [`${KIND_LABEL[i.kind]} · ${i.title}`, i.allDay ? null : `${hhmm(i.start)} – ${hhmm(i.end)} (${fmtDur((i.end - i.start) / MIN)})`, i.module, i.detail, ...feedLines(i.agenda), i.unregistered ? t("Tu n'es pas inscrit à cette séance") : null, i.agenda?.account === "aer" ? t("Agenda AER") : i.agenda?.account === "both" ? t("Dans tes agendas Student et AER") : null, i.source === "my" ? t("Depuis MY Epitech, en lecture seule") : null].filter(Boolean).join("\n");
 
 interface Props {
   days: number[];
@@ -169,7 +170,7 @@ export function TimeGrid({ days, items, now, prefs, ghost, onCreate, onOpen, onM
               {allDay
                 .filter((i) => i.start < addDays(d, 1) && i.end > d)
                 .map((i) => (
-                  <button key={i.id} type="button" title={itemTitle(i)} onClick={() => onOpen(i)} className="cal-chip truncate text-left" data-my={i.source === "my" || undefined} style={{ "--c": i.color } as CSSProperties}>
+                  <button key={i.id} type="button" title={itemTitle(i)} onClick={() => onOpen(i)} className="cal-chip truncate text-left" data-my={i.source === "my" || undefined} data-cancelled={i.cancelled || undefined} style={{ "--c": i.color } as CSSProperties}>
                     {i.kind === "deadline" && <Flag className="mr-1 inline size-3 align-[-2px]" />}
                     {i.title}
                   </button>
@@ -266,6 +267,7 @@ function Block({ item, day, col, cols, past, onGrab, onOpen }: { item: CalItem; 
       data-my={!mine || undefined}
       data-done={item.done || undefined}
       data-unregistered={item.unregistered || undefined}
+      data-cancelled={item.cancelled || undefined}
       data-past={(past && !item.done) || undefined}
       className={cn("cal-event absolute overflow-hidden px-1.5", height < 30 ? "py-0" : "py-1", mine ? "cursor-grab active:cursor-grabbing" : "cursor-default")}
       style={{ ...style, left: `calc(${col * width}% + 2px)`, width: `calc(${width}% - 5px)`, "--c": item.color } as CSSProperties}
@@ -280,6 +282,7 @@ function Block({ item, day, col, cols, past, onGrab, onOpen }: { item: CalItem; 
           {hhmm(item.start)} – {hhmm(item.end)}
           {item.exam ? " · exam" : ""}
           {item.unregistered ? ` · ${t("non inscrit")}` : ""}
+          {item.cancelled ? ` · ${t("annulée")}` : item.agenda?.room ? ` · ${item.agenda.room}` : ""}
         </p>
       )}
       {height >= 56 && (item.module || item.detail) && <p className="truncate text-3xs text-faint">{item.module ?? item.detail}</p>}

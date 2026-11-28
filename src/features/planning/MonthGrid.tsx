@@ -78,7 +78,7 @@ export function MonthGrid({ date, items, now, onOpen, onMove, onPickDay }: Props
                 {new Date(d).getDate()}
               </button>
               {here.slice(0, MAX).map((i) => (
-                <button key={i.id} type="button" title={itemTitle(i)} onPointerDown={(e) => grab(e, i)} className="cal-chip flex items-center gap-1 text-left" data-my={i.source === "my" || undefined} data-done={i.done || undefined} style={{ "--c": i.color } as CSSProperties}>
+                <button key={i.id} type="button" title={itemTitle(i)} onPointerDown={(e) => grab(e, i)} className="cal-chip flex items-center gap-1 text-left" data-my={i.source === "my" || undefined} data-done={i.done || undefined} data-cancelled={i.cancelled || undefined} style={{ "--c": i.color } as CSSProperties}>
                   {i.kind === "deadline" ? <Flag className="size-3 shrink-0" /> : !i.allDay && <span className="shrink-0 font-mono text-3xs opacity-70">{hhmm(i.start)}</span>}
                   <span className="truncate">{i.title}</span>
                 </button>

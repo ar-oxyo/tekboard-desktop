@@ -5,7 +5,7 @@
 import { listen } from "@tauri-apps/api/event";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 
-export type Domain = "hub" | "plan" | "repos" | "focus" | "memory" | "insights" | "runs" | "subjects" | "my" | "libraries" | "settings" | "prompts" | "templates" | "ai" | "activity" | "playground" | "arena" | "boards" | "brain";
+export type Domain = "hub" | "plan" | "repos" | "focus" | "memory" | "insights" | "runs" | "subjects" | "my" | "libraries" | "settings" | "prompts" | "templates" | "ai" | "activity" | "playground" | "arena" | "boards" | "brain" | "agenda";
 
 /** Query key prefixes fed by each domain. */
 export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
@@ -17,7 +17,7 @@ export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
   insights: [["insights"], ["today"]],
   runs: [["runs"], ["job-active"], ["today"]],
   subjects: [["subjects"], ["briefs"], ["subject-briefs"]],
-  my: [["my-status"], ["my-data"], ["my-logtime"], ["my-overview"], ["my-academic"], ["repos"], ["plan"], ["subjects"]],
+  my: [["my-status"], ["cal-status"], ["my-data"], ["my-logtime"], ["my-overview"], ["my-academic"], ["repos"], ["plan"], ["subjects"]],
   libraries: [["libraries"], ["lib-status"], ["lib-catalog"], ["lib-presets"], ["lib-suggestions"]],
   settings: [["settings"], ["ui-prefs"], ["claude-info"]],
   prompts: [["prompts"]],
@@ -29,6 +29,8 @@ export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
   boards: [["boards"]],
   brain: [["brain"], ["brain-count"]],
   hub: [["hub"]],
+  // The agenda subscription feeds (calfeed), read on their own schedule.
+  agenda: [["repos", "agenda"], ["cal-status"], ["today"]],
 };
 
 /** What each writing command changes. Read-only commands are absent. */
@@ -121,6 +123,10 @@ export const COMMAND_DOMAINS: Record<string, Domain[]> = {
   plan_category_delete: ["plan"],
   my_apply_deadlines: ["repos", "plan"],
   my_forget: ["my"],
+  cal_set_link: ["agenda"],
+  cal_fetch_link: ["agenda"],
+  cal_remove: ["agenda"],
+  cal_refresh: ["agenda"],
   project_config_set: ["repos"],
   quick_forget: ["runs"],
   testrepo_env_delete: ["runs"],

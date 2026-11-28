@@ -20,6 +20,7 @@ import { DoctorCard } from "./DoctorCard";
 import { CaptureCard } from "./CaptureCard";
 import { AboutPanel } from "./AboutPanel";
 import { AerAccount } from "./AerAccount";
+import { AgendaFeeds } from "./AgendaFeeds";
 import { DeveloperPanel } from "./DeveloperPanel";
 import { DisplaySettings } from "./DisplaySettings";
 import { resolveTab, visibleTabs, type SettingsTab } from "./tabs";
@@ -313,6 +314,7 @@ export function SettingsPage() {
                 </span>
               </label>
             </div>
+            <AgendaFeeds minutes={draft.calSyncMinutes} onMinutes={(calSyncMinutes) => set({ calSyncMinutes })} />
             <AerAccount />
           </Card>
           <div className="flex flex-col gap-4">

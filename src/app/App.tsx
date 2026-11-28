@@ -21,6 +21,7 @@ type Startup = Awaited<ReturnType<typeof api.startup>>;
 import { listenJobs } from "../lib/jobs";
 import { invalidate, listenData, setQueryClient } from "../lib/sync";
 import { listenConnect } from "../lib/connect";
+import { changesTitle } from "../lib/calfeed";
 import { ConnectPage } from "../features/connect/ConnectPage";
 import { ShareDialog } from "../features/connect/ShareDialog";
 import { LIVE_KEY, LivePage } from "../features/connect/LivePage";
@@ -225,6 +226,10 @@ export function App() {
     const unauth = listen<{ unauthorized: boolean }>("my-synced", (e) => {
       if (e.payload.unauthorized) useUi.getState().toast({ kind: "error", title: t("MY Epitech a refusé la session"), detail: t("La synchronisation automatique est arrêtée. Clique sur « Sync » (École → MY Epitech) pour te reconnecter.") });
     });
+    // The agenda feeds, read in the background: a discreet word when sessions ahead changed.
+    const agenda = listen<number>("cal-changed", (e) => {
+      useUi.getState().toast({ kind: "info", title: changesTitle(e.payload), detail: t("Horaires, salles ou annulations : ton planning est à jour."), action: { label: t("Voir"), run: () => useUi.getState().setPage("agenda") } });
+    });
     // TekBoard Connect pushes its state; a pairing request is worth a notice wherever you are.
     const connect = listenConnect(qc);
     const request = listen<string>("connect-request", () => {
@@ -248,6 +253,7 @@ export function App() {
     return () => {
       void off.then((f) => f());
       void unauth.then((f) => f());
+      void agenda.then((f) => f());
       void connect.then((f) => f());
       void request.then((f) => f());
       void offer.then((f) => f());
