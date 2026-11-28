@@ -19,6 +19,7 @@ pub mod commands_dev;
 pub mod commands_lab;
 pub mod commands_lib;
 pub mod commands_hub;
+pub mod commands_hub_ideas;
 pub mod commands_my;
 pub mod commands_plan;
 pub mod connect;
@@ -34,6 +35,7 @@ pub mod focus;
 pub mod error;
 pub mod git;
 pub mod hub;
+pub mod hub_ideas;
 pub mod github;
 pub mod jobs;
 pub mod launcher;
@@ -377,6 +379,20 @@ pub fn run() {
             commands_hub::hub_snapshot,
             commands_hub::hub_member_role,
             commands_hub::hub_import,
+            commands_hub_ideas::hub_graph,
+            commands_hub_ideas::hub_idea_save,
+            commands_hub_ideas::hub_idea_delete,
+            commands_hub_ideas::hub_idea_restore,
+            commands_hub_ideas::hub_idea_from_capture,
+            commands_hub_ideas::hub_idea_promote,
+            commands_hub_ideas::hub_ideas_merge,
+            commands_hub_ideas::hub_ideas_group,
+            commands_hub_ideas::hub_group_save,
+            commands_hub_ideas::hub_group_delete,
+            commands_hub_ideas::hub_link,
+            commands_hub_ideas::hub_unlink,
+            commands_hub_ideas::hub_place,
+            commands_hub_ideas::hub_links_suggest,
             commands_my::my_aer_status,
             commands_my::my_aer_sync,
             commands_my::my_aer_forget,

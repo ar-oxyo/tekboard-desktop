@@ -222,6 +222,7 @@ pub fn context_card(state: &AppState, screen: &Screen, thread: Option<i64>, sinc
     let page = match screen.page.as_str() {
         "today" => "Aujourd'hui",
         "projects" => "Projets",
+        "hub" => "HUB (idées, constellation, projets HUB)",
         "planning" => "Planning",
         "school" => "École",
         "stats" => "Stats",

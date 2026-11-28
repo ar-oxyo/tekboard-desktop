@@ -447,6 +447,50 @@ const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL
      );
      CREATE INDEX hub_items_project ON hub_items(project_id, kind);",
+    // v1.3: HUB ideas (see `hub_ideas`). An idea exists without a project; `project_id` is set
+    // once it became one (it stays, with its history). Links join any two nodes (an idea, a HUB
+    // project, a Brain Dump capture, a Skill Tree skill) once, in a canonical order. Places are
+    // the positions of the nodes that are not ideas on the constellation.
+    "CREATE TABLE hub_groups (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL DEFAULT 'teal',
+        created_at INTEGER NOT NULL
+     );
+     CREATE TABLE hub_ideas (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL DEFAULT 'idea',
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'idea',
+        maturity TEXT NOT NULL DEFAULT 'raw',
+        x REAL,
+        y REAL,
+        group_id INTEGER REFERENCES hub_groups(id) ON DELETE SET NULL,
+        project_id INTEGER REFERENCES hub_projects(id) ON DELETE SET NULL,
+        source TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+     );
+     CREATE INDEX hub_ideas_group ON hub_ideas(group_id);
+     CREATE TABLE hub_links (
+        id INTEGER PRIMARY KEY,
+        a_kind TEXT NOT NULL,
+        a_id TEXT NOT NULL,
+        b_kind TEXT NOT NULL,
+        b_id TEXT NOT NULL,
+        origin TEXT NOT NULL DEFAULT 'user',
+        reason TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        UNIQUE (a_kind, a_id, b_kind, b_id)
+     );
+     CREATE TABLE hub_places (
+        kind TEXT NOT NULL,
+        id TEXT NOT NULL,
+        x REAL NOT NULL,
+        y REAL NOT NULL,
+        PRIMARY KEY (kind, id)
+     );",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -870,6 +914,26 @@ mod tests {
         migrate(&conn).unwrap();
         let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(v as usize, MIGRATIONS.len());
+    }
+
+    #[test]
+    fn hub_ideas_migration_upgrades_a_1_2_database_and_keeps_its_projects() {
+        // A database at the 1.2 schema (every migration before the ideas one), with a project.
+        let conn = Connection::open_in_memory().unwrap();
+        let ideas_at = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE hub_ideas")).unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(ideas_at) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        conn.execute("INSERT INTO hub_projects (name, created_at, updated_at) VALUES ('Covoit', 1, 1)", []).unwrap();
+        migrate(&conn).unwrap();
+        let name: String = conn.query_row("SELECT name FROM hub_projects", [], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Covoit");
+        conn.execute("INSERT INTO hub_ideas (title, created_at, updated_at) VALUES ('Une idée', 1, 1)", []).unwrap();
+        let (kind, maturity, category): (String, String, String) = conn.query_row("SELECT kind, maturity, category FROM hub_ideas", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((kind.as_str(), maturity.as_str(), category.as_str()), ("idea", "raw", "idea"));
+        conn.execute("INSERT INTO hub_links (a_kind, a_id, b_kind, b_id, created_at) VALUES ('idea', '1', 'project', '1', 1)", []).unwrap();
+        assert!(conn.execute("INSERT INTO hub_links (a_kind, a_id, b_kind, b_id, created_at) VALUES ('idea', '1', 'project', '1', 2)", []).is_err(), "a link exists once");
     }
 
     #[test]
