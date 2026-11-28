@@ -21,7 +21,7 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 - [x] 1c Stats et TekShare (`evo/stats-share`) : fusionné le 28/11
 - [ ] 2 HUB : passe 1 idées et constellation **fusionnée le 28/11** (migration `hub_*` placée après `cal_feed_*`), passe 2 espace projet et pitch à faire
 - [ ] 3 TekSpace (`evo/space`)
-- [ ] 4 Windows (`evo/windows`) : code, CI et docs commités sur `evo/windows` le 28/11, à fusionner ; CI Windows jamais lancée (push d'evolution sur accord)
+- [x] 4 Windows (`evo/windows`) : fusionné le 28/11 ; CI Windows jamais lancée (push d'evolution sur accord), rien n'a encore tourné sur un vrai Windows (checklist dans `docs/WINDOWS.md`)
 - [ ] 5 Alpha MY en écriture (`alpha/my-write-access`)
 - [ ] 6 Alpha TekConnect Cloud (`alpha/tekconnect-cloud`)
 - [ ] Finition : README Sécurité, ARCHITECTURE 1.3, CHANGELOG « Non publié », mémoires
@@ -32,6 +32,8 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 - Progression d'un projet = avancement manuel > tâches > jalons > rien (jamais déduite du temps).
 - Windows : validation par CI `windows-latest` (push d'evolution sur accord le moment venu).
 - Windows : pas de bac à sable, donc agents, moulinette, Playground et Arena désactivés (jamais sans isolation) ; IPC d'Artix en tube nommé ; données dans `%APPDATA%\dev.tekboard.app` (identifiant Tauri, pas `%APPDATA%\TekBoard` comme écrit dans le plan) ; `cargo test` complet sous Windows informatif tant que la liste d'échecs n'est pas traitée.
+- Artix (polish après Windows) : fenêtre large, le panneau reste ancré et pousse la page (lire et parler à Artix en même temps), avec une transition de largeur courte au lieu d'un saut, coupée si les animations le sont ; fenêtre étroite, il passe par-dessus le contenu, sans reflow.
+- Constellation : disposition par force maison, déterministe et sans dépendance (pas `d3-force`), pour une carte identique à chaque ouverture. La passe 2 règle le chevauchement des libellés : anticollision, troncature avec infobulle, libellés masqués aux faibles zooms sauf pour le nœud survolé ou choisi.
 
 ## Journal
 - 27/11/2026 : worktrees et garde-fou en place.
