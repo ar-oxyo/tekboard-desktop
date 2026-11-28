@@ -18,7 +18,7 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 ## État des lots
 - [ ] 1a Agenda ICS (`evo/agenda`)
 - [ ] 1b Statuts, progression réelle, fluidité (`evo/daily`)
-- [ ] 1c Stats et TekShare (`evo/stats-share`)
+- [x] 1c Stats et TekShare (`evo/stats-share`) : fait sur la branche, à fusionner
 - [ ] 2 HUB : passe 1 idées et constellation, passe 2 espace projet et pitch (`evo/hub`)
 - [ ] 3 TekSpace (`evo/space`)
 - [ ] 4 Windows (`evo/windows`)
@@ -34,5 +34,6 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 
 ## Journal
 - 27/11/2026 : worktrees et garde-fou en place.
+- 28/11/2026 : Lot 1c terminé sur `evo/stats-share` (Parcours des Stats réorganisé ; feuille TekShare sans sélecteur système sauf pour un fichier de l'ordinateur, carte « Reçu », fichiers HUB envoyés par élément). Appairage, TLS, quarantaine et contrôles d'archive inchangés.
 
 ## Points ouverts

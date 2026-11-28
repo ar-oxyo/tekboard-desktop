@@ -291,3 +291,9 @@ The unit's domain is the only deduction, from its projects' unit codes, and is f
 **TekSpace.** Any seated person may share a Spotify Jam when the table has none (`jamBy`); only them or the table's owner change it. Joining opens the Jam's link in Spotify (no API joins one). New presence status `break`; older clients show it as available.
 
 Code Time Machine was abandoned before reaching the repository; nothing of it ships.
+
+## Next evolution (1.3)
+
+**Stats, Parcours.** `features/analytics/Academic.tsx` lays out key figures first (credits, unit grades, latest mark, presence over 7 days against the 7 before), then the marks by module in `@container` columns with filters (track code, module, type, text), then units and the rest. `lib/academic.ts` (pure, tested) splits a MY Epitech mark title with its `eventTitle` (now kept as `Mark.event` in `mydata.rs`) into code, module, type and name. MY Epitech gives no GPA, so none is computed; absent values are said, never counted as zero.
+
+**TekShare sheet.** `ShareDialog.tsx` is a TekBoard sheet: it picks what to send among TekBoard items (`lib/share.ts`: captures, boards, templates, prompts, libraries, drafts, HUB files) or a note written in place, previews it, and shows people grouped by `audience()` (online can receive; nearby and away are shown, not choosable). The system file chooser opens only for "a file or folder of my computer" (an arbitrary path). A HUB file is sent as `Resource::HubFile { item }`: Rust finds its path (`commands_hub::kept_file`) and applies the checks of any file. The received side is the "Reçu" card (`Received.tsx`, `useUi.received`), with the destinations of `inbox::destinations` as a choice list. No change to pairing, TLS, quarantine or archive checks. Store: `openSharePicker("pick" | "note", to?)`, `openReceived(id)`.
