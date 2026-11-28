@@ -14,11 +14,11 @@ import { BranchLabel, DueBadge, FavoriteButton, ProgressPicker, RepoMenu, Status
 import { plural, t } from "../../lib/i18n";
 
 const FILTERS: Array<{ id: RepoFilter; label: string; title: string }> = [
-  { id: "active", label: t("Actifs"), title: t("Tout ce que tu n'as pas marqué terminé") },
+  { id: "active", label: t("Actifs"), title: t("Tout ce qui n'est pas terminé : ni marqué par toi, ni clos sur MY Epitech") },
   { id: "in_progress", label: t("En cours"), title: t("En développement ou en review finale") },
   { id: "todo", label: t("À commencer"), title: t("Pas encore commencé") },
   { id: "paused", label: t("En pause"), title: t("Mis de côté pour l'instant") },
-  { id: "done", label: t("Terminés"), title: t("Marqués terminés par toi (ce n'est ni un rendu ni une validation). Leur statut peut être changé ici.") },
+  { id: "done", label: t("Terminés"), title: t("Marqués terminés par toi, ou clos sur MY Epitech. Terminé ici n'est ni un rendu ni une validation. Leur statut peut être changé ici.") },
   { id: "changes", label: t("À regarder"), title: t("Travail non commité, commits à envoyer ou à récupérer, conflits") },
   { id: "favorites", label: t("Favoris"), title: t("Marqués d'une étoile") },
   { id: "archived", label: t("Archivés"), title: t("Sortis des listes de tous les jours. Leur dossier n'a pas bougé.") },
