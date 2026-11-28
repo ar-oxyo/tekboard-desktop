@@ -1,0 +1,64 @@
+# TekConnect Cloud : modèle de menaces (alpha)
+
+Branche `alpha/tekconnect-cloud`, local seulement, rien n'est déployé. Ce document guide le code du serveur `server/` (phase A) et du client desktop/mobile (phase B). Il est court à dessein : chaque menace donne ses catégories STRIDE (S usurpation, T falsification, R répudiation, I fuite d'information, D déni de service, E élévation de privilège), ce qui la contre et ce qui reste.
+
+## Périmètre et hypothèses
+
+- **À protéger** : le compte TekConnect (clé Ed25519 d'appareil), les sessions, le graphe social (amis, blocages), les invitations, les copies Mobile Sync (agenda, projets, tâches, stats essentielles) et, surtout, les secrets académiques qui ne doivent **jamais** quitter le poste : cookie et jeton MY Epitech, lien ICS, chemins locaux, clés API.
+- **Acteurs** : un utilisateur légitime ; un autre utilisateur curieux ou malveillant ; un inconnu sur Internet ; un réseau hostile entre client et serveur ; l'hébergeur ou un attaquant qui prend la main sur le VPS.
+- **Hypothèses** : TLS est terminé par Caddy devant le serveur (phase B, `deploy/`) ; le poste de l'utilisateur n'est pas compromis (un malware local lit tout, TekBoard n'y peut rien) ; TekBoard reste entièrement utilisable sans serveur.
+- **Hors périmètre** : la sécurité de MY Epitech lui-même, le système d'exploitation, le fournisseur du VPS.
+
+## Les 11 menaces
+
+### 1. Vol ou rejeu d'un jeton de session (S, E)
+- **Contre** : jeton opaque de 32 octets tirés par `getrandom`, montré une seule fois au client ; le serveur n'en garde que le SHA-256 (une fuite de la base ne donne aucun jeton utilisable). Expiration (30 jours pour un desktop, 30 jours pour un téléphone en lecture seule), révocation à la déconnexion, à la révocation de l'appareil et à la suppression du compte. Le jeton passe dans l'en-tête `Authorization`, jamais dans une URL (le WebSocket l'envoie dans son premier message). Il n'est jamais journalisé.
+- **Reste** : un jeton volé sur le poste reste valable jusqu'à sa révocation ; pas de liaison au canal TLS (pas de DPoP) en alpha.
+
+### 2. Usurpation à la connexion : relais ou rejeu du défi, clé faible (S)
+- **Contre** : défi-réponse Ed25519 (`ed25519-dalek`, `verify_strict`, clés faibles refusées). Le défi (nonce de 32 octets) est à usage unique et expire en 60 s. Le message signé est séparé par domaine (`TekConnect auth v1`) et contient l'origine publique du serveur : une signature obtenue par un faux serveur ne vaut rien sur le vrai. La clé TekConnect est distincte de l'identité LAN de Connect.
+- **Reste** : sans mot de passe, la clé privée du poste **est** le compte ; elle doit rester en 0600 (phase B).
+
+### 3. Appareil perdu ou volé (S, I)
+- **Contre** : liste des appareils, révocation immédiate d'un appareil (ses sessions tombent au même instant), téléphone en lecture seule. Après révocation, le desktop fait tourner la clé de données K et renvoie les copies chiffrées pour les appareils restants (phase B), donc l'ancien téléphone ne lit plus les nouvelles versions.
+- **Reste** : ce qui a déjà été téléchargé et déchiffré sur l'appareil volé est perdu ; un desktop volé avec sa clé privée peut se connecter tant que l'utilisateur ne supprime pas le compte.
+
+### 4. Accès d'un compte aux données d'un autre (I, E)
+- **Contre** : toutes les permissions sont vérifiées côté serveur. Chaque requête SQL est filtrée par l'`account_id` de la session ; une ressource d'un autre compte répond 404 (comme une ressource inexistante, pas d'oracle). Le jeton d'un téléphone a la portée `sync_read` : il ne lit que les copies chiffrées et sa clé enveloppée, rien d'autre. Ids aléatoires de 128 bits, pas de compteur.
+- **Reste** : un bogue de contrôle d'accès reste possible ; d'où les tests d'isolation systématiques (`server/tests/`).
+
+### 5. Devinette, fuite ou réutilisation d'une invitation (S, I, E)
+- **Contre** : id aléatoire de 128 bits ; expiration (7 jours par défaut, 30 au maximum) ; nombre d'utilisations maximal ; révocation par l'invitant ; acceptation idempotente par compte ; un compte bloqué par l'invitant ne peut pas l'utiliser (réponse indistinguable d'une invitation inexistante). La page `/i/<id>` ne montre que ce que l'invitant a choisi (titre, message, nom facultatif), sans script, avec une CSP `default-src 'none'`, `no-store`, `noindex`, `no-referrer`. Limitation de débit sur les routes publiques.
+- **Reste** : un lien transféré à un tiers est utilisable par lui jusqu'à épuisement ou révocation ; c'est le prix d'un lien.
+
+### 6. Usurpation de l'invitant : faux lien, serveur qui ment (S, T)
+- **Contre** : le serveur renvoie la clé publique de l'invitant ; le client calcule l'empreinte et affiche un code de sécurité à comparer hors bande. En phase B, le lien porte un préfixe d'empreinte dans le fragment (`#…`, jamais envoyé au serveur) que le client compare à la clé reçue.
+- **Reste** : sans comparaison du code ni fragment, un serveur compromis peut substituer une clé.
+
+### 7. Détournement de l'association du téléphone (S, T, I)
+- **Contre** : `POST /v1/pair` donne un id à usage unique valable 5 minutes. Le QR porte `id.clé éphémère P-256.secret` dans le **fragment**, que le serveur ne voit jamais. Le téléphone envoie sa clé publique avec un HMAC calculé avec le secret ; une seule offre est acceptée par association. Le desktop vérifie le HMAC, affiche un code à 6 chiffres dérivé des deux clés, et l'utilisateur confirme. Le téléphone récupère son jeton avec un secret de réclamation reçu à l'offre (comparé en temps constant). K n'est jamais transmise en clair : elle est enveloppée par ECDH + HKDF + AES-GCM. Le QR ne contient ni cookie, ni clé permanente, ni donnée.
+- **Reste** : quelqu'un qui photographie le QR et répond avant le téléphone gagne la course à l'offre ; il est arrêté par le code à 6 chiffres si l'utilisateur le compare vraiment.
+
+### 8. Exfiltration de secrets académiques vers le cloud (I)
+- **Contre** : côté desktop (phase B), un seul client cloud avec un garde de sortie qui refuse tout envoi contenant le jeton MY en mémoire, le lien ICS, un motif de cookie ou un chemin local ; DTO mobiles en liste blanche, testés champ par champ. Côté serveur (phase A), les champs en clair (noms, aperçus d'invitation, noms d'appareils) passent par `guard::reject_secrets` (motifs de cookie, JWT, en-têtes d'autorisation, liens `webcal`/ICS, chemins locaux), et un blob Mobile Sync qui ressemble à du texte clair est refusé. Les tests vérifient que ni la base ni les journaux ne contiennent ces motifs.
+- **Reste** : le contrôle serveur est une ceinture de sécurité, pas la protection principale ; le contenu chiffré ne peut pas être inspecté.
+
+### 9. Serveur ou hébergeur compromis (I, T, E)
+- **Contre** : le serveur ne voit que des blobs AES-256-GCM, leur catégorie, leur taille et leurs dates ; K reste sur les appareils de l'utilisateur. Pas de mot de passe à voler, jetons stockés hachés. Le desktop fonctionne sans serveur. Image non-root, système de fichiers en lecture seule, `cap_drop: ALL` (phase B).
+- **Reste** : un serveur compromis peut supprimer ou rejouer d'anciennes copies (pas de journal de versions signé en alpha), mentir sur la présence, lire le graphe social et, **surtout, servir une PWA mobile piégée** qui exfiltre K au déverrouillage. C'est le risque résiduel principal du mobile web ; il est documenté et non résolu en alpha.
+
+### 10. Abus social et déni de service (D)
+- **Contre** : limitation de débit par IP (et par compte pour les écritures), taille maximale de chaque corps (16 Kio en JSON, 512 Kio par catégorie de synchro), `deny_unknown_fields`, longueurs maximales, plafonds (demandes d'ami en attente, invitations actives, notifications gardées, connexions WebSocket par compte), coupure du WebSocket sans battement après 60 s ou sans authentification après 5 s. Blocage : supprime l'amitié et les demandes, masque la présence, et les nouvelles demandes du bloqué sont ignorées sans le lui dire.
+- **Reste** : un déni de service réseau volumétrique se traite chez l'hébergeur, pas dans le code.
+
+### 11. Fuite par les journaux, les sauvegardes et les métadonnées (I, R)
+- **Contre** : journaux expurgés : la route est journalisée sous sa forme modèle (`/v1/invites/{id}`), jamais l'URL brute, la requête, les en-têtes ni le corps ; aucune adresse IP ; une dernière passe `redact` masque tout ce qui ressemble à un jeton, un cookie ou une clé. Purge périodique des défis, associations, sessions expirées, notifications de plus de 30 jours et invitations mortes. Sauvegardes chiffrées avec `age` (phase B). Suppression de compte complète, testée table par table.
+- **Reste** : l'hébergeur voit les adresses IP au niveau réseau, les horaires de connexion, la taille des copies, qui est ami avec qui et qui invite qui. Les journaux ne servent pas de preuve (pas de non-répudiation recherchée).
+
+## Risques résiduels acceptés pour l'alpha
+
+1. Une PWA servie par un serveur compromis peut voler K (menace 9).
+2. Les métadonnées (graphe social, horaires, tailles) restent visibles du serveur (menace 11).
+3. Pas de protection contre le retour en arrière d'une copie chiffrée (menace 9).
+4. Un jeton volé sur le poste vaut jusqu'à révocation (menace 1).
+5. La sécurité de l'association repose sur la comparaison réelle du code à 6 chiffres (menace 7).
