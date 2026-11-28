@@ -21,7 +21,7 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 - [x] 1c Stats et TekShare (`evo/stats-share`) : fusionné le 28/11
 - [ ] 2 HUB : passe 1 idées et constellation **fusionnée le 28/11** (migration `hub_*` placée après `cal_feed_*`), passe 2 espace projet et pitch à faire
 - [ ] 3 TekSpace (`evo/space`)
-- [ ] 4 Windows (`evo/windows`)
+- [ ] 4 Windows (`evo/windows`) : code, CI et docs commités sur `evo/windows` le 28/11, à fusionner ; CI Windows jamais lancée (push d'evolution sur accord)
 - [ ] 5 Alpha MY en écriture (`alpha/my-write-access`)
 - [ ] 6 Alpha TekConnect Cloud (`alpha/tekconnect-cloud`)
 - [ ] Finition : README Sécurité, ARCHITECTURE 1.3, CHANGELOG « Non publié », mémoires
@@ -31,6 +31,7 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 - Le lien ICS est un secret : `secrets.json`, jamais dans settings, sauvegardes, logs, Artix ou le serveur.
 - Progression d'un projet = avancement manuel > tâches > jalons > rien (jamais déduite du temps).
 - Windows : validation par CI `windows-latest` (push d'evolution sur accord le moment venu).
+- Windows : pas de bac à sable, donc agents, moulinette, Playground et Arena désactivés (jamais sans isolation) ; IPC d'Artix en tube nommé ; données dans `%APPDATA%\dev.tekboard.app` (identifiant Tauri, pas `%APPDATA%\TekBoard` comme écrit dans le plan) ; `cargo test` complet sous Windows informatif tant que la liste d'échecs n'est pas traitée.
 
 ## Journal
 - 27/11/2026 : worktrees et garde-fou en place.
@@ -49,7 +50,10 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
   - sans défaut : changement de mode (fond monotone, aucun flash), menus/Select/pastille de statut (une seule position), changements de page (aucune image vide).
 - 28/11/2026 : Lot 1c terminé sur `evo/stats-share` (Parcours des Stats réorganisé ; feuille TekShare sans sélecteur système sauf pour un fichier de l'ordinateur, carte « Reçu », fichiers HUB envoyés par élément). Appairage, TLS, quarantaine et contrôles d'archive inchangés.
 - 28/11/2026 : Lot 2 passe 1 sur `evo/hub` : idées, liens, groupes, positions (migration hub_ideas/hub_groups/hub_links/hub_places en fin de liste, à renuméroter à la fusion), section HUB Ctrl+3, pages Idées et Constellation, « Vers HUB » dans l'Inbox, suggestions de liens par Artix, section « l'atelier » de DESIGN.md. Disposition initiale calculée sans d3-force (force simple et déterministe dans `lib/hubIdeas.ts`, testée), pas de nouvelle dépendance.
+- 28/11/2026 : Lot 4 sur `evo/windows` : `platform.rs` (dossier perso, permissions, arbre de processus, ouverture de liens, aléa, fichiers temporaires, WSL), bac à sable refusé sous Windows, IPC en tube nommé, toolenv avec PATHEXT, Doctor « Nécessite WSL/Linux », NSIS par utilisateur + mise à jour `nsis`, `tauri.ps1`, CI ubuntu + windows-latest, release avec job windows et brouillon commun, `docs/WINDOWS.md`. Vérifié : `cargo check --target x86_64-pc-windows-gnu --all-targets` 0 erreur 0 avertissement (47 erreurs avant ; dépendances C remplacées par un faux compilateur, donc Rust seul, rien de lié ni exécuté) ; Linux : typecheck, vitest 230/230, `test:rust` 422 passés 0 échec, build OK, `missing-en` 0. Rien n'a tourné sous Windows.
 
 ## Points ouverts
+- 4 : premier run de la CI Windows à lancer (push d'evolution, accord requis) ; l'étape `cargo test` complète y est informative, ses échecs sont à traiter avant de la rendre bloquante.
+- 4 : checklist manuelle de `docs/WINDOWS.md` sur un vrai PC ; installateur non signé Authenticode (SmartScreen) : à décider.
 - 1b : l'ouverture d'Artix fait reflow `<main>` (le panneau est ancré, la mise en page suit la largeur) : voulu, à confirmer.
 - 1b : une page lourde ouverte au clavier (sans survol) montre encore le repli ~300 ms la première fois.

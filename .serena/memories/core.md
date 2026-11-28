@@ -6,8 +6,8 @@ Appli de bureau Linux local-first pour étudiants Epitech (dépôts, rendus, pla
 - `src-tauri/src/` : backend (≈60 modules plats + sous-dossiers `ai/`, `arena/`, `connect/`, `doctor/`, `teklive/`). Détails : `mem:backend/core`.
 - `src/` : UI. `app/` (App, Sidebar, sections), `features/<domaine>/` (une page par dossier), `lib/` (api, sync, hooks, store, logique pure testée), `components/` (primitives UI partagées), `locales/en.ts`, `styles/index.css` (thèmes). Détails : `mem:frontend/core`.
 - `src-tauri/builtin/` : modèles de projet fournis (`c-minimal`, `csfml`). `src-tauri/examples/` : vérifs bout-en-bout lancées à la main (`cargo run --example …`), hors CI.
-- `scripts/` : `tauri.sh` (wrapper cargo/tauri), `release.mjs` (contrôle de versions/changelog), `install.sh` + `tests/install_test.sh`. `install.sh` racine = installateur public (curl | bash).
-- `.github/workflows/` : `ci.yml` (push main/PR), `release.yml` (tag `vX.Y.Z` → release brouillon signée .deb + AppImage).
+- `scripts/` : `tauri.sh` (wrapper cargo/tauri ; `tauri.ps1` pour Windows), `release.mjs` (contrôle de versions/changelog), `install.sh` + `tests/install_test.sh`. `install.sh` racine = installateur public (curl | bash).
+- `.github/workflows/` : `ci.yml` (push main/evolution/PR, matrice ubuntu + windows-latest), `release.yml` (tag `vX.Y.Z` → jobs linux + windows → `draft` : release brouillon signée .deb + AppImage, + installateur NSIS s'il a été construit). Windows = aperçu : `docs/WINDOWS.md`.
 - Docs : `docs/ARCHITECTURE.md` = référence détaillée par version (modules, frontière de confiance, MY Epitech, IA/bac à sable, Connect, tableaux blancs, Brain Dump). La lire par section (`grep -n '^## '`) plutôt qu'en entier. `PRODUCT.md` (public, contexte, positionnement, principes produit et marque), `DESIGN.md` (système visuel Riso, jetons, composants ; + `.impeccable/design.json`), `CLAUDE.md` (règles de travail et d'outils), `README.md` (FR, utilisateur), `CHANGELOG.md` (une section par version, exigée par la release).
 
 ## Invariants transverses

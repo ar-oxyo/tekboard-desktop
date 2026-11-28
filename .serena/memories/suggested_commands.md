@@ -9,6 +9,8 @@ Depuis la racine du dépôt :
 - `npm run release:check` : versions concordantes + section CHANGELOG.
 - `shellcheck install.sh scripts/install.sh scripts/tests/install_test.sh && scripts/tests/install_test.sh` : si l'installateur change.
 
+- Typage Rust pour Windows sans Windows : `rustup target add x86_64-pc-windows-gnu` + faux `x86_64-w64-mingw32-{gcc,ar,windres}` (créent leur sortie, jamais nommés `cc`) en tête du PATH, puis `cargo check --target x86_64-pc-windows-gnu --all-targets` (détail : `docs/WINDOWS.md`).
+
 Pièges Linux/shell de cette machine :
 - `ls` est un alias eza : utiliser `command ls` ou `find` dans les scripts.
 - Ne pas imposer `make -j` / builds parallèles agressifs ; préfixer les builds longs par `nice`.
