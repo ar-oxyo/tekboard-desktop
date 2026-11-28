@@ -17,7 +17,7 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 
 ## État des lots
 - [ ] 1a Agenda ICS (`evo/agenda`)
-- [ ] 1b Statuts, progression réelle, fluidité (`evo/daily`)
+- [x] 1b Statuts, progression réelle, fluidité (`evo/daily`) : fini, à fusionner (migration `progress_pct` à renuméroter)
 - [ ] 1c Stats et TekShare (`evo/stats-share`)
 - [ ] 2 HUB : passe 1 idées et constellation, passe 2 espace projet et pitch (`evo/hub`)
 - [ ] 3 TekSpace (`evo/space`)
@@ -34,5 +34,14 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 
 ## Journal
 - 27/11/2026 : worktrees et garde-fou en place.
+- 28/11/2026 : Lot 1b terminé. Audit de fluidité (Chromium `layout-shift` + échantillonnage WebKit image par image), constats et corrections :
+  - fiche projet centrée qui grandissait en se recentrant (saut) : ancrée en haut, préchargée au survol, squelette à sa hauteur ; haut de la fiche fixe (63 px) du premier au dernier frame ;
+  - palette Ctrl+K centrée qui remontait en filtrant (score 0,050) : ancrée en haut ;
+  - pied de la barre latérale qui sautait de 33 px à l'arrivée de la ligne MY Epitech (0,0007) : hauteur réservée ;
+  - Labo et HUB : spinner Suspense ~270 ms même module préchargé (React garde le repli ~300 ms) : préchargement au survol + rendu direct une fois chargé, 10 frames de spinner → 0 ; HUB avait un `lazy` sans `Suspense` propre (retombait sur celui de la racine) : corrigé ;
+  - panneau Artix qui plantait à la fermeture (`destroy is not a function`, `scrollIntoView` renvoyé par un effet) : corrigé, même motif dans TekSpace ;
+  - sans défaut : changement de mode (fond monotone, aucun flash), menus/Select/pastille de statut (une seule position), changements de page (aucune image vide).
 
 ## Points ouverts
+- 1b : l'ouverture d'Artix fait reflow `<main>` (le panneau est ancré, la mise en page suit la largeur) : voulu, à confirmer.
+- 1b : une page lourde ouverte au clavier (sans survol) montre encore le repli ~300 ms la première fois.
