@@ -1415,3 +1415,146 @@ code,
   font-weight: 600;
 }
 
+
+/* ───────────────────────── HUB : l'atelier ─────────────────────────
+   Where ideas become projects: the same Riso sheet, with a little more paper. Blue and
+   orange keep their meaning (action / urgency); the other Riso inks below exist only for
+   generated covers and group tints, never for controls or text. */
+:root {
+  --riso-teal: #00838a;
+  --riso-aqua: #5ec8e5;
+  --riso-sun: #ffb511;
+  --riso-pink: #ff48b0;
+  --riso-green: #00a95c;
+  --riso-red: #f15060;
+  --riso-ink: #efeae0;
+  /* Paper tooth: two offset screens of tiny ink dots, not an image. */
+  --atelier-grain:
+    radial-gradient(circle at 30% 40%, color-mix(in srgb, var(--color-ink) 6%, transparent) 0.55px, transparent 1.05px),
+    radial-gradient(circle at 70% 65%, color-mix(in srgb, var(--color-ink) 4%, transparent) 0.5px, transparent 1px);
+  --atelier-grain-size: 7px 7px, 11px 11px;
+  /* The second pass of a print sits a little off register. */
+  --atelier-offset: 2px;
+}
+:root[data-mode="light"] {
+  --riso-ink: #1d1b19;
+  --atelier-grain:
+    radial-gradient(circle at 30% 40%, color-mix(in srgb, var(--color-ink) 7%, transparent) 0.55px, transparent 1.05px),
+    radial-gradient(circle at 70% 65%, color-mix(in srgb, var(--color-ink) 4.5%, transparent) 0.5px, transparent 1px);
+}
+.atelier {
+  --texture: var(--atelier-grain);
+  --texture-size: var(--atelier-grain-size);
+  background-image: var(--texture);
+  background-size: var(--texture-size);
+}
+:root[data-lite] .atelier {
+  background-image: none;
+}
+
+/* Constellation: the camera moves one group (transform), labels keep a readable size at any
+   zoom through --k. */
+.cst-world {
+  --k: 1;
+}
+.cst-label {
+  font-size: calc(12px / var(--k));
+  fill: var(--color-fg);
+  paint-order: stroke;
+  stroke: var(--color-bg);
+  stroke-width: calc(3px / var(--k));
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.cst-sub {
+  font-size: calc(10.5px / var(--k));
+  fill: var(--color-faint);
+  paint-order: stroke;
+  stroke: var(--color-bg);
+  stroke-width: calc(3px / var(--k));
+  pointer-events: none;
+}
+.cst[data-lod="far"] .cst-label:not(.cst-keep),
+.cst[data-lod="far"] .cst-sub,
+.cst[data-lod="mid"] .cst-sub {
+  display: none;
+}
+.cst-edge {
+  stroke: var(--color-line-strong);
+  stroke-width: calc(1.25px / var(--k));
+  fill: none;
+}
+.cst-edge.is-on {
+  stroke: var(--color-accent);
+  stroke-width: calc(2px / var(--k));
+}
+.cst-edge.is-suggestion {
+  stroke: var(--color-accent);
+  stroke-dasharray: calc(5px / var(--k)) calc(4px / var(--k));
+  stroke-width: calc(1.5px / var(--k));
+}
+.cst-node {
+  cursor: pointer;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.cst-node.is-dim {
+  opacity: 0.22;
+}
+.cst-ring {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: calc(2px / var(--k));
+}
+.cst-focus {
+  fill: none;
+  stroke: var(--focus-ring);
+  stroke-width: calc(3px / var(--k));
+  stroke-dasharray: calc(3px / var(--k)) calc(3px / var(--k));
+}
+.cst-group {
+  fill: var(--color-muted);
+  font-weight: 600;
+}
+.cst-tag {
+  font-size: calc(10.5px / var(--k));
+  fill: var(--color-accent-strong);
+  paint-order: stroke;
+  stroke: var(--color-bg);
+  stroke-width: calc(3px / var(--k));
+  pointer-events: none;
+}
+.cst[data-lod="far"] .cst-tag {
+  display: none;
+}
+.cst-handle {
+  fill: var(--color-accent);
+  stroke: var(--color-bg);
+  stroke-width: calc(1.5px / var(--k));
+}
+.cst-lasso {
+  fill: var(--color-accent-soft);
+  stroke: var(--color-accent);
+  stroke-width: calc(1px / var(--k));
+  stroke-dasharray: calc(4px / var(--k)) calc(3px / var(--k));
+}
+/* The keyboard's place on the map, only while navigating with the keyboard. */
+.cst:not(:focus-visible) .cst-focus {
+  display: none;
+}
+.cst-envelope {
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+/* A new node lands with a small print press: it rises out of the paper once. */
+@keyframes cst-land {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+.cst-new {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cst-land var(--dur-base) var(--ease) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cst-new { animation: none; }
+}

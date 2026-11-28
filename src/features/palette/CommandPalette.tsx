@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Command } from "cmdk";
 import { CalendarCheck, Code2, GitBranch, SquareTerminal, Inbox, Lightbulb, PenLine, Sparkles, FileText, FlaskConical, FolderGit2, LayoutTemplate, LibraryBig, NotebookPen, PackageOpen, Plus, RefreshCw, ScrollText, Timer, FileCode2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { isDevPage, SECTIONS } from "../../app/sections";
+import { isDevPage, sectionKey, SECTIONS } from "../../app/sections";
 import { PAGE_ICON } from "../../app/pageIcons";
 import { startFocus } from "../planning/Focus";
 import { suggestPlan } from "../artix/suggest";
@@ -22,8 +22,8 @@ const itemClass =
 const groupClass = "[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-normal [&_[cmdk-group-heading]]:text-faint ";
 
 const ic = "size-4";
-/** Every screen, with the shortcut of its section (Ctrl+1 to Ctrl+7 open the sections). */
-const GO: Array<[Page, string, ReactNode, string | undefined]> = SECTIONS.flatMap((sec, i) => sec.pages.map((p, j) => [p.page, sec.pages.length > 1 ? `${sec.label} · ${p.label}` : sec.label, PAGE_ICON[p.page], j === 0 ? `Ctrl ${i + 1}` : undefined] as [Page, string, ReactNode, string | undefined]));
+/** Every screen, with the shortcut of its section (Ctrl+1 to Ctrl+9, Ctrl+, for Settings). */
+const GO: Array<[Page, string, ReactNode, string | undefined]> = SECTIONS.flatMap((sec) => sec.pages.map((p, j) => [p.page, sec.pages.length > 1 ? `${sec.label} · ${p.label}` : sec.label, PAGE_ICON[p.page], j === 0 && sectionKey(sec) ? `Ctrl ${sectionKey(sec)}` : undefined] as [Page, string, ReactNode, string | undefined]));
 type ToolId = "testing" | "library" | "package" | "readme";
 const TOOLS: Array<[ToolId, string, ReactNode]> = [
   ["testing", t("Tests (moulinette, zone de test)"), <FlaskConical className={ic} />],

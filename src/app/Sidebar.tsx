@@ -12,7 +12,7 @@ import { displayName } from "../lib/repos";
 import { useUi, type Page } from "../lib/store";
 import { PAGE_ICON } from "./pageIcons";
 import { preloadPages } from "./lazyPages";
-import { entryOf, pageLabel, SECTIONS, sectionOf, visiblePages } from "./sections";
+import { entryOf, pageLabel, sectionKey, SECTIONS, sectionOf, visiblePages } from "./sections";
 import { t } from "../lib/i18n";
 
 export function Logo({ className }: { className?: string }) {
@@ -40,10 +40,11 @@ export function Logo({ className }: { className?: string }) {
 }
 
 
-/** Ctrl+N of the section a screen opens with, when it is the section's entry. */
+/** Ctrl+N (Ctrl+, for Settings) of the section a screen belongs to. */
 function shortcutOf(page: Page): string | undefined {
-  const i = SECTIONS.findIndex((s) => s.pages[0].page === page);
-  return i >= 0 && i < 9 ? `Ctrl+${i + 1}` : undefined;
+  const s = SECTIONS.find((x) => x.pages.some((p) => p.page === page));
+  const key = s ? sectionKey(s) : null;
+  return key ? `Ctrl+${key}` : undefined;
 }
 
 export function Sidebar() {
@@ -114,6 +115,7 @@ export function Sidebar() {
         <div className="flex flex-col gap-px">
           {item("overview")}
           {item("projects")}
+          {item("ideas")}
           {item("agenda")}
           <NavItem rail={rail} on={inboxOpen} icon={<Inbox className="size-4" />} label={t("Inbox")} hint={t("Captures à ranger · Ctrl+I pour noter")} onClick={() => useUi.getState().openInbox()}>
             {(inbox.data ?? 0) > 0 && <Count rail={rail} n={inbox.data ?? 0} />}

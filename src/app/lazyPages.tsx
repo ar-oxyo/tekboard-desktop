@@ -11,6 +11,8 @@ const LOADERS = {
   boards: () => import("../features/whiteboard/BoardsPage"),
   space: () => import("../features/space/SpacePage"),
   hub: () => import("../features/hub/HubPage"),
+  ideas: () => import("../features/hub/IdeasPage"),
+  constellation: () => import("../features/hub/ConstellationPage"),
 } satisfies Partial<Record<Page, () => Promise<{ default: ComponentType }>>>;
 type LazyPage = keyof typeof LOADERS;
 

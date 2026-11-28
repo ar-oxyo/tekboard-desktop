@@ -1480,6 +1480,71 @@ export interface HubRepoView {
   remote: string | null;
 }
 
+// ── HUB ideas (src-tauri/src/hub_ideas.rs)
+export type IdeaCategory = "idea" | "phrase" | "problem" | "technology" | "inspiration" | "concept" | "improvement" | "reflection";
+/** Free nodes kept with the ideas. */
+export type IdeaKind = "idea" | "technology" | "research" | "objective" | "resource";
+export type IdeaMaturity = "raw" | "explored" | "solid";
+/** What a link joins. */
+export type NodeKind = "idea" | "project" | "note" | "skill";
+export type GroupInk = "teal" | "aqua" | "sun" | "pink" | "green" | "red" | "ink";
+export interface Idea {
+  id: number;
+  kind: IdeaKind;
+  title: string;
+  body: string;
+  category: IdeaCategory;
+  maturity: IdeaMaturity;
+  x: number | null;
+  y: number | null;
+  groupId: number | null;
+  projectId: number | null;
+  source: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface IdeaGroup {
+  id: number;
+  name: string;
+  color: GroupInk;
+}
+export interface NodeRef {
+  kind: NodeKind;
+  id: string;
+}
+export interface IdeaLink {
+  id: number;
+  a: NodeRef;
+  b: NodeRef;
+  origin: "user" | "suggested";
+  reason: string;
+  createdAt: number;
+}
+export interface NodePlace {
+  kind: NodeKind;
+  id: string;
+  x: number;
+  y: number;
+}
+export interface HubGraph {
+  ideas: Idea[];
+  groups: IdeaGroup[];
+  links: IdeaLink[];
+  places: NodePlace[];
+  projects: Array<{ id: number; name: string; stage: HubStage; pitch: string | null; cover: string | null }>;
+  notes: Array<{ id: number; title: string; ctype: string }>;
+}
+/** A link Artix proposes (job value `suggestion.links`). Nothing is stored before it is accepted. */
+export interface LinkSuggestion {
+  a: NodeRef;
+  b: NodeRef;
+  reason: string;
+}
+export interface RemovedIdea {
+  idea: Idea;
+  links: IdeaLink[];
+}
+
 /** The AER account, connected beside the student one (Settings → Accounts). */
 export interface AerStatus {
   connected: boolean;
@@ -2167,6 +2232,22 @@ export const api = {
   hubSnapshot: (id: number) => invoke<Record<string, unknown>>("hub_snapshot", { id }),
   hubMemberRole: (id: number, fp: string) => invoke<"editor" | "viewer" | null>("hub_member_role", { id, fp }),
   hubImport: (owner: string, ownerNick: string, remoteId: number, role: string, snapshot: Record<string, unknown>) => invoke<HubProject>("hub_import", { owner, ownerNick, remoteId, role, snapshot }),
+  hubGraph: () => invoke<HubGraph>("hub_graph"),
+  hubIdeaSave: (idea: Partial<Idea> & { title: string }) => invoke<Idea>("hub_idea_save", { idea }),
+  hubIdeaDelete: (id: number) => invoke<RemovedIdea>("hub_idea_delete", { id }),
+  hubIdeaRestore: (removed: RemovedIdea) => invoke<Idea>("hub_idea_restore", { removed }),
+  /** A Brain Dump capture of the inbox becomes a HUB idea (and leaves the inbox). */
+  hubIdeaFromCapture: (capture: number, category: IdeaCategory) => invoke<Idea>("hub_idea_from_capture", { capture, category }),
+  hubIdeaPromote: (id: number, name: string | null) => invoke<HubProject>("hub_idea_promote", { id, name }),
+  hubIdeasMerge: (ids: number[], name: string) => invoke<HubProject>("hub_ideas_merge", { ids, name }),
+  hubIdeasGroup: (ids: number[], group: number | null) => invoke<void>("hub_ideas_group", { ids, group }),
+  hubGroupSave: (group: Partial<IdeaGroup> & { name: string }) => invoke<IdeaGroup>("hub_group_save", { group }),
+  hubGroupDelete: (id: number) => invoke<void>("hub_group_delete", { id }),
+  hubLink: (a: NodeRef, b: NodeRef, origin: "user" | "suggested" = "user", reason = "") => invoke<IdeaLink>("hub_link", { a, b, origin, reason }),
+  hubUnlink: (id: number) => invoke<IdeaLink>("hub_unlink", { id }),
+  hubPlace: (places: NodePlace[]) => invoke<number>("hub_place", { places }),
+  /** Starts Artix's link suggestions (a job; its `suggestion` value holds them). */
+  hubLinksSuggest: () => invoke<number>("hub_links_suggest"),
   /** Adds or syncs the AER account (sign-in window when needed). */
   myAerSync: () => invoke<MySyncReport>("my_aer_sync"),
   myAerForget: () => invoke<void>("my_aer_forget"),

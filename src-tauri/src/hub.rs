@@ -17,7 +17,7 @@ pub const STAGES: &[&str] = &["idea", "prep", "dev", "testing", "pitch", "done",
 pub const ITEM_KINDS: &[&str] = &["milestone", "link", "file", "log", "decision", "member"];
 pub const ROLES: &[&str] = &["owner", "editor", "viewer"];
 /// The text fields a project may hold. Anything else is dropped.
-pub const FIELDS: &[&str] = &["pitch", "description", "problem", "solution", "objectives", "technologies", "dependencies", "skills", "personalGoals", "notes", "keyPoints", "demos", "difficulties", "learned", "nextSteps", "checklist"];
+pub const FIELDS: &[&str] = &["cover", "pitch", "description", "problem", "solution", "objectives", "technologies", "dependencies", "skills", "personalGoals", "notes", "keyPoints", "demos", "difficulties", "learned", "nextSteps", "checklist"];
 const MAX_TEXT: usize = 8000;
 const MAX_LIST: usize = 60;
 
@@ -89,6 +89,12 @@ pub fn clean_fields(fields: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
     for name in FIELDS {
         match fields.get(*name) {
+            // The generated cover: `<pattern>:<inks>` ("dots:teal-sun"), drawn by the window.
+            Some(Value::String(s)) if *name == "cover" => {
+                if s.len() <= 40 && !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == ':' || c == '-') {
+                    out.insert(name.to_string(), Value::String(s.clone()));
+                }
+            }
             Some(Value::String(s)) if !s.trim().is_empty() => {
                 out.insert(name.to_string(), Value::String(clip(s, MAX_TEXT)));
             }
@@ -214,6 +220,7 @@ pub fn delete(conn: &Connection, id: i64) -> Result<()> {
     get(conn, id)?;
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM hub_items WHERE project_id = ?1", [id])?;
+    crate::hub_ideas::forget_project(&tx, id)?;
     tx.execute("DELETE FROM hub_projects WHERE id = ?1", [id])?;
     tx.commit()?;
     Ok(())
@@ -418,6 +425,12 @@ mod tests {
         assert_eq!(p.fields["pitch"], "Une appli de covoiturage étudiant");
         assert_eq!(p.fields["technologies"], serde_json::json!(["Rust", "React"]));
         assert!(!p.fields.contains_key("script"));
+        let mut cover = Map::new();
+        cover.insert("cover".into(), Value::String("rings:aqua-pink".into()));
+        assert_eq!(save(&conn, &Project { name: "Cover".into(), fields: cover, ..Default::default() }, NOW).unwrap().fields["cover"], "rings:aqua-pink");
+        let mut bad = Map::new();
+        bad.insert("cover".into(), Value::String("<svg onload=x>".into()));
+        assert!(!save(&conn, &Project { name: "Cover".into(), fields: bad, ..Default::default() }, NOW).unwrap().fields.contains_key("cover"), "a cover is a pattern name, nothing else");
         assert_eq!((p.credits_min, p.credits_max), (Some(2.0), Some(4.0)), "a reversed range is put back in order");
         assert!(save(&conn, &Project { name: "x".into(), stage: "shipping".into(), ..Default::default() }, NOW).is_err());
         assert!(save(&conn, &Project { name: "x".into(), repo_url: Some("javascript:alert(1)".into()), ..Default::default() }, NOW).is_err());

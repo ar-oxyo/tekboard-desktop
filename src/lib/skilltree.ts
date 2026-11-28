@@ -2,6 +2,9 @@
 // be tested. Each competency block is a constellation around the credits core; its units are
 // stars, their skills and projects satellites shown once you get close.
 import type { SkillNode, SkillStatus, SkillTree } from "./api";
+// The camera is shared with the HUB constellation (`camera.ts`).
+import { clampK, type Box, type View } from "./camera";
+export { between, fitBox, wheelAction, zoomAt, ZOOM, type Box, type View } from "./camera";
 
 export interface Filters {
   year: number | null;
@@ -63,12 +66,6 @@ export interface SystemPlace extends Placed {
   figure: Array<[string, string]>;
 }
 
-export interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
 
 export interface GalaxyLayout {
   stars: Map<string, StarPlace>;
@@ -171,23 +168,6 @@ export function galaxy(t: SkillTree, shown: Set<string>): GalaxyLayout {
 /** The box of a constellation's disc. */
 export const systemBox = (s: SystemPlace): Box => ({ x: s.x - s.r, y: s.y - s.r, w: s.r * 2, h: s.r * 2 });
 
-export interface View {
-  x: number;
-  y: number;
-  k: number;
-}
-
-export const ZOOM = { min: 0.08, max: 6 } as const;
-
-const clampK = (k: number) => Math.min(ZOOM.max, Math.max(ZOOM.min, k));
-
-/** Zoom and offset that show `box` whole and centred in a `w`×`h` viewport. */
-export function fitBox(box: Box, w: number, h: number, margin = 32, maxK: number = ZOOM.max): View {
-  if (box.w <= 0 || box.h <= 0 || w <= 0 || h <= 0) return { x: w / 2, y: h / 2, k: 1 };
-  const k = clampK(Math.min(maxK, (w - margin * 2) / box.w, (h - margin * 2) / box.h));
-  return { k, x: w / 2 - (box.x + box.w / 2) * k, y: h / 2 - (box.y + box.h / 2) * k };
-}
-
 /** A star brought close: its nearest neighbour pushed `spread` px away, centred at (cx, cy). */
 export function starView(g: GalaxyLayout, id: string, cx: number, cy: number, spread = 340): View {
   const s = g.stars.get(id);
@@ -196,37 +176,6 @@ export function starView(g: GalaxyLayout, id: string, cx: number, cy: number, sp
   for (const [o, p] of g.stars) if (o !== id) d = Math.min(d, Math.hypot(p.x - s.x, p.y - s.y));
   const k = clampK(Number.isFinite(d) ? spread / d : 2);
   return { k, x: cx - s.x * k, y: cy - s.y * k };
-}
-
-/** Zoom by `factor` keeping the screen point (px, py) still. */
-export function zoomAt(v: View, factor: number, px: number, py: number): View {
-  const k = clampK(v.k * factor);
-  const r = k / v.k;
-  return { k, x: px - (px - v.x) * r, y: py - (py - v.y) * r };
-}
-
-/** The view `p` of the way from `a` to `b` (0…1): the centre glides, the zoom changes evenly. */
-export function between(a: View, b: View, p: number, w: number, h: number): View {
-  const ca = { x: (w / 2 - a.x) / a.k, y: (h / 2 - a.y) / a.k };
-  const cb = { x: (w / 2 - b.x) / b.k, y: (h / 2 - b.y) / b.k };
-  const k = a.k * Math.pow(b.k / a.k, p);
-  const cx = ca.x + (cb.x - ca.x) * p;
-  const cy = ca.y + (cb.y - ca.y) * p;
-  return { k, x: w / 2 - cx * k, y: h / 2 - cy * k };
-}
-
-/**
- * What a wheel event means. A pinch (ctrl+wheel) zooms; a two-finger swipe sideways or
- * shift+wheel pans; a plain wheel is left to the page, which keeps scrolling.
- */
-export function wheelAction(e: { deltaX: number; deltaY: number; deltaMode: number; ctrlKey: boolean; shiftKey: boolean }): { kind: "zoom"; factor: number } | { kind: "pan"; dx: number; dy: number } | { kind: "none" } {
-  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-  const dx = e.deltaX * unit;
-  const dy = e.deltaY * unit;
-  if (e.ctrlKey) return { kind: "zoom", factor: Math.exp(-Math.max(-120, Math.min(120, dy)) * 0.01) };
-  if (e.shiftKey) return { kind: "pan", dx: -(dx || dy), dy: 0 };
-  if (dx !== 0) return { kind: "pan", dx: -dx, dy: -dy };
-  return { kind: "none" };
 }
 
 /** Everything directly tied to a node (for highlighting). */
