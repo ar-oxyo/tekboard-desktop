@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HubGraph, Idea } from "./api";
 import { boundsOf, centreOn, mapWheel, toWorld, visibleBox, wheelAction, zoomAt } from "./camera";
 import { coverOf, coverShapes, coverValue, defaultCover, misregister } from "./cover";
-import { developing, envelopePath, fresh, guessCategory, hull, inRect, layout, nearestInDirection, neighbours, NO_FILTERS, planOf, refOf, scene, shownBy, SPACING, type SceneNode } from "./hubIdeas";
+import { developing, envelopePath, fresh, guessCategory, hull, inRect, LABEL_CHARS, layout, nearestInDirection, neighbours, NO_FILTERS, placeLabels, planOf, refOf, scene, shortLabel, shownBy, SPACING, type SceneNode } from "./hubIdeas";
 
 const idea = (id: number, extra: Partial<Idea> = {}): Idea => ({ id, kind: "idea", title: `Idée ${id}`, body: "", category: "idea", maturity: "raw", x: null, y: null, groupId: null, projectId: null, source: null, createdAt: id, updatedAt: id, ...extra });
 const graph = (g: Partial<HubGraph>): HubGraph => ({ ideas: [], groups: [], links: [], places: [], projects: [], notes: [], ...g });
@@ -146,5 +146,34 @@ describe("covers", () => {
       expect(s.a.length + s.b.length).toBeGreaterThan(0);
     }
     expect(misregister("hub:4").dx).toBeGreaterThan(0);
+  });
+});
+
+describe("constellation labels", () => {
+  const node = (key: string, label: string, over: Partial<SceneNode> = {}): SceneNode => ({ key, ref: { kind: "idea", id: key }, type: "idea", label, body: "", category: null, maturity: "raw", group: null, x: null, y: null, ...over });
+  const r = () => 12;
+
+  it("never prints two labels on top of each other, and keeps the chosen node's", () => {
+    const nodes = [node("a", "Bot d'entraide pour la piscine"), node("b", "Covoiturage du soir"), node("c", "Lampe de bureau connectée")];
+    // Three marks side by side, 40 px apart at zoom 1: their labels would collide.
+    const pos = new Map([["a", { x: 0, y: 0 }], ["b", { x: 40, y: 0 }], ["c", { x: 80, y: 0 }]]);
+    const free = placeLabels(nodes, pos, 1, r, new Set(), "mid");
+    expect(free.size).toBeLessThan(3);
+    const chosen = placeLabels(nodes, pos, 1, r, new Set(["b"]), "mid");
+    expect(chosen.has("b")).toBe(true);
+    // Spread out, every label fits, cut with an ellipsis past LABEL_CHARS.
+    const wide = new Map([["a", { x: 0, y: 0 }], ["b", { x: 400, y: 0 }], ["c", { x: 800, y: 0 }]]);
+    const all = placeLabels(nodes, wide, 1, r, new Set(), "near");
+    expect(all.size).toBe(3);
+    expect(all.get("a")!.text).toBe(shortLabel("Bot d'entraide pour la piscine"));
+    expect(all.get("a")!.text.endsWith("…") && all.get("a")!.text.length <= LABEL_CHARS).toBe(true);
+    expect(all.get("a")!.sub).toBe(true);
+  });
+
+  it("hides labels far out, except for the hovered or chosen node", () => {
+    const nodes = [node("a", "Une idée"), node("p", "Projet", { type: "project" })];
+    const pos = new Map([["a", { x: 0, y: 0 }], ["p", { x: 900, y: 0 }]]);
+    expect([...placeLabels(nodes, pos, 0.3, r, new Set(), "far").keys()]).toEqual([]);
+    expect([...placeLabels(nodes, pos, 0.3, r, new Set(["a"]), "far").keys()]).toEqual(["a"]);
   });
 });
