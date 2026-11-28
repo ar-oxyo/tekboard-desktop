@@ -972,6 +972,25 @@ code,
   transform-origin: left;
   animation: meter-in 480ms var(--ease) both;
 }
+/* A count that changes (`Count`): the new figure arrives from where it comes from. */
+@keyframes count-down {
+  from {
+    opacity: 0;
+    transform: translateY(-0.45em);
+  }
+}
+@keyframes count-up {
+  from {
+    opacity: 0;
+    transform: translateY(0.45em);
+  }
+}
+.count-down {
+  animation: count-down 260ms var(--ease);
+}
+.count-up {
+  animation: count-up 260ms var(--ease);
+}
 /* Cards you can open rise by a pixel under the pointer. */
 .lift {
   transition:

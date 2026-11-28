@@ -5,7 +5,7 @@ import { looksLikeEpitech, repoNameFromUrl, tildify, timeAgo } from "./format";
 
 const clean: RepoStatus = { branch: "main", upstream: "origin/main", ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0, conflicted: 0, unborn: false };
 
-const noMeta: RepoMeta = { favorite: false, archived: false, lastOpenedAt: null, deadline: null, deadlineAt: null, deadlineSource: null, status: null, kindOverride: null, myProjectId: null, runBin: null, runArgs: null, visibility: null };
+const noMeta: RepoMeta = { favorite: false, archived: false, lastOpenedAt: null, deadline: null, deadlineAt: null, deadlineSource: null, status: null, kindOverride: null, myProjectId: null, runBin: null, runArgs: null, visibility: null, progressPct: null };
 
 function repo(over: Omit<Partial<RepoInfo>, "status" | "meta"> & { status?: Partial<RepoStatus> | null; meta?: Partial<RepoMeta> }): RepoInfo {
   const { status, meta, ...rest } = over;
@@ -147,6 +147,21 @@ describe("deadlines", () => {
     const back = { ...all[2], progress: "in_progress" as const, meta: { ...all[2].meta, deadline: "2026-11-13" } };
     expect(filterRepos([back], "", "active")).toHaveLength(1);
     expect(deadlines([back], now).map((d) => d.days)).toEqual([3]);
+  });
+  it("paused and final review are statuses of their own, and the finished ones get their folded group", () => {
+    const p = (status: "todo" | "in_progress" | "paused" | "review" | "done") => repo({ name: status, path: `/r/${status}`, progress: status, progressInferred: false, meta: { status } });
+    const all = [p("todo"), p("in_progress"), p("paused"), p("review"), p("done")];
+    expect(filterRepos(all, "", "in_progress").map((r) => r.name)).toEqual(["in_progress", "review"]);
+    expect(filterRepos(all, "", "paused").map((r) => r.name)).toEqual(["paused"]);
+    expect(filterRepos(all, "", "active").map((r) => r.name)).toEqual(["todo", "in_progress", "paused", "review"]);
+    expect(all.map((r) => phaseOf(r, now))).toEqual(["todo", "active", "paused", "active", "done"]);
+    const groups = groupRepos(sortRepos(all, "status", now), now);
+    expect(groups.map((g) => [g.id, g.repos.map((r) => r.name), g.folded])).toEqual([
+      ["active", ["in_progress", "review"], false],
+      ["todo", ["todo"], false],
+      ["paused", ["paused"], false],
+      ["done", ["done"], true],
+    ]);
   });
 });
 

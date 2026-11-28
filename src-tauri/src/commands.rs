@@ -646,8 +646,9 @@ pub fn project_save(state: State<'_, AppState>, path: String, sheet: SheetInput)
     Ok(next)
 }
 
-/// `todo`, `in_progress` or `done`. Applied at once, in both directions: a project marked
-/// done by mistake goes back to work with its deadline and notes untouched.
+/// One of `db::STATUSES` (to start, in development, paused, final review, finished): the
+/// student's own status, never a hand-in. Applied at once, in both directions: a project
+/// marked done by mistake goes back to work with its deadline and notes untouched.
 #[tauri::command(async)]
 pub fn project_set_status(state: State<'_, AppState>, path: String, status: String) -> Result<()> {
     let dir = repo_dir(&state, &path)?;
@@ -657,6 +658,15 @@ pub fn project_set_status(state: State<'_, AppState>, path: String, status: Stri
     let conn = state.conn();
     db::set_status(&conn, &dir.to_string_lossy(), &status)?;
     db::log_activity(&conn, now(), "status", Some(&dir.to_string_lossy()), Some(&status))
+}
+
+/// How far along the student says the project is (0 to 100), or nothing to forget it.
+#[tauri::command(async)]
+pub fn project_set_progress(state: State<'_, AppState>, path: String, pct: Option<i64>) -> Result<()> {
+    let dir = repo_dir(&state, &path)?;
+    let conn = state.conn();
+    db::set_progress_pct(&conn, &dir.to_string_lossy(), pct)?;
+    db::log_activity(&conn, now(), "progress", Some(&dir.to_string_lossy()), pct.map(|p| p.to_string()).as_deref())
 }
 
 /// `epitech`, `personal`, or nothing to let TekBoard decide again.

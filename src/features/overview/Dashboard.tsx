@@ -5,9 +5,9 @@ import { Building2, CalendarDays, ClipboardCheck, Clock3, CloudDownload, Code2, 
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useLite } from "../../components/lite";
 import { Menu, MenuItem } from "../../components/Menu";
-import { Button, cn, DoneCheck, IconButton, Meter, Notice, Spinner } from "../../components/ui";
+import { Button, cn, Count, DoneCheck, IconButton, Meter, Notice, Spinner } from "../../components/ui";
 import { api, type BoardItem, type RepoInfo } from "../../lib/api";
-import { useBoard, useNow, usePref, useProjectActions, useRepos, useSettings } from "../../lib/hooks";
+import { useBoard, useNow, usePref, usePrefetchSheet, useProjectActions, useRepos, useSettings } from "../../lib/hooks";
 import { addDays, fmtDur, hhmm, MIN, nextUp, startOfDay, toRegister, workload, type CalItem } from "../../lib/plan";
 import { attention, daysLeft, displayName, due, dueOfItem } from "../../lib/repos";
 import { useUi } from "../../lib/store";
@@ -16,6 +16,9 @@ import { suggestPlan } from "../artix/suggest";
 import { hours } from "../myepitech/LogtimePage";
 import { startFocus } from "../planning/Focus";
 import { useLoads, usePlanData } from "../planning/usePlan";
+import { workedMinutes, type ProjectProgress } from "../../lib/progress";
+import { EstimateMenu, ProgressLine, TimeDetail, useProgressOf } from "../projects/ProgressBits";
+import { ProgressPicker } from "../projects/RepoBits";
 import { FreeSlots } from "./Today";
 import { readLayout, type TodayLayout } from "./layout";
 
@@ -45,6 +48,7 @@ export function HeroNow() {
   const loads = useLoads(data, now);
   const repos = useRepos();
   const act = useProjectActions();
+  const progressOf = useProgressOf();
   const ui = useUi.getState;
   const day = startOfDay(now);
   const today = useMemo(() => data.items.filter((i) => sameDay(i, day)), [data.items, day]);
@@ -93,15 +97,25 @@ export function HeroNow() {
     status = next.kind === "plan" ? t("A besoin de temps dans ton planning") : t("Rendu le plus proche");
     side = [p.module, jLabel(p.day)?.text].filter(Boolean).join(" · ");
     title = p.title;
-    progress =
-      load && load.remaining !== null && load.remaining > 0 ? (
-        <div className="flex items-center gap-3.5">
-          <Meter value={load.planned} max={load.remaining} tone={load.risk === "ok" ? "accent" : "warn"} label={t("Travail planifié")} className="flex-1" />
-          <span className="font-mono text-xs text-muted">{t("{p} planifié / {r} restant", { p: fmtDur(load.planned), r: fmtDur(load.remaining) })}</span>
-        </div>
-      ) : (
-        <p className="text-sm text-muted">{[d.state !== "unknown" ? d.label : null, next.load.why || (p.estimateMin === null ? t("pas encore d'estimation du travail restant") : "")].filter(Boolean).join(" · ")}</p>
-      );
+    // Progress is what is done; the planning only says how much time is booked. Never one for the other.
+    const real = repo ? progressOf(repo) : null;
+    const time = load && load.remaining !== null && load.remaining > 0 ? t("{p} planifiées sur {r} restantes estimées", { p: fmtDur(load.planned), r: fmtDur(load.remaining) }) : null;
+    const facts = [d.state !== "unknown" ? d.label : null, time ?? (next.load.why || (p.estimateMin === null ? t("pas encore d'estimation du travail restant") : ""))].filter(Boolean).join(" · ");
+    progress = (
+      <div className="flex flex-col gap-2">
+        {real ? (
+          <div className="flex items-center gap-3.5">
+            <Meter value={real.pct} max={100} label={t("Avancement : {p} %, {s}", { p: real.pct, s: real.label })} className="flex-1" />
+            <span className="font-mono text-xs text-muted">
+              {real.pct} % · {real.label}
+            </span>
+          </div>
+        ) : (
+          repo && <span className="self-start"><EstimateMenu repo={repo} /></span>
+        )}
+        <p className="text-sm text-muted">{facts}</p>
+      </div>
+    );
     primary = (
       <Button variant="primary" className="h-9 px-4" icon={<Play className="size-3.5" />} onClick={() => startFocus({ title: p.title, project: p.key, taskId: null, eventId: null, plannedMin: data.prefs.sessionMinutes })}>
         {t("Y travailler maintenant")}
@@ -361,6 +375,7 @@ export function ProjectTabs() {
   const data = usePlanData();
   const now = useNow().getTime();
   const loads = useLoads(data, now);
+  const progressOf = useProgressOf();
   const setPage = useUi((s) => s.setPage);
   const [tab, setTab] = useState<Tab>("active");
   const all = repos.data ?? [];
@@ -369,7 +384,7 @@ export function ProjectTabs() {
   const toClone = (board.data ?? []).filter((i) => !i.cloned && i.repoExpected && i.status !== "done");
   const toCommit = all.filter((r) => r.status && r.status.staged + r.status.unstaged + r.status.untracked + r.status.ahead > 0);
   const tabs: Array<{ id: Tab; label: string; n: number; ink: string }> = [
-    { id: "active", label: t("Projets en cours"), n: active.length, ink: "text-muted" },
+    { id: "active", label: t("Projets actifs"), n: active.length, ink: "text-muted" },
     { id: "clone", label: t("Pas encore clonés"), n: toClone.length, ink: "text-accent-strong" },
     { id: "commit", label: t("À commiter"), n: toCommit.length, ink: "text-warn" },
   ];
@@ -387,7 +402,9 @@ export function ProjectTabs() {
               className={cn("-mb-px flex items-center gap-1.5 border-b-2 py-2 text-sm transition-colors duration-(--dur-fast)", tab === x.id ? "border-accent font-semibold text-fg" : "border-transparent text-muted hover:text-fg")}
             >
               {x.label}
-              <span className={cn("rounded-[5px] bg-ink/6 px-1.5 font-mono text-2xs", x.ink)}>{x.n}</span>
+              <span className={cn("overflow-hidden rounded-[5px] bg-ink/6 px-1.5 font-mono text-2xs", x.ink)}>
+                <Count value={x.n} />
+              </span>
             </button>
           ))}
         </div>
@@ -401,11 +418,12 @@ export function ProjectTabs() {
         </p>
       ) : (
         <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2 @3xl:grid-cols-3">
-          {tab === "active" && active.map((r) => <ProjectCard key={r.path} repo={r} load={loads.get(r.path)} />)}
-          {tab === "commit" && toCommit.map((r) => <ProjectCard key={r.path} repo={r} load={loads.get(r.path)} />)}
+          {(tab === "active" ? active : tab === "commit" ? toCommit : []).map((r) => (
+            <ProjectCard key={r.path} repo={r} planned={loads.get(r.path)?.planned ?? 0} worked={workedMinutes(data.state.log, data.state.events, r.path, now)} progress={progressOf(r)} />
+          ))}
           {tab === "clone" && toClone.map((i) => <CloneCard key={`${i.myId ?? i.title}`} item={i} />)}
           {(tab === "active" ? active : tab === "commit" ? toCommit : toClone).length === 0 && (
-            <p className="col-span-full py-6 text-sm text-muted">{tab === "active" ? t("Aucun projet en cours.") : tab === "commit" ? t("Tout est commité et envoyé.") : t("Tous les projets attendus sont clonés.")}</p>
+            <p className="col-span-full py-6 text-sm text-muted">{tab === "active" ? t("Aucun projet actif.") : tab === "commit" ? t("Tout est commité et envoyé.") : t("Tous les projets attendus sont clonés.")}</p>
           )}
         </div>
       )}
@@ -413,29 +431,26 @@ export function ProjectTabs() {
   );
 }
 
-function ProjectCard({ repo, load }: { repo: RepoInfo; load?: { remaining: number | null; planned: number } }) {
+/** A project under way: its status and real progress first, the time spent and booked in detail. */
+function ProjectCard({ repo, progress, planned, worked }: { repo: RepoInfo; progress: ProjectProgress | null; planned: number; worked: number }) {
   const act = useProjectActions();
   const openSheet = useUi((s) => s.openSheet);
+  const prefetch = usePrefetchSheet();
   const issue = repo.error ? { level: "danger" as const, label: t("Illisible") } : attention(repo)[0];
   const code = repo.my?.unitCode ?? repo.epitech?.module ?? repo.group;
-  const lite = useLite();
   return (
     <div className="lift group flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-surface p-4 hover:border-line-strong">
-      <button type="button" onClick={() => openSheet(repo.path)} className="flex items-start justify-between gap-2 text-left">
+      <button type="button" onPointerEnter={() => prefetch(repo.path)} onPointerDown={() => prefetch(repo.path)} onFocus={() => prefetch(repo.path)} onClick={() => openSheet(repo.path)} className="flex items-start justify-between gap-2 text-left">
         <span className="min-w-0">
           <span className="block truncate text-base font-semibold">{displayName(repo)}</span>
           {code && <span className="mt-0.5 block font-mono text-2xs text-faint">{code}</span>}
         </span>
         <JChip day={repo.progress === "done" ? null : repo.meta.deadline} />
       </button>
-      {/* Light mode: the planned-time bar only when there is an estimate to measure it against. */}
-      {(!lite || load?.remaining != null) && <div>
-        <div className="mb-1.5 flex justify-between text-2xs text-muted">
-          <span>{t("Temps planifié")}</span>
-          <span className="font-mono">{load?.remaining != null ? `${fmtDur(load.planned)} / ${fmtDur(load.remaining)}` : t("pas d'estimation")}</span>
-        </div>
-        <Meter value={load?.planned ?? 0} max={load?.remaining ?? 1} tone={load?.remaining != null && load.planned >= load.remaining * 0.9 ? "ok" : "accent"} className="h-1" />
-      </div>}
+      <div className="flex flex-col gap-1.5">
+        <ProgressLine repo={repo} progress={progress} lead={<ProgressPicker repo={repo} />} />
+        <TimeDetail worked={worked} planned={planned} />
+      </div>
       <div className="flex items-center justify-between text-xs">
         <span className={cn("flex min-w-0 items-center gap-1.5", !issue ? "text-ok" : issue.level === "danger" ? "text-danger" : issue.level === "warn" ? "text-warn" : "text-accent-strong")}>
           {issue ? <GitCommitHorizontal className="size-3.5 shrink-0" /> : <CircleCheck className="size-3.5 shrink-0" />}

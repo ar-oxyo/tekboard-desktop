@@ -8,6 +8,22 @@ import { t } from "./i18n";
 import { applyMode, crossFade, MODE_KEY, storedMode, type ColorMode } from "./appearance";
 import { ACCENT_KEY, applyAccent } from "./color";
 import { useLiteStore } from "../components/lite";
+import { STATUS_LABEL } from "./progress";
+
+/**
+ * Reads a project sheet ahead (pointer over, press, focus) so it opens at its full size at once
+ * instead of growing from a spinner.
+ */
+export function usePrefetchSheet() {
+  const qc = useQueryClient();
+  return useCallback(
+    (path: string) => {
+      void qc.prefetchQuery({ queryKey: ["sheet", path], queryFn: () => api.projectGet(path), staleTime: 15_000 });
+      void qc.prefetchQuery({ queryKey: ["run-info", path], queryFn: () => api.projectRunInfo(path), staleTime: 15_000 });
+    },
+    [qc],
+  );
+}
 
 export const keys = {
   settings: ["settings"] as const,
@@ -110,9 +126,22 @@ export function useProjectActions() {
     onSettled: refresh,
     onSuccess: (_r, { repo, status }) => {
       if (repo.progress === status) return;
-      toast({ kind: "ok", title: t("Statut changé : {s}", { s: status === "done" ? t("terminé") : status === "in_progress" ? t("en cours") : t("à faire") }), action: { label: t("Annuler"), run: () => progress.mutate({ repo: { ...repo, progress: status }, status: repo.progress }) } });
+      toast({ kind: "ok", title: t("Statut : {s}", { s: STATUS_LABEL[status] }), action: { label: t("Annuler"), run: () => progress.mutate({ repo: { ...repo, progress: status }, status: repo.progress }) } });
     },
     onError: fail("Statut non modifié"),
+  });
+  // The student's own estimate of how far along the project is (0 to 100), or null to forget it.
+  const progressPct = useMutation({
+    mutationFn: ({ repo, pct }: { repo: RepoInfo; pct: number | null }) => api.projectSetProgress(repo.path, pct),
+    onMutate: ({ repo, pct }) => {
+      qc.setQueryData<RepoInfo[]>(keys.repos, (old) => old?.map((r) => (r.path === repo.path ? { ...r, meta: { ...r.meta, progressPct: pct } } : r)));
+    },
+    onSettled: refresh,
+    onSuccess: (_r, { repo, pct }) => {
+      if (repo.meta.progressPct === pct) return;
+      toast({ kind: "ok", title: pct === null ? t("Estimation retirée") : t("Avancement estimé : {p} %", { p: pct }), action: { label: t("Annuler"), run: () => progressPct.mutate({ repo: { ...repo, meta: { ...repo.meta, progressPct: pct } }, pct: repo.meta.progressPct }) } });
+    },
+    onError: fail("Avancement non modifié"),
   });
   const kind = useMutation({
     mutationFn: ({ repo, kind }: { repo: RepoInfo; kind: RepoKind | null }) => api.projectSetKind(repo.path, kind),
@@ -159,7 +188,7 @@ export function useProjectActions() {
     },
     onError: (e) => toast({ kind: "error", title: t("Non modifié"), detail: asAppError(e).message }),
   });
-  return { workspace, ide, terminal, files, favorite, copyUrl, progress, kind, remote, launch, visibility };
+  return { workspace, ide, terminal, files, favorite, copyUrl, progress, progressPct, kind, remote, launch, visibility };
 }
 
 /** Keeps <html data-mode> in step with the preference, the design and the system setting. */

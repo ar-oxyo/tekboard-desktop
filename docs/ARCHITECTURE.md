@@ -291,3 +291,16 @@ The unit's domain is the only deduction, from its projects' unit codes, and is f
 **TekSpace.** Any seated person may share a Spotify Jam when the table has none (`jamBy`); only them or the table's owner change it. Joining opens the Jam's link in Spotify (no API joins one). New presence status `break`; older clients show it as available.
 
 Code Time Machine was abandoned before reaching the repository; nothing of it ships.
+
+## Statuses, real progress and fluidity (next evolution, Lot 1b)
+
+**Statuses.** `db::STATUSES` is `todo, in_progress, paused, review, done` (stored as text, no schema change); `projects::status_of` keeps a chosen status, otherwise infers one (`done` when the MY project is closed, flagged `progressInferred`). `ProgressPicker` / `StatusChoices` (`features/projects/RepoBits.tsx`) change it in one click from the Today card and the Projects row. `done` is personal: it never says handed in or validated, and the badge keeps it apart from MY's own states.
+
+**Real progress.** `lib/progress.ts::projectProgress` decides, in order: the student's estimate (`repo_meta.progress_pct`, nullable, set by `project_set_progress`), then tasks done over total, then HUB milestones, else no percentage and an "estimate" action (`EstimateMenu`). Time is never used as progress: `ProgressBits.tsx` shows planned, worked and progress as separate lines. Finished projects leave the active cards, priorities, board and planning, and fold into a dashed "Terminés (n)" group at the foot of Projects.
+
+**Fluidity.** Rules that came out of a frame-by-frame audit (Playwright: Chromium `layout-shift` entries, WebKit sampling of positions, ground colour and `<main>`):
+- A dialog that grows after opening is anchored at the top, never centred with `-translate-y-1/2` (`Modal place="top"` for the project sheet, the command palette at `top-[18vh]`), so it only grows downwards.
+- Data a click will need is read on hover/pointerdown (`usePrefetchSheet`), and skeletons keep the final height.
+- A line that appears once a query answers keeps its height while it loads (`SyncLine` in the sidebar).
+- Heavy screens (`app/lazyPages.tsx`) start downloading when their sidebar entry or tab is hovered, and once loaded render directly instead of through `lazy`: a component that suspends keeps React's fallback for about 300 ms, so a preloaded page would still blink a spinner. Each lazy screen sits under its own `Suspense` inside `<main>`, never the root one (which would blank the whole window).
+- An effect body that is an expression must not return a value: `scrollIntoView` returns a Promise in recent engines, and React then crashes when the effect is cleaned up.

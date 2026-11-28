@@ -376,7 +376,9 @@ function TablePanel({ space, meFp, def, state, dndInFocus, setDndInFocus }: { sp
     return () => window.clearInterval(id);
   }, [state.focus]);
   const chatEnd = useRef<HTMLDivElement>(null);
-  useEffect(() => chatEnd.current?.scrollIntoView({ block: "nearest" }), [state.chat?.length]);
+  useEffect(() => {
+    chatEnd.current?.scrollIntoView({ block: "nearest" });
+  }, [state.chat?.length]);
   const tableMsg = (patch: Record<string, unknown>) => send({ t: "space.table", space: space.id, table: def.id, ...patch } as never);
   const live = qc.getQueryData<LiveSession | null>(LIVE_KEY);
   const sameSpace = useMemo(() => new Set(others.map((p) => p.fp)), [others]);

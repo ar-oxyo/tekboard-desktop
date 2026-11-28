@@ -1,7 +1,7 @@
 import { useStaleMyPrompt } from "../features/myepitech/freshness";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { PageBarSlot, PageHeader, Spinner } from "../components/ui";
 import { Toaster } from "../components/Toaster";
 import { Tooltips } from "../components/Tooltips";
@@ -56,14 +56,15 @@ import { runMySync } from "../features/myepitech/useMySync";
 import { applyLang, t } from "../lib/i18n";
 import { hideSplash } from "../lib/splash";
 import { OnboardingFlow } from "../features/onboarding/OnboardingFlow";
+import { lazyPage } from "./lazyPages";
 
-// Heavy screens (code editor, canvas) load the first time they are opened.
-const PlaygroundPage = lazy(() => import("../features/playground/PlaygroundPage"));
-const ArenaPage = lazy(() => import("../features/arena/ArenaPage"));
-const BoardsPage = lazy(() => import("../features/whiteboard/BoardsPage"));
-// TekSpace loads only when opened: nothing of it runs or draws before.
-const SpacePage = lazy(() => import("../features/space/SpacePage"));
-const HubPage = lazy(() => import("../features/hub/HubPage"));
+// Heavy screens load the first time they are opened (or hovered in the sidebar): see lazyPages.tsx.
+// TekSpace in particular: nothing of it runs or draws before.
+const PlaygroundPage = lazyPage("playground");
+const ArenaPage = lazyPage("arena");
+const BoardsPage = lazyPage("boards");
+const SpacePage = lazyPage("space");
+const HubPage = lazyPage("hub");
 
 const UPDATE_KEY = "tekboard.update.lastCheck";
 
@@ -429,7 +430,11 @@ export function App() {
           <PageBarSlot.Provider value={tabbed ? (barSlot ?? "pending") : null}>
           {page === "overview" && <OverviewPage />}
           {page === "projects" && <ProjectsPage />}
-          {page === "hub" && <HubPage />}
+          {page === "hub" && (
+            <Suspense fallback={<Spinner />}>
+              <HubPage />
+            </Suspense>
+          )}
           {page === "git" && <GitPage />}
           {page === "library" && <LibraryPage />}
           {page === "testing" && <TestingPage />}

@@ -1,10 +1,11 @@
 // Pieces used wherever a repository is shown: status chips, the progress picker and the action menu.
-import { Archive, ArchiveRestore, CircleCheck, CircleDashed, EyeOff, CircleDot, Code2, Copy, FlaskConical, FolderOpen, GitBranch, Globe, GraduationCap, LayoutTemplate, NotebookPen, MonitorPlay, Rocket, Share2, Star, SquareTerminal, User, Wand2 } from "lucide-react";
+import { Archive, ArchiveRestore, CircleCheck, CircleDashed, CirclePause, EyeOff, CircleDot, SearchCheck, Code2, Copy, FlaskConical, FolderOpen, GitBranch, Globe, GraduationCap, LayoutTemplate, NotebookPen, MonitorPlay, Rocket, Share2, Star, SquareTerminal, User, Wand2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Menu, MenuChoice, MenuItem, MenuLabel, MenuMore, MenuSeparator, SubMenu } from "../../components/Menu";
 import { cn, Dot, IconButton } from "../../components/ui";
 import type { Progress, RepoInfo } from "../../lib/api";
 import { useProjectActions } from "../../lib/hooks";
+import { STATUS_LABEL } from "../../lib/progress";
 import { attention, dueOf, PHASE_LABEL, phaseOf } from "../../lib/repos";
 import { useUi } from "../../lib/store";
 import { t } from "../../lib/i18n";
@@ -73,42 +74,65 @@ export function DueBadge({ repo, now }: { repo: RepoInfo; now?: Date }) {
   );
 }
 
+/** The student's statuses, in the order of a project's life. Personal: none of them is a hand-in. */
 export const PROGRESS: Array<{ id: Progress; label: string; icon: ReactNode; tone: string }> = [
-  { id: "todo", label: t("À faire"), icon: <CircleDashed className="size-3.5" />, tone: "text-muted" },
-  { id: "in_progress", label: t("En cours"), icon: <CircleDot className="size-3.5" />, tone: "text-accent-strong" },
-  { id: "done", label: t("Terminé"), icon: <CircleCheck className="size-3.5" />, tone: "text-ok" },
+  { id: "todo", label: STATUS_LABEL.todo, icon: <CircleDashed className="size-3.5" />, tone: "text-muted" },
+  { id: "in_progress", label: STATUS_LABEL.in_progress, icon: <CircleDot className="size-3.5" />, tone: "text-accent-strong" },
+  { id: "paused", label: STATUS_LABEL.paused, icon: <CirclePause className="size-3.5" />, tone: "text-muted" },
+  { id: "review", label: STATUS_LABEL.review, icon: <SearchCheck className="size-3.5" />, tone: "text-accent-strong" },
+  { id: "done", label: STATUS_LABEL.done, icon: <CircleCheck className="size-3.5" />, tone: "text-ok" },
 ];
 
-/** To do / In progress / Done. Applied at once and reversible from anywhere, a finished project included. */
-export function ProgressPicker({ repo, compact }: { repo: RepoInfo; compact?: boolean }) {
-  const act = useProjectActions();
+/** What the pill says. A "done" TekBoard only inferred from a passed MY date reads "Clos", not "Terminé". */
+function statusOf(repo: RepoInfo) {
   const cur = PROGRESS.find((p) => p.id === repo.progress) ?? PROGRESS[0];
-  const title = repo.progressInferred ? t("{s} — déduit de la date de rendu et de l'activité récente. Clique pour choisir.", { s: cur.label }) : t("{s} — clique pour changer", { s: cur.label });
+  if (repo.progressInferred && repo.progress === "done") {
+    return { ...cur, label: t("Clos"), tone: "text-muted", title: t("Clos : la date de fin sur MY Epitech est passée. Ce n'est pas un statut que tu as choisi, ni une preuve de rendu. Clique pour choisir le tien.") };
+  }
+  const title = repo.progressInferred ? t("{s}, déduit de ton activité récente. Clique pour choisir ton statut.", { s: cur.label }) : t("{s} : ton statut, pour toi seul. Clique pour le changer.", { s: cur.label });
+  return { ...cur, title };
+}
+
+/**
+ * The status as a pill that opens its menu: one click to see, one to change, from anywhere (a
+ * finished project included). `compact` keeps only the icon.
+ */
+export function ProgressPicker({ repo, compact, className }: { repo: RepoInfo; compact?: boolean; className?: string }) {
+  const act = useProjectActions();
+  const cur = statusOf(repo);
   return (
     <Menu
       align="start"
       trigger={
         <button
           type="button"
-          title={title}
-          aria-label={`Status: ${cur.label}. Change`}
-          className={cn(
-            "-mx-1.5 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs transition-colors duration-150 hover:bg-hover",
-            cur.tone,
-          )}
+          title={cur.title}
+          aria-label={t("Statut : {s}. Changer", { s: cur.label })}
+          className={cn("-mx-1.5 inline-flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs transition-colors duration-(--dur-fast) hover:bg-hover", cur.tone, className)}
         >
-          {cur.icon}
-          {!compact && <span className={repo.progressInferred ? "text-muted" : ""}>{cur.label}</span>}
+          <span className="shrink-0">{cur.icon}</span>
+          {!compact && <span className={cn("truncate", repo.progressInferred && "text-muted")}>{cur.label}</span>}
         </button>
       }
     >
-      <MenuLabel>{t("Statut")}</MenuLabel>
+      <StatusChoices repo={repo} onPick={(status) => act.progress.mutate({ repo, status })} />
+    </Menu>
+  );
+}
+
+/** The five statuses, and what they do not say. Shared by the pill and the ⋯ menu. */
+function StatusChoices({ repo, onPick }: { repo: RepoInfo; onPick: (s: Progress) => void }) {
+  return (
+    <>
+      <MenuLabel>{t("Ton statut")}</MenuLabel>
       {PROGRESS.map((p) => (
-        <MenuChoice key={p.id} checked={p.id === repo.progress && !repo.progressInferred} icon={<span className={p.tone}>{p.icon}</span>} onSelect={() => act.progress.mutate({ repo, status: p.id })} hint={p.id === repo.progress && repo.progressInferred ? "current" : undefined}>
+        <MenuChoice key={p.id} checked={p.id === repo.progress && !repo.progressInferred} icon={<span className={p.tone}>{p.icon}</span>} onSelect={() => onPick(p.id)} hint={p.id === repo.progress && repo.progressInferred ? t("déduit") : undefined}>
           {p.label}
         </MenuChoice>
       ))}
-    </Menu>
+      <MenuSeparator />
+      <p className="max-w-60 px-2 py-1.5 text-2xs leading-snug text-faint">{t("Pour toi seul. « Terminé » ne veut dire ni rendu ni validé : MY Epitech reste la source du rendu et de la note.")}</p>
+    </>
   );
 }
 
@@ -151,11 +175,7 @@ export function RepoMenu({ repo, sheet = true }: { repo: RepoInfo; sheet?: boole
       </MenuItem>
       <MenuSeparator />
       <SubMenu icon={<CircleDot className="size-4" />} label={t("Statut")}>
-        {PROGRESS.map((p) => (
-          <MenuChoice key={p.id} checked={p.id === repo.progress} icon={<span className={p.tone}>{p.icon}</span>} onSelect={() => act.progress.mutate({ repo, status: p.id })}>
-            {p.label}
-          </MenuChoice>
-        ))}
+        <StatusChoices repo={repo} onPick={(status) => act.progress.mutate({ repo, status })} />
       </SubMenu>
       {repo.meta.visibility === "archived" ? (
         <MenuItem icon={<ArchiveRestore className="size-4" />} onSelect={() => act.visibility.mutate({ repo, visibility: null })}>
