@@ -57,6 +57,7 @@ pub mod notify;
 pub mod packager;
 pub mod planner;
 pub mod playground;
+pub mod platform;
 pub mod projects;
 pub mod prompts;
 pub mod readme;
@@ -153,8 +154,7 @@ pub use desktop::show_main;
 
 /// Tekboard's folders are readable by their owner only (they hold the MY Epitech session).
 fn restrict(dir: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    let _ = platform::restrict_dir(dir);
 }
 
 pub fn run() {

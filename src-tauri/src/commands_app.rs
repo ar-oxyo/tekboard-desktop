@@ -176,7 +176,7 @@ pub async fn update_save_package(app: AppHandle) -> Result<String> {
 /// Opens the releases page (a fixed address) in the default browser.
 #[tauri::command(async)]
 pub fn update_open_releases() -> Result<()> {
-    workspace::spawn_detached(&["xdg-open".to_string(), updates::RELEASES_URL.to_string()], &std::env::temp_dir())
+    crate::platform::open_url(updates::RELEASES_URL, &std::env::temp_dir())
 }
 
 /// Help pages TekBoard links to (creating a key, installing a tool). Nothing else is opened.
@@ -191,7 +191,7 @@ pub fn open_help_url(url: String) -> Result<()> {
     if !allowed_help_url(&url) {
         return Err(crate::error::AppError::new("url_refused", "Ce lien ne fait pas partie des pages d'aide que TekBoard ouvre."));
     }
-    workspace::spawn_detached(&["xdg-open".to_string(), url], &std::env::temp_dir()).map_err(|e| crate::error::AppError::new("no_browser", format!("Le navigateur par défaut n'a pas pu démarrer : {e}")))
+    crate::platform::open_url(&url, &std::env::temp_dir()).map_err(|e| crate::error::AppError::new("no_browser", format!("Le navigateur par défaut n'a pas pu démarrer : {e}")))
 }
 
 #[cfg(test)]

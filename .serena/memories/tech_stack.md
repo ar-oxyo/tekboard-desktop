@@ -6,4 +6,4 @@
 - Front : React 19, TypeScript 7 (`tsc --noEmit`), Vite 8, Tailwind 4 (`@tailwindcss/vite`), TanStack Query 5, zustand 5, Radix (dialog/dropdown/popover/select), cmdk (palette), lucide-react, CodeMirror 6, Excalidraw 0.18 (chargé paresseusement).
 - Tests front : vitest 5, environnement `node` par défaut (`src/**/*.test.ts(x)`), happy-dom / testing-library pour les rares tests de composants.
 - npm (package-lock), Node 22 en CI. Pas d'ESLint, Prettier, rustfmt.toml ni clippy en CI.
-- Paquets : `.deb` (recommandé) et AppImage, signés avec la clé updater.
+- Paquets : `.deb` (recommandé) et AppImage, signés avec la clé updater ; Windows (aperçu) : NSIS par utilisateur. Dépendances Windows seulement : `dirs`, `interprocess`, `windows-sys`, `getrandom`, `widestring`.

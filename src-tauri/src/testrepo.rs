@@ -13,7 +13,6 @@ use crate::jobs::{argv_of, Job};
 use crate::testing;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -148,7 +147,7 @@ fn executables(dir: &Path) -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.metadata().map(|m| m.is_file() && m.mode() & 0o111 != 0).unwrap_or(false) && is_elf(&e.path()))
+        .filter(|e| e.metadata().map(|m| m.is_file() && crate::platform::mode_of(&m).is_some_and(|x| x & 0o111 != 0)).unwrap_or(false) && is_elf(&e.path()))
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     out.sort();
@@ -160,8 +159,15 @@ pub fn count_warnings(output: &str) -> usize {
 }
 
 fn docker_wrap(job: &Job, dir: &Path, image: &str, command: &[String]) -> Vec<String> {
-    let meta = dir.metadata().ok();
-    let user = format!("{}:{}", meta.as_ref().map(|m| m.uid()).unwrap_or(1000), meta.as_ref().map(|m| m.gid()).unwrap_or(1000));
+    #[cfg(unix)]
+    let user = {
+        use std::os::unix::fs::MetadataExt;
+        let meta = dir.metadata().ok();
+        format!("{}:{}", meta.as_ref().map(|m| m.uid()).unwrap_or(1000), meta.as_ref().map(|m| m.gid()).unwrap_or(1000))
+    };
+    // Docker Desktop on Windows maps the files itself: the usual first user.
+    #[cfg(windows)]
+    let user = "1000:1000".to_string();
     let name = format!("tekboard-testrepo-{}-{}", std::process::id(), job.id());
     job.kill_with(Some(s(&["docker", "kill", &name])));
     let mut argv = s(&["docker", "run", "--rm", "--name", &name, "--network", "none", "--memory", "2g", "--cpus", "2", "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "-u", &user, "-e", "HOME=/tmp", "-v"]);

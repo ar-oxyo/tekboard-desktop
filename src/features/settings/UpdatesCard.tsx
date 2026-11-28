@@ -13,7 +13,7 @@ import { t } from "../../lib/i18n";
 import { useUi } from "../../lib/store";
 import { Markdown } from "../artix/Markdown";
 
-const KIND: Record<string, string> = { appimage: "AppImage", deb: t("Paquet .deb"), manual: t("Compilé à la main") };
+const KIND: Record<string, string> = { appimage: "AppImage", deb: t("Paquet .deb"), nsis: t("Installateur Windows"), manual: t("Compilé à la main") };
 
 export function UpdatesCard({ settings }: { settings: Settings }) {
   const qc = useQueryClient();

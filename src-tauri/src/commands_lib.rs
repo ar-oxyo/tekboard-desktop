@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use tauri::State;
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    crate::platform::home_dir().unwrap_or_default()
 }
 
 #[tauri::command(async)]

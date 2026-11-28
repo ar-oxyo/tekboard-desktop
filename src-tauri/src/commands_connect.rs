@@ -278,7 +278,7 @@ pub fn spotify_status() -> crate::music::SpotifyStatus {
 #[tauri::command(async)]
 pub fn spotify_login(client_id: String) -> Result<String> {
     let (url, wait) = crate::music::login(client_id.trim())?;
-    crate::workspace::spawn_detached(&["xdg-open".to_string(), url.clone()], &std::env::temp_dir()).map_err(|e| AppError::new("no_browser", format!("Le navigateur n'a pas pu démarrer : {e}")))?;
+    crate::platform::open_url(&url, &std::env::temp_dir()).map_err(|e| AppError::new("no_browser", format!("Le navigateur n'a pas pu démarrer : {e}")))?;
     std::thread::spawn(move || {
         let outcome = wait.join().unwrap_or_else(|_| Err(AppError::new("failed", "Connexion interrompue")));
         crate::notify::emit("spotify-linked", serde_json::json!({ "ok": outcome.is_ok(), "error": outcome.err().map(|e| e.to_string()) }));
@@ -297,7 +297,7 @@ pub fn space_open_jam(url: String) -> Result<()> {
     if !valid_jam(&url) {
         return Err(AppError::new("url_refused", "Seuls les liens d'invitation Spotify Jam s'ouvrent ici."));
     }
-    crate::workspace::spawn_detached(&["xdg-open".to_string(), url], &std::env::temp_dir()).map_err(|e| AppError::new("no_browser", format!("Le navigateur n'a pas pu démarrer : {e}")))
+    crate::platform::open_url(&url, &std::env::temp_dir()).map_err(|e| AppError::new("no_browser", format!("Le navigateur n'a pas pu démarrer : {e}")))
 }
 
 #[cfg(test)]

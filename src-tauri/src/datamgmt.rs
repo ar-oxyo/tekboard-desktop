@@ -427,6 +427,7 @@ mod tests {
         assert!(data.join("subjects/ab-my_ls.pdf").is_file());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_full_reset_erases_tekboard_files_and_never_a_repository() {
         let (tmp, data, cache) = setup();

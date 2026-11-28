@@ -152,10 +152,7 @@ pub fn meta(conn: &Connection, id: &str) -> Result<BoardMeta> {
 
 fn new_id() -> String {
     let mut b = [0u8; 9];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut b);
-    }
+    crate::platform::fill_random(&mut b);
     format!("b{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
 }
 

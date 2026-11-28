@@ -1771,6 +1771,7 @@ mod tests {
         assert!(glob_covers("utils/*.c", "utils/a.c") && !glob_covers("utils/*.c", "utils/sub/a.c") && glob_covers("*/*.c", "x/a.c"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn paths_that_leave_the_project_are_refused() {
         let f = fx();

@@ -238,6 +238,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn tools_stay_in_the_project() {
         let d = tempfile::tempdir().unwrap();

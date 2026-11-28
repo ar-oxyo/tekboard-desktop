@@ -69,7 +69,7 @@ const EXPORT_EXT: &[&str] = &["png", "svg", "pdf", "tekboard-board", "jpg"];
 /// A path picked in the save dialog: absolute, in the home folder, with an export extension.
 fn export_path(path: &str) -> Result<PathBuf> {
     let p = PathBuf::from(path);
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = crate::platform::home_canonical().unwrap_or_default();
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let ok_ext = EXPORT_EXT.contains(&ext.as_str()) || name.ends_with(".tekboard-board");
