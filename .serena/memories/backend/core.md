@@ -14,3 +14,4 @@
 - Pour le détail d'un domaine : section correspondante de `docs/ARCHITECTURE.md`. Règles de confiance : `mem:invariants/safety`.
 - Recherche symbolique Rust : le serveur rust-analyzer est déclaré dans `.serena/project.yml` ; si absent de la session, `fs.search_for_pattern` sur `src-tauri/src`.
 - 1.2 : `look` (fond, zoom, icône avant l'affichage), `board_contract` (contrat Artix ↔ tableau blanc, validation + réparation), `hub` + `commands_hub` (Projet HUB, clé planning `hub:<id>`), `myaer` (compte AER : fenêtre, cache `my_cache_aer`, `plan.sources`). `deadlines::project_state_in` (rendu d'école clos à sa date). `planner::Applied.undo`, `patch_tasks`. Détail : `docs/ARCHITECTURE.md` section 1.2.
+- 1.3 (Lot 2 passe 1) : `hub_ideas` + `commands_hub_ideas` (idées, groupes, liens entre idée/projet/capture/compétence, positions `hub_places`, promotion et fusion en projet, capture → idée, suggestions de liens d'Artix job `hub-links` avec `redact`).

@@ -19,7 +19,7 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 - [ ] 1a Agenda ICS (`evo/agenda`)
 - [ ] 1b Statuts, progression réelle, fluidité (`evo/daily`)
 - [ ] 1c Stats et TekShare (`evo/stats-share`)
-- [ ] 2 HUB : passe 1 idées et constellation, passe 2 espace projet et pitch (`evo/hub`)
+- [ ] 2 HUB : passe 1 idées et constellation **faite** sur `evo/hub` (à fusionner), passe 2 espace projet et pitch à faire (`evo/hub`)
 - [ ] 3 TekSpace (`evo/space`)
 - [ ] 4 Windows (`evo/windows`)
 - [ ] 5 Alpha MY en écriture (`alpha/my-write-access`)
@@ -34,5 +34,6 @@ Migrations SQLite : chaque lot ajoute les siennes en fin de `db::MIGRATIONS` ; j
 
 ## Journal
 - 27/11/2026 : worktrees et garde-fou en place.
+- 28/11/2026 : Lot 2 passe 1 sur `evo/hub` : idées, liens, groupes, positions (migration hub_ideas/hub_groups/hub_links/hub_places en fin de liste, à renuméroter à la fusion), section HUB Ctrl+3, pages Idées et Constellation, « Vers HUB » dans l'Inbox, suggestions de liens par Artix, section « l'atelier » de DESIGN.md. Disposition initiale calculée sans d3-force (force simple et déterministe dans `lib/hubIdeas.ts`, testée), pas de nouvelle dépendance.
 
 ## Points ouverts
