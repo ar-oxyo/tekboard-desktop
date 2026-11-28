@@ -919,6 +919,7 @@ export const en: Record<string, string> = {
   "Tekboard est prêt !": "Tekboard is ready!",
   "Ctrl+K ouvre la palette de commandes, Ctrl+J ouvre Artix.": "Ctrl+K opens the command palette, Ctrl+J opens Artix.",
   "Paquet .deb": ".deb package",
+  "Installateur Windows": "Windows installer",
   "Compilé à la main": "Built from source",
   "Paquet téléchargé et vérifié": "Package downloaded and verified",
   "{path} s'ouvre dans l'installateur de logiciels.": "{path} opens in the software installer.",

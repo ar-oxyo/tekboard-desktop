@@ -6,10 +6,13 @@
 //   node scripts/release.mjs manifest X.Y.Z <download base URL> <bundle dir>
 //                                             latest.json for the in-app updater, with one
 //                                             entry per package format and its signature
+//                                             (.deb, AppImage, Windows NSIS installer)
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+// fileURLToPath: also right on Windows (`C:\…`, where `.pathname` gives `/C:/…`).
+const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (p) => readFileSync(join(root, p), "utf8");
 
 function versions() {
@@ -58,7 +61,8 @@ function manifest(version, base, dir) {
   };
   const deb = find("deb", ".deb");
   const appimage = find("appimage", ".AppImage");
-  if (!deb && !appimage) {
+  const nsis = find("nsis", "-setup.exe");
+  if (!deb && !appimage && !nsis) {
     console.error(`No signed package for ${version} in ${dir}`);
     process.exit(1);
   }
@@ -70,6 +74,10 @@ function manifest(version, base, dir) {
     platforms["linux-x86_64"] = platforms["linux-x86_64-appimage"];
   }
   if (deb) platforms["linux-x86_64-deb"] = { url: url(deb), signature: deb.sig };
+  if (nsis) {
+    platforms["windows-x86_64-nsis"] = { url: url(nsis), signature: nsis.sig };
+    platforms["windows-x86_64"] = platforms["windows-x86_64-nsis"];
+  }
   const out = { version, notes: notes(version, false), pub_date: new Date().toISOString().replace(/\.\d+Z$/, "Z"), platforms };
   console.log(JSON.stringify(out, null, 2));
 }

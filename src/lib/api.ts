@@ -74,7 +74,7 @@ export interface BackupManifest {
 }
 export interface UpdateInfo {
   version: string;
-  install: "appimage" | "deb" | "manual";
+  install: "appimage" | "deb" | "nsis" | "manual";
   canInstall: boolean;
   needsPassword: boolean;
   releasesUrl: string;

@@ -7,6 +7,8 @@
 //! - AppImage: the file is replaced in place, no password;
 //! - .deb: `dpkg -i` through the system's password prompt (pkexec), since it is a system package;
 //!   without a graphical prompt, the verified .deb is saved in Downloads to open by hand;
+//! - Windows installer (NSIS, per user): the verified installer runs over the current version,
+//!   no administrator rights;
 //! - built by hand (`cargo`, `tauri dev`): checking works, installing is not offered.
 //! User data lives outside the package and is never touched.
 
@@ -27,6 +29,8 @@ pub struct Pending(pub Mutex<Option<Update>>);
 pub enum InstallKind {
     Appimage,
     Deb,
+    /// Windows NSIS installer, installed for the current user.
+    Nsis,
     /// Built from the sources: nothing to install over.
     Manual,
 }
@@ -36,6 +40,7 @@ pub fn install_kind() -> InstallKind {
     match tauri::utils::platform::bundle_type() {
         Some(BundleType::AppImage) if std::env::var_os("APPIMAGE").is_some() => InstallKind::Appimage,
         Some(BundleType::Deb) => InstallKind::Deb,
+        Some(BundleType::Nsis) => InstallKind::Nsis,
         _ => InstallKind::Manual,
     }
 }
@@ -60,7 +65,7 @@ pub struct UpdateInfo {
 pub fn info<R: Runtime>(app: &AppHandle<R>) -> UpdateInfo {
     let install = install_kind();
     let can_install = match install {
-        InstallKind::Appimage => true,
+        InstallKind::Appimage | InstallKind::Nsis => true,
         InstallKind::Deb => can_elevate(),
         InstallKind::Manual => false,
     };
