@@ -291,3 +291,13 @@ The unit's domain is the only deduction, from its projects' unit codes, and is f
 **TekSpace.** Any seated person may share a Spotify Jam when the table has none (`jamBy`); only them or the table's owner change it. Joining opens the Jam's link in Spotify (no API joins one). New presence status `break`; older clients show it as available.
 
 Code Time Machine was abandoned before reaching the repository; nothing of it ships.
+
+## Private alpha: MY Epitech writes (`alpha/my-write-access`, local only)
+
+Study, routes and risks: `docs/alpha/MY-WRITE.md`. Nothing of this exists in a normal build.
+
+**Gate.** Cargo feature `my-write` (empty, off by default; a test in `lib.rs` checks that the default features leave it out and that every `commands_mywrite::*` handler is behind `#[cfg(feature = "my-write")]`). Without it, `my_write_status` does not exist, the front's query fails and `MyEpitechPage` shows no write tab. Inside the build, the setting `my_write_experimental` (off by default) must be on, then each action is a dry run until real sending is armed for the session (`WriteState`, in memory, disarmed when the MY token changes or the app quits).
+
+**Flow.** `mywrite.rs` (pure, transport behind the `Transport` trait, `Http` in production, mocks in tests) + `commands_mywrite.rs`. `my_write_events` reads upcoming sessions from the last sync (no request). `my_write_prepare(action, eventId)` builds the only two writes allowed (`POST` / `DELETE /api/events/{id}/registrations`, numeric id), re-reads the state when armed, and returns a preview with a single-use nonce valid 60 s. `my_write_commit(nonce)` is called only from the confirmation dialog: it refuses an unknown, expired or reused nonce, a changed session, a disarmed send, or less than 5 s since the last write, all before sending; then one request, then a `GET` that reads the real state back (`confirmed` only when it matches). No batch; slot sessions go to the site.
+
+**Secrets.** The bearer token is wrapped in `Token` (no `Serialize`, `Debug` masked); every preview, error and server message goes through `redact`. Artix has no write tool; a front test checks that only `api.myWrite*` reach these commands and that the AI layer never does. The dev mock (`src/dev/myWriteFixture.ts`, `?mywrite=on|armed`) shows a masked header only.
