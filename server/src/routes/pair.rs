@@ -1,5 +1,6 @@
-//! Phone pairing for Mobile Sync. The server relays opaque values only: it never sees
-//! the QR fragment (ephemeral key, secret), K, or the 6-digit code.
+//! Pairing of a phone (Mobile Sync, read-only) or of a second desktop (`full`, with its
+//! own Ed25519 key). The server relays opaque values only: it never sees the QR fragment
+//! (ephemeral key, secret), K, or the 6-digit code.
 //!
 //! open → (phone) offer → (desktop) confirm → (phone) claim = consumed. Valid 5 minutes,
 //! one offer, one claim.
@@ -10,7 +11,10 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rusqlite::{params, OptionalExtension};
 
-use crate::api::{PairClaimReq, PairClaimRes, PairConfirmReq, PairConfirmRes, PairCreateRes, PairOfferReq, PairOfferRes, PairStateRes};
+use crate::api::{
+    PairClaimReq, PairClaimRes, PairConfirmReq, PairConfirmRes, PairCreateReq, PairCreateRes, PairKind, PairOfferReq, PairOfferRes,
+    PairStateRes,
+};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{check_id, ApiJson, Full, Scope};
@@ -23,6 +27,8 @@ pub const MAX_OPEN_PAIRINGS: i64 = 3;
 
 struct Pairing {
     account_id: String,
+    kind: PairKind,
+    device_pubkey: Option<Vec<u8>>,
     expires_at: i64,
     phone_pubkey: Option<Vec<u8>>,
     mac: Option<Vec<u8>>,
@@ -34,7 +40,8 @@ struct Pairing {
 impl Pairing {
     fn load(c: &rusqlite::Connection, id: &str) -> ApiResult<Option<Self>> {
         Ok(c.query_row(
-            "SELECT account_id, expires_at, phone_pubkey, mac, claim_hash, device_id, consumed_at FROM pairings WHERE id = ?1",
+            "SELECT account_id, expires_at, phone_pubkey, mac, claim_hash, device_id, consumed_at, kind, device_pubkey
+             FROM pairings WHERE id = ?1",
             [id],
             |r| {
                 Ok(Self {
@@ -45,6 +52,8 @@ impl Pairing {
                     claim_hash: r.get(4)?,
                     device_id: r.get(5)?,
                     consumed_at: r.get(6)?,
+                    kind: if r.get::<_, String>(7)? == "desktop" { PairKind::Desktop } else { PairKind::Mobile },
+                    device_pubkey: r.get(8)?,
                 })
             },
         )
@@ -80,7 +89,14 @@ fn decode_phone_key(s: &str) -> ApiResult<Vec<u8>> {
         .ok_or(ApiError::BadRequest("invalid_key"))
 }
 
-pub async fn create(State(st): State<AppState>, Full(s): Full) -> ApiResult<(StatusCode, Json<PairCreateRes>)> {
+/// Desktop: opens a pairing. `kind` is fixed here, by the user's intent on the desktop:
+/// a phone can never answer a desktop pairing and get a `full` token, nor the reverse.
+pub async fn create(
+    State(st): State<AppState>,
+    Full(s): Full,
+    ApiJson(req): ApiJson<PairCreateReq>,
+) -> ApiResult<(StatusCode, Json<PairCreateRes>)> {
+    let kind = req.kind;
     let now = st.clock.now();
     let res = st
         .db
@@ -96,10 +112,10 @@ pub async fn create(State(st): State<AppState>, Full(s): Full) -> ApiResult<(Sta
             let id = crypto::new_id();
             let expires_at = now + PAIR_TTL;
             c.execute(
-                "INSERT INTO pairings (id, account_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
-                params![id, s.account_id, now, expires_at],
+                "INSERT INTO pairings (id, account_id, created_at, expires_at, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, s.account_id, now, expires_at, kind.as_str()],
             )?;
-            Ok(PairCreateRes { pair_id: id, expires_at })
+            Ok(PairCreateRes { pair_id: id, kind, expires_at })
         })
         .await?;
     Ok((StatusCode::CREATED, Json(res)))
@@ -110,6 +126,15 @@ pub async fn offer(State(st): State<AppState>, Path(id): Path<String>, ApiJson(r
     check_id(&id)?;
     let phone_key = decode_phone_key(&req.phone_pubkey)?;
     let mac = crypto::unb64(&req.mac).filter(|m| m.len() == 32).ok_or(ApiError::BadRequest("invalid_mac"))?;
+    let device_key = match req.device_pubkey.as_deref() {
+        Some(k) => Some(
+            crypto::unb64(k)
+                .and_then(|raw| crypto::parse_pubkey(&raw))
+                .map(|k| k.to_bytes().to_vec())
+                .ok_or(ApiError::BadRequest("invalid_key"))?,
+        ),
+        None => None,
+    };
     let now = st.clock.now();
     let claim = crypto::random_bytes::<32>();
     let claim_hash = crypto::sha256(&claim);
@@ -121,9 +146,13 @@ pub async fn offer(State(st): State<AppState>, Path(id): Path<String>, ApiJson(r
             if p.phone_pubkey.is_some() {
                 return Err(ApiError::Conflict("already_offered"));
             }
+            // A desktop answers with its device key; a phone never does.
+            if (p.kind == PairKind::Desktop) != device_key.is_some() {
+                return Err(ApiError::BadRequest("wrong_kind"));
+            }
             tx.execute(
-                "UPDATE pairings SET phone_pubkey = ?1, mac = ?2, claim_hash = ?3 WHERE id = ?4",
-                params![phone_key, mac, claim_hash.as_slice(), id],
+                "UPDATE pairings SET phone_pubkey = ?1, mac = ?2, claim_hash = ?3, device_pubkey = ?4 WHERE id = ?5",
+                params![phone_key, mac, claim_hash.as_slice(), device_key, id],
             )?;
             tx.commit()?;
             Ok(())
@@ -141,7 +170,9 @@ pub async fn state(State(st): State<AppState>, Full(s): Full, Path(id): Path<Str
             let p = Pairing::load(c, &id)?.filter(|p| p.account_id == s.account_id).ok_or(ApiError::NotFound)?;
             Ok(PairStateRes {
                 state: p.state().into(),
+                kind: p.kind,
                 phone_pubkey: p.phone_pubkey.as_deref().map(crypto::b64),
+                device_pubkey: p.device_pubkey.as_deref().map(crypto::b64),
                 mac: p.mac.as_deref().map(crypto::b64),
                 device_id: p.device_id.clone(),
                 expires_at: p.expires_at,
@@ -151,7 +182,8 @@ pub async fn state(State(st): State<AppState>, Full(s): Full, Path(id): Path<Str
     Ok(Json(res))
 }
 
-/// Desktop: after the user compared the code, creates the phone device with K wrapped for it.
+/// Desktop: after the user compared the code, creates the phone (or the second desktop)
+/// with K wrapped for it.
 pub async fn confirm(
     State(st): State<AppState>,
     Full(s): Full,
@@ -173,10 +205,27 @@ pub async fn confirm(
                 return Err(ApiError::Conflict("already_confirmed"));
             }
             let device_id = crypto::new_id();
+            // A phone is known by its P-256 key; a desktop by the Ed25519 key it logs in with.
+            let pubkey = match p.kind {
+                PairKind::Mobile => phone_key,
+                PairKind::Desktop => {
+                    let k = p.device_pubkey.ok_or(ApiError::Conflict("not_offered"))?;
+                    let used: i64 = tx.query_row(
+                        "SELECT (SELECT COUNT(*) FROM devices WHERE pubkey = ?1)
+                              + (SELECT COUNT(*) FROM accounts WHERE pubkey = ?1 OR recovery_pubkey = ?1)",
+                        [&k],
+                        |r| r.get(0),
+                    )?;
+                    if used > 0 {
+                        return Err(ApiError::Conflict("key_in_use"));
+                    }
+                    k
+                }
+            };
             tx.execute(
                 "INSERT INTO devices (id, account_id, kind, name, pubkey, wrapped_key, created_at)
-                 VALUES (?1, ?2, 'mobile', ?3, ?4, ?5, ?6)",
-                params![device_id, s.account_id, name, phone_key, wrapped, now],
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![device_id, s.account_id, p.kind.as_str(), name, pubkey, wrapped, now],
             )?;
             tx.execute("UPDATE pairings SET device_id = ?1 WHERE id = ?2", params![device_id, id])?;
             tx.commit()?;
@@ -186,7 +235,8 @@ pub async fn confirm(
     Ok(Json(PairConfirmRes { device_id }))
 }
 
-/// Phone: 202 while the desktop has not confirmed, then the read-only token once.
+/// Phone or second desktop: 202 while the desktop has not confirmed, then its token
+/// once (read-only for a phone, `full` for a desktop).
 pub async fn claim(State(st): State<AppState>, Path(id): Path<String>, ApiJson(req): ApiJson<PairClaimReq>) -> ApiResult<Response> {
     check_id(&id)?;
     let claim = crypto::unb64(&req.claim).filter(|c| c.len() == 32).ok_or(ApiError::Forbidden("invalid_claim"))?;
@@ -208,10 +258,18 @@ pub async fn claim(State(st): State<AppState>, Path(id): Path<String>, ApiJson(r
                 .optional()?
                 .flatten();
             let wrapped = wrapped.ok_or(ApiError::Gone)?;
-            let (token, expires_at) = create_session(&tx, &p.account_id, &device_id, Scope::SyncRead, now)?;
+            let scope = if p.kind == PairKind::Desktop { Scope::Full } else { Scope::SyncRead };
+            let (token, expires_at) = create_session(&tx, &p.account_id, &device_id, scope, now)?;
             tx.execute("UPDATE pairings SET consumed_at = ?1, claim_hash = NULL WHERE id = ?2", params![now, id])?;
             tx.commit()?;
-            let res = PairClaimRes { token, account_id: p.account_id, device_id, wrapped_key: crypto::b64(&wrapped), expires_at };
+            let res = PairClaimRes {
+                token,
+                scope: scope.as_str().into(),
+                account_id: p.account_id,
+                device_id,
+                wrapped_key: crypto::b64(&wrapped),
+                expires_at,
+            };
             Ok(Json(res).into_response())
         })
         .await

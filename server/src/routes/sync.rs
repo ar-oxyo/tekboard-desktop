@@ -17,6 +17,10 @@ use crate::guard;
 use crate::AppState;
 
 pub const CATEGORIES: [&str; 4] = ["agenda", "projects", "tasks", "stats"];
+/// Header carrying the version of a blob (the same number is in its AAD).
+pub const VERSION_HEADER: &str = "x-sync-version";
+/// Versions stay exact in JavaScript numbers.
+pub const MAX_VERSION: i64 = (1 << 53) - 1;
 /// Largest blob per category.
 pub const MAX_BLOB: usize = 512 * 1024;
 
@@ -61,23 +65,30 @@ pub async fn put(
     if !guard::looks_encrypted(&body) {
         return Err(ApiError::BadRequest("not_encrypted"));
     }
+    // The version is chosen by the desktop and sealed in the AAD of the blob; the server
+    // only keeps it monotonic, so a stale writer gets 409 instead of overwriting.
+    let version = headers
+        .get(VERSION_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|v| (1..=MAX_VERSION).contains(v))
+        .ok_or(ApiError::BadRequest("invalid_version"))?;
     let now = st.clock.now();
     let res = st
         .db
         .call(move |c| {
             let size = body.len() as i64;
-            c.execute(
+            let n = c.execute(
                 "INSERT INTO sync_blobs (account_id, category, data, size, version, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
                  ON CONFLICT (account_id, category) DO UPDATE SET
-                   data = excluded.data, size = excluded.size, version = version + 1, updated_at = excluded.updated_at",
-                params![s.account_id, cat, body.as_ref(), size, now],
+                   data = excluded.data, size = excluded.size, version = excluded.version, updated_at = excluded.updated_at
+                 WHERE excluded.version > sync_blobs.version",
+                params![s.account_id, cat, body.as_ref(), size, version, now],
             )?;
-            let version: i64 = c.query_row(
-                "SELECT version FROM sync_blobs WHERE account_id = ?1 AND category = ?2",
-                [&s.account_id, &cat],
-                |r| r.get(0),
-            )?;
+            if n == 0 {
+                return Err(ApiError::Conflict("stale_version"));
+            }
             Ok(SyncItemRes { category: cat, size, version, updated_at: now })
         })
         .await?;
@@ -128,14 +139,15 @@ pub async fn delete_all(State(st): State<AppState>, Full(s): Full) -> ApiResult<
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The calling phone's wrapped copy of K.
+/// The calling device's wrapped copy of K (a phone, or a linked desktop; the first
+/// desktop holds K itself and has none).
 pub async fn key(State(st): State<AppState>, AnySession(s): AnySession) -> ApiResult<Json<SyncKeyRes>> {
     let dev = s.device_id.clone();
     let wrapped: Option<Vec<u8>> = st
         .db
         .call(move |c| {
             Ok(c.query_row(
-                "SELECT wrapped_key FROM devices WHERE id = ?1 AND account_id = ?2 AND kind = 'mobile'",
+                "SELECT wrapped_key FROM devices WHERE id = ?1 AND account_id = ?2",
                 [&dev, &s.account_id],
                 |r| r.get(0),
             )

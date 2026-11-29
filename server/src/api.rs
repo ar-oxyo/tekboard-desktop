@@ -30,6 +30,24 @@ pub struct LoginReq {
     pub device_name: String,
     #[serde(default)]
     pub display_name: Option<String>,
+    /// Public key of the recovery kit (Ed25519, base64url). Recorded only when the
+    /// account is created; ignored afterwards.
+    #[serde(default)]
+    pub recovery_pubkey: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoverReq {
+    /// A challenge obtained for `recovery_pubkey`.
+    pub challenge_id: String,
+    pub recovery_pubkey: String,
+    /// The new desktop key (Ed25519, base64url).
+    pub new_pubkey: String,
+    /// Both keys sign `crypto::recover_message`.
+    pub recovery_signature: String,
+    pub device_signature: String,
+    pub device_name: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -50,6 +68,10 @@ pub struct MeRes {
     pub fingerprint: String,
     pub device_id: String,
     pub scope: String,
+    /// What this session may do: `full`, or `sync_read` plus `presence_read` when the
+    /// user turned on presence for this phone.
+    pub scopes: Vec<String>,
+    pub has_recovery: bool,
 }
 
 #[derive(Deserialize)]
@@ -66,6 +88,14 @@ pub struct DeviceRes {
     pub created_at: i64,
     pub last_seen_at: Option<i64>,
     pub current: bool,
+    /// Phones only: may read friends' presence.
+    pub presence_read: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatchDeviceReq {
+    pub presence_read: bool,
 }
 
 #[derive(Deserialize)]
@@ -265,9 +295,36 @@ pub struct AcceptRes {
 
 // ---- pairing ----
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PairKind {
+    /// A phone: read-only token (`sync_read`).
+    #[default]
+    Mobile,
+    /// A second desktop of the same account: `full` token, logs in with its own key.
+    Desktop,
+}
+
+impl PairKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mobile => "mobile",
+            Self::Desktop => "desktop",
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PairCreateReq {
+    #[serde(default)]
+    pub kind: PairKind,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct PairCreateRes {
     pub pair_id: String,
+    pub kind: PairKind,
     pub expires_at: i64,
 }
 
@@ -278,6 +335,9 @@ pub struct PairOfferReq {
     pub phone_pubkey: String,
     /// HMAC-SHA256 with the QR secret (32 bytes), base64url. Checked by the desktop.
     pub mac: String,
+    /// A second desktop only: its Ed25519 device key (base64url), covered by the HMAC.
+    #[serde(default)]
+    pub device_pubkey: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -290,7 +350,9 @@ pub struct PairOfferRes {
 pub struct PairStateRes {
     /// `open`, `offered`, `confirmed` or `consumed`.
     pub state: String,
+    pub kind: PairKind,
     pub phone_pubkey: Option<String>,
+    pub device_pubkey: Option<String>,
     pub mac: Option<String>,
     pub device_id: Option<String>,
     pub expires_at: i64,
@@ -317,6 +379,7 @@ pub struct PairClaimReq {
 #[derive(Serialize, Deserialize)]
 pub struct PairClaimRes {
     pub token: String,
+    pub scope: String,
     pub account_id: String,
     pub device_id: String,
     pub wrapped_key: String,

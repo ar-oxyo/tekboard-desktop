@@ -123,6 +123,18 @@ pub const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (account_id, category)
     );
     "#,
+    // 2 (phase B): recovery key, sliding sessions with an absolute limit, presence as a
+    // separate permission of a phone, a second desktop linked through pairing.
+    r#"
+    ALTER TABLE accounts ADD COLUMN recovery_pubkey BLOB;
+    CREATE UNIQUE INDEX accounts_recovery ON accounts(recovery_pubkey) WHERE recovery_pubkey IS NOT NULL;
+    ALTER TABLE sessions ADD COLUMN absolute_expires_at INTEGER NOT NULL DEFAULT 0;
+    UPDATE sessions SET absolute_expires_at = created_at + 7776000;
+    ALTER TABLE devices ADD COLUMN presence_read INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX devices_pubkey ON devices(pubkey);
+    ALTER TABLE pairings ADD COLUMN kind TEXT NOT NULL DEFAULT 'mobile' CHECK (kind IN ('mobile', 'desktop'));
+    ALTER TABLE pairings ADD COLUMN device_pubkey BLOB;
+    "#,
 ];
 
 fn configure(conn: &Connection, wal: bool) -> rusqlite::Result<()> {
@@ -211,6 +223,31 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A database created by phase A (migration 1 only) keeps its rows, and its live
+    /// sessions get the 90-day absolute limit counted from their creation.
+    #[test]
+    fn migration_2_upgrades_a_phase_a_database() {
+        let mut c = Connection::open_in_memory().unwrap();
+        configure(&c, false).unwrap();
+        c.execute_batch(MIGRATIONS[0]).unwrap();
+        c.execute_batch("PRAGMA user_version = 1").unwrap();
+        c.execute_batch(
+            "INSERT INTO accounts (id, pubkey, created_at) VALUES ('a', x'01', 10);
+             INSERT INTO devices (id, account_id, kind, name, pubkey, created_at) VALUES ('d', 'a', 'desktop', 'P', x'01', 10);
+             INSERT INTO sessions (token_hash, account_id, device_id, scope, created_at, expires_at) VALUES (x'02', 'a', 'd', 'full', 100, 200);",
+        )
+        .unwrap();
+        migrate(&mut c).unwrap();
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v as usize, MIGRATIONS.len());
+        let abs: i64 = c.query_row("SELECT absolute_expires_at FROM sessions", [], |r| r.get(0)).unwrap();
+        assert_eq!(abs, 100 + 90 * 24 * 3600);
+        let presence: i64 = c.query_row("SELECT presence_read FROM devices", [], |r| r.get(0)).unwrap();
+        assert_eq!(presence, 0, "presence stays off until the user turns it on");
+        let rec: Option<Vec<u8>> = c.query_row("SELECT recovery_pubkey FROM accounts", [], |r| r.get(0)).unwrap();
+        assert!(rec.is_none());
+    }
 
     #[test]
     fn migrations_apply_once_and_wal_is_on() {

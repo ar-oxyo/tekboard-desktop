@@ -193,7 +193,7 @@ async fn phone_token_is_read_only() {
     assert_eq!(h.get("/v1/sync", Some(&phone)).await.status, StatusCode::OK);
     assert_eq!(h.get("/v1/sync/tasks", Some(&phone)).await.status, StatusCode::OK);
     assert_eq!(h.get("/v1/sync/key", Some(&phone)).await.status, StatusCode::OK);
-    assert_eq!(h.get("/v1/presence", Some(&phone)).await.status, StatusCode::OK);
+    assert_eq!(h.get("/v1/presence", Some(&phone)).await.status, StatusCode::FORBIDDEN, "presence is a separate permission");
     assert_eq!(h.get("/v1/me", Some(&phone)).await.json()["scope"], "sync_read");
     assert_eq!(h.put_blob("tasks", &phone, blob(128)).await.status, StatusCode::FORBIDDEN);
     assert_eq!(h.delete("/v1/sync/tasks", Some(&phone)).await.status, StatusCode::FORBIDDEN);

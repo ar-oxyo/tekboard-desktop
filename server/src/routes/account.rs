@@ -3,9 +3,9 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 
-use crate::api::{DeviceRes, MeRes, PatchMeReq, WrappedKeyReq};
+use crate::api::{DeviceRes, MeRes, PatchDeviceReq, PatchMeReq, WrappedKeyReq};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{check_id, AnySession, ApiJson, Full};
@@ -22,8 +22,24 @@ pub fn decode_wrapped_key(s: &str) -> ApiResult<Vec<u8>> {
 
 pub async fn me(State(st): State<AppState>, AnySession(s): AnySession) -> ApiResult<Json<MeRes>> {
     let acc = s.account_id.clone();
-    let (display_name, fingerprint) = st.db.call(move |c| social::card(c, &acc)).await?;
-    Ok(Json(MeRes { account_id: s.account_id, display_name, fingerprint, device_id: s.device_id, scope: s.scope.as_str().into() }))
+    let ((display_name, fingerprint), has_recovery) = st
+        .db
+        .call(move |c| {
+            let card = social::card(c, &acc)?;
+            let rec: Option<Vec<u8>> = c.query_row("SELECT recovery_pubkey FROM accounts WHERE id = ?1", [&acc], |r| r.get(0))?;
+            Ok((card, rec.is_some()))
+        })
+        .await?;
+    let scopes = s.scopes();
+    Ok(Json(MeRes {
+        account_id: s.account_id,
+        display_name,
+        fingerprint,
+        device_id: s.device_id,
+        scope: s.scope.as_str().into(),
+        scopes,
+        has_recovery,
+    }))
 }
 
 pub async fn patch_me(State(st): State<AppState>, Full(s): Full, ApiJson(req): ApiJson<PatchMeReq>) -> ApiResult<StatusCode> {
@@ -42,7 +58,7 @@ pub async fn devices(State(st): State<AppState>, Full(s): Full) -> ApiResult<Jso
         .db
         .call(move |c| {
             let mut q = c.prepare(
-                "SELECT id, kind, name, created_at, last_seen_at FROM devices
+                "SELECT id, kind, name, created_at, last_seen_at, presence_read FROM devices
                  WHERE account_id = ?1 AND revoked_at IS NULL ORDER BY created_at",
             )?;
             let rows = q.query_map([&s.account_id], |r| {
@@ -54,6 +70,7 @@ pub async fn devices(State(st): State<AppState>, Full(s): Full) -> ApiResult<Jso
                     name: r.get(2)?,
                     created_at: r.get(3)?,
                     last_seen_at: r.get(4)?,
+                    presence_read: r.get(5)?,
                 })
             })?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -92,7 +109,32 @@ pub async fn revoke_device(State(st): State<AppState>, Full(s): Full, Path(id): 
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Replaces a phone's wrapped data key (after a rotation of K).
+/// Turns friends' presence on or off for a phone (`presence_read`). Off by default; the
+/// change applies to its live session at once.
+pub async fn patch_device(
+    State(st): State<AppState>,
+    Full(s): Full,
+    Path(id): Path<String>,
+    ApiJson(req): ApiJson<PatchDeviceReq>,
+) -> ApiResult<StatusCode> {
+    check_id(&id)?;
+    st.db
+        .call(move |c| {
+            let n = c.execute(
+                "UPDATE devices SET presence_read = ?1 WHERE id = ?2 AND account_id = ?3 AND kind = 'mobile' AND revoked_at IS NULL",
+                params![req.presence_read, id, s.account_id],
+            )?;
+            if n == 0 {
+                return Err(ApiError::NotFound);
+            }
+            Ok(())
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Replaces another device's wrapped data key (after a rotation of K): a phone, or a
+/// linked desktop.
 pub async fn put_wrapped_key(
     State(st): State<AppState>,
     Full(s): Full,
@@ -105,8 +147,8 @@ pub async fn put_wrapped_key(
         .call(move |c| {
             let n = c.execute(
                 "UPDATE devices SET wrapped_key = ?1
-                 WHERE id = ?2 AND account_id = ?3 AND kind = 'mobile' AND revoked_at IS NULL",
-                params![key, id, s.account_id],
+                 WHERE id = ?2 AND account_id = ?3 AND id <> ?4 AND revoked_at IS NULL",
+                params![key, id, s.account_id, s.device_id],
             )?;
             if n == 0 {
                 return Err(ApiError::NotFound);
@@ -126,11 +168,13 @@ pub async fn delete_account(State(st): State<AppState>, Full(s): Full) -> ApiRes
         .call(move |c| {
             let friends = social::friends_of(c, &acc)?;
             let tx = c.transaction()?;
-            let pk: Option<Vec<u8>> =
-                tx.query_row("SELECT pubkey FROM accounts WHERE id = ?1", [&acc], |r| r.get(0)).optional()?;
-            if let Some(pk) = pk {
-                tx.execute("DELETE FROM challenges WHERE pubkey = ?1", [pk])?;
-            }
+            // Pending challenges of every key of the account: device keys and recovery key.
+            tx.execute(
+                "DELETE FROM challenges WHERE pubkey IN
+                   (SELECT pubkey FROM devices WHERE account_id = ?1 AND pubkey IS NOT NULL
+                    UNION SELECT recovery_pubkey FROM accounts WHERE id = ?1 AND recovery_pubkey IS NOT NULL)",
+                [&acc],
+            )?;
             tx.execute("DELETE FROM accounts WHERE id = ?1", [&acc])?;
             // Notifications of other people that name this account (ids are random
             // 32-hex strings, so the match cannot hit anything else).

@@ -92,15 +92,25 @@ impl H {
         self.call(Method::DELETE, path, token, None).await
     }
 
+    /// Next version after the stored one (any account: tests use one writer per category).
     pub async fn put_blob(&self, cat: &str, token: &str, blob: Vec<u8>) -> Resp {
-        let req = Request::builder()
+        let next = self.state.db.with(|c| {
+            c.query_row("SELECT COALESCE(MAX(version), 0) + 1 FROM sync_blobs WHERE category = ?1", [cat], |r| r.get::<_, i64>(0))
+                .unwrap()
+        });
+        self.put_blob_v(cat, token, blob, Some(next)).await
+    }
+
+    pub async fn put_blob_v(&self, cat: &str, token: &str, blob: Vec<u8>, version: Option<i64>) -> Resp {
+        let mut b = Request::builder()
             .method(Method::PUT)
             .uri(format!("/v1/sync/{cat}"))
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .header(header::CONTENT_TYPE, "application/octet-stream")
-            .body(Body::from(blob))
-            .unwrap();
-        self.send(req).await
+            .header(header::CONTENT_TYPE, "application/octet-stream");
+        if let Some(v) = version {
+            b = b.header("x-sync-version", v.to_string());
+        }
+        self.send(b.body(Body::from(blob)).unwrap()).await
     }
 
     /// Challenge + signature with `origin`; returns the login response.

@@ -36,6 +36,7 @@ cargo test
 
 - Unit tests (`src/`): crypto helpers, secret patterns, log redaction, rate limiter, presence, migrations (WAL, 0600/0700), dates and HTML escaping.
 - `tests/server.rs`: the HTTP API through the real router over an in-memory database and a test clock: unauthorised access, isolation between accounts, phone (read-only) scope, expired/revoked/used-up invitations, revoked device, invalid and expired sessions, logout, pairing (single use, 5 minutes), sync store (encrypted-looking blobs only, size limit, verified deletion), complete account deletion (no row left with the account id or key), no cookie or MY token stored or logged, rate limits, purge.
+- `tests/phase_b.rs`: recovery kit (replaces a lost desktop key and nothing else, never a login key), second desktop linked by pairing (`full`), sliding sessions (30 days, 90 at most), `presence_read` separate from `sync_read`, sync versions chosen by the desktop and only going up.
 - `tests/ws.rs`: presence over a real WebSocket: first-message authentication, friends only, heartbeat and cut-off, socket closed on logout, pushed notifications.
 
 The WebSocket tests use short timeouts (`Config::for_tests`), so the whole suite runs in a few seconds.

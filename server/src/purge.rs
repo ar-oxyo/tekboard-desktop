@@ -26,7 +26,7 @@ pub fn purge(c: &mut Connection, now: i64) -> rusqlite::Result<Purged> {
         [now],
     )?;
     p.pairings = tx.execute("DELETE FROM pairings WHERE expires_at <= ?1", [now])?;
-    p.sessions = tx.execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?;
+    p.sessions = tx.execute("DELETE FROM sessions WHERE expires_at <= ?1 OR absolute_expires_at <= ?1", [now])?;
     p.notifications = tx.execute("DELETE FROM notifications WHERE created_at <= ?1", [now - NOTIFICATION_RETENTION])?;
     p.invites = tx.execute(
         "DELETE FROM invites WHERE expires_at <= ?1 OR (revoked_at IS NOT NULL AND revoked_at <= ?1)",

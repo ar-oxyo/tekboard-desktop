@@ -12,7 +12,7 @@ use crate::api::{
 };
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
-use crate::extract::{check_id, AnySession, ApiJson, Full};
+use crate::extract::{check_id, ApiJson, Full, PresenceReader};
 use crate::presence::Status;
 use crate::social::{self, are_friends, befriend, blocked_either, has_blocked, notify, person_json, MAX_PENDING_OUT};
 use crate::AppState;
@@ -323,7 +323,7 @@ pub async fn clear_notifications(State(st): State<AppState>, Full(s): Full) -> A
 }
 
 /// Friends' visible status. Also open to a paired phone (minimal TekConnect tab).
-pub async fn presence(State(st): State<AppState>, AnySession(s): AnySession) -> ApiResult<Json<Vec<PresenceRes>>> {
+pub async fn presence(State(st): State<AppState>, PresenceReader(s): PresenceReader) -> ApiResult<Json<Vec<PresenceRes>>> {
     let acc = s.account_id.clone();
     let friends = st
         .db

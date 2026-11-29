@@ -83,6 +83,24 @@ pub fn auth_message(origin: &str, challenge_id: &[u8; 16], nonce: &[u8; 32], pub
     m
 }
 
+/// Domain separation for the recovery signature.
+pub const RECOVER_DOMAIN: &[u8] = b"TekConnect recover v1\0";
+
+/// The exact bytes signed by both the recovery key and the new device key to replace a
+/// lost desktop key. The new key is bound in, so the recovery signature cannot be
+/// replayed for another key, and the device signature proves the new key is held.
+pub fn recover_message(origin: &str, challenge_id: &[u8; 16], nonce: &[u8; 32], recovery: &[u8; 32], new_key: &[u8; 32]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(RECOVER_DOMAIN.len() + origin.len() + 1 + 16 + 32 + 64);
+    m.extend_from_slice(RECOVER_DOMAIN);
+    m.extend_from_slice(origin.as_bytes());
+    m.push(0);
+    m.extend_from_slice(challenge_id);
+    m.extend_from_slice(nonce);
+    m.extend_from_slice(recovery);
+    m.extend_from_slice(new_key);
+    m
+}
+
 /// Strict verification (no malleable signatures, no weak keys).
 pub fn verify(key: &VerifyingKey, msg: &[u8], sig: &[u8]) -> bool {
     match Signature::from_slice(sig) {
@@ -127,6 +145,20 @@ mod tests {
         let other = auth_message("https://b.example", &cid, &nonce, pk.as_bytes());
         assert!(!verify(&pk, &other, &sig));
         assert!(!verify(&pk, &msg, &sig[..63]));
+    }
+
+    #[test]
+    fn recovery_signature_is_bound_to_the_new_key_and_separated_from_login() {
+        let rec = SigningKey::from_bytes(&random_bytes::<32>());
+        let (cid, nonce) = (random_bytes::<16>(), random_bytes::<32>());
+        let (k1, k2) = (random_bytes::<32>(), random_bytes::<32>());
+        let msg = recover_message("https://a.example", &cid, &nonce, rec.verifying_key().as_bytes(), &k1);
+        let sig = rec.sign(&msg).to_bytes();
+        assert!(verify(&rec.verifying_key(), &msg, &sig));
+        let other = recover_message("https://a.example", &cid, &nonce, rec.verifying_key().as_bytes(), &k2);
+        assert!(!verify(&rec.verifying_key(), &other, &sig));
+        let login = auth_message("https://a.example", &cid, &nonce, rec.verifying_key().as_bytes());
+        assert!(!verify(&rec.verifying_key(), &login, &sig));
     }
 
     #[test]
