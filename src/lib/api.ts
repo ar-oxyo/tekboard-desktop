@@ -2381,6 +2381,7 @@ export const api = {
   cloudPairConfirm: (pairId: string, deviceName: string) => invoke<CloudKnownDevice>("cloud_pair_confirm", { pairId, deviceName }),
   cloudPairCancel: (pairId: string) => invoke<void>("cloud_pair_cancel", { pairId }),
   cloudDevices: () => invoke<CloudDevice[]>("cloud_devices"),
+  cloudPresence: () => invoke<CloudLive>("cloud_presence"),
   cloudRevoke: (deviceId: string) => invoke<CloudRevokeReport>("cloud_revoke", { deviceId }),
   cloudInviteCreate: (invite: CloudNewInvite) => invoke<CloudInviteCard>("cloud_invite_create", { invite }),
   cloudInvites: () => invoke<CloudInviteCard[]>("cloud_invites"),
@@ -2463,6 +2464,13 @@ export interface CloudSyncReport {
   sent: string[];
   masked: number;
   failed: string[];
+}
+
+export interface CloudLive {
+  state: "off" | "connecting" | "online" | "offline";
+  retryIn: number | null;
+  friends: Array<{ accountId: string; status: string }>;
+  reason: string | null;
 }
 
 export interface CloudRevokeReport {

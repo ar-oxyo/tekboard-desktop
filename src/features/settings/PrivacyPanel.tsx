@@ -3,10 +3,11 @@
 // in a normal build the cloud commands do not exist and the two last blocks say so.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { HardDrive, Laptop, Link2, LogOut, RefreshCw, ShieldCheck, Smartphone, Trash2, UserPlus } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button, Card, CardTitle, cn, Dot, ErrorNote, Field, Input, Notice, Tag } from "../../components/ui";
-import { api, asAppError, type CloudCategory, type CloudDevice, type CloudInviteCard, type CloudStatus } from "../../lib/api";
-import { CATEGORY_INFO, CATEGORY_ORDER, expiresIn, isMissingCommand, looksLikeInvite, serverProblem, STAYS_LOCAL } from "../../lib/cloud";
+import { api, asAppError, type CloudCategory, type CloudDevice, type CloudInviteCard, type CloudLive, type CloudStatus } from "../../lib/api";
+import { CATEGORY_INFO, CATEGORY_ORDER, expiresIn, isMissingCommand, liveLabel, looksLikeInvite, serverProblem, STAYS_LOCAL } from "../../lib/cloud";
 import { timeAgo } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { useUi } from "../../lib/store";
@@ -161,6 +162,29 @@ function SignUp() {
   );
 }
 
+/** The presence WebSocket: connected, connecting, or offline with the next try. */
+function LiveRow() {
+  const first = useQuery({ queryKey: ["cloud", "presence"], queryFn: api.cloudPresence, retry: false });
+  const [live, setLive] = useState<CloudLive | null>(null);
+  useEffect(() => {
+    const off = listen<CloudLive>("cloud-presence", (e) => setLive(e.payload));
+    return () => void off.then((f) => f());
+  }, []);
+  const l = live ?? first.data;
+  if (!l) return null;
+  const label = liveLabel(l);
+  return (
+    <li className="grid grid-cols-1 gap-x-6 gap-y-0.5 border-t border-line px-4 py-2.5 @3xl:grid-cols-[17rem_1fr]">
+      <span className="text-sm text-fg">{t("Présence en direct")}</span>
+      <span className="flex flex-wrap items-center gap-3">
+        <Dot tone={label.tone}>{label.text}</Dot>
+        {l.state === "offline" && l.reason && <span className="text-xs text-faint">{l.reason}</span>}
+        {l.state !== "offline" && <span className="text-xs text-faint">{t("Un signe toutes les 25 s ; sans réseau, TekBoard réessaie seul, de plus en plus espacé.")}</span>}
+      </span>
+    </li>
+  );
+}
+
 function Account({ status }: { status: CloudStatus }) {
   const toast = useUi((s) => s.toast);
   const openInvite = useCloudBus((s) => s.openInvite);
@@ -201,6 +225,7 @@ function Account({ status }: { status: CloudStatus }) {
             )}
           </span>
         </li>
+        <LiveRow />
       </ul>
 
       <div className="space-y-3 border-t border-line px-4 py-4">

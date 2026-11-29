@@ -1,7 +1,7 @@
 // TekConnect Cloud (private alpha): what the window needs to explain and show. Pure, tested
 // in cloud.test.ts. The backend has the commands only in a `--features cloud` build: a
 // normal build answers "command not found", and the screens say TekConnect is not included.
-import { asAppError } from "./api";
+import { asAppError, type CloudLive } from "./api";
 import { t } from "./i18n";
 
 export type CloudCategoryId = "agenda" | "projects" | "tasks" | "stats" | "presence";
@@ -109,4 +109,19 @@ export function expiresIn(at: number, now: number = Date.now() / 1000): string {
   if (left < 3600) return t("dans {n} min", { n: Math.max(1, Math.round(left / 60)) });
   if (left < 86_400) return t("dans {n} h", { n: Math.round(left / 3600) });
   return t("dans {n} j", { n: Math.round(left / 86_400) });
+}
+
+/** The live presence line: a tone and a sentence (no URL, no detail beyond the reason). */
+export function liveLabel(l: CloudLive): { tone: "ok" | "info" | "warn" | "neutral"; text: string } {
+  const online = l.friends.filter((f) => f.status === "online" || f.status === "away" || f.status === "busy").length;
+  switch (l.state) {
+    case "online":
+      return { tone: "ok", text: online ? t("Connecté, {n} ami(s) en ligne", { n: online }) : t("Connecté, aucun ami en ligne") };
+    case "connecting":
+      return { tone: "info", text: t("Connexion…") };
+    case "offline":
+      return { tone: "warn", text: l.retryIn ? t("Hors ligne, nouvel essai dans {s} s", { s: l.retryIn }) : t("Hors ligne") };
+    default:
+      return { tone: "neutral", text: t("Arrêtée") };
+  }
 }

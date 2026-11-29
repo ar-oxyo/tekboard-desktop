@@ -56,6 +56,8 @@ hmac = { version = "0.12.1", optional = true }
 zeroize = { version = "1.8", optional = true }
 qrcodegen = { version = "1.8", optional = true }
 tauri-plugin-deep-link = { version = "2.4", optional = true }
+# Roots for the presence WebSocket over TLS (already in the lock file through ureq).
+webpki-roots = { version = "1.0.11", optional = true }
 
 # Windows only (see `platform.rs` and docs/WINDOWS.md): nothing of this is built on Linux.
 [target.'cfg(windows)'.dependencies]
@@ -78,6 +80,7 @@ cloud = [
     "dep:zeroize",
     "dep:qrcodegen",
     "dep:tauri-plugin-deep-link",
+    "dep:webpki-roots",
     "tauri-plugin-single-instance/deep-link",
 ]
 

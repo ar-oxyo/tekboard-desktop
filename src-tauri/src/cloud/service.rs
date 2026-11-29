@@ -988,6 +988,12 @@ impl Cloud {
         Ok(view)
     }
 
+    /// Renews the session if it ended (challenge-response with the desktop key); used by
+    /// the presence loop when the server refuses its token.
+    pub fn renew_session(&self) -> Result<()> {
+        self.with_session(|c| c.get_json::<serde_json::Value>("/v1/me")).map(|_| ())
+    }
+
     // ───────── devices ─────────
 
     pub fn devices(&self) -> Result<Vec<DeviceRes>> {

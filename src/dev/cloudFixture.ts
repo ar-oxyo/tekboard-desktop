@@ -75,6 +75,10 @@ type A = Record<string, unknown>;
 export const cloudFixtures: Record<string, (a: A, p: URLSearchParams) => unknown> = {
   cloud_status: (_a, p) => get(p),
   cloud_devices: (_a, p) => (get(p), devices),
+  cloud_presence: (_a, p) =>
+    p.get("live") === "offline"
+      ? { state: "offline", retryIn: 8, friends: [], reason: "Hors ligne ou serveur injoignable." }
+      : { state: "online", retryIn: null, friends: [{ accountId: "f1", status: "online" }, { accountId: "f2", status: "offline" }], reason: null },
   cloud_invites: (_a, p) => (get(p), invites),
   cloud_create: (a) => {
     state = { ...seed(new URLSearchParams("cloud=on")), displayName: String(a.displayName ?? "Lou"), server: String(a.server ?? SERVER) };

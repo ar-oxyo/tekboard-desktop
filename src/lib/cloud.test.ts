@@ -43,3 +43,15 @@ describe("TekConnect Cloud helpers", () => {
     expect(expiresIn(1000 + 2 * 3600, 1000)).toBe("dans 2 h");
   });
 });
+
+describe("live presence line", () => {
+  it("says connected, connecting, offline with the next try, or stopped", async () => {
+    const { liveLabel } = await import("./cloud");
+    const base = { retryIn: null, friends: [], reason: null };
+    expect(liveLabel({ ...base, state: "online", friends: [{ accountId: "a", status: "online" }, { accountId: "b", status: "offline" }] })).toEqual({ tone: "ok", text: "Connecté, 1 ami(s) en ligne" });
+    expect(liveLabel({ ...base, state: "online" }).text).toBe("Connecté, aucun ami en ligne");
+    expect(liveLabel({ ...base, state: "offline", retryIn: 8 })).toEqual({ tone: "warn", text: "Hors ligne, nouvel essai dans 8 s" });
+    expect(liveLabel({ ...base, state: "connecting" }).tone).toBe("info");
+    expect(liveLabel({ ...base, state: "off" }).text).toBe("Arrêtée");
+  });
+});

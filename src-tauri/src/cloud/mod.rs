@@ -17,6 +17,7 @@ pub mod devlog;
 pub mod dto;
 pub mod guard;
 pub mod invite;
+pub mod presence;
 pub mod qr;
 pub mod service;
 pub mod store;

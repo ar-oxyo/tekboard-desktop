@@ -5,6 +5,7 @@
 use tauri::State;
 
 use crate::cloud::dto::{self, Masker};
+use crate::cloud::presence::{self, LiveState};
 use crate::cloud::service::{self, AcceptRes, Cloud, Created, DeviceRes, InviteCard, InviteView, Joining, NewInvite, PairPoll, PairStart, RevokeReport, Status, SyncReport};
 use crate::cloud::store::{KnownDevice, Store};
 use crate::commands::AppState;
@@ -55,12 +56,16 @@ pub fn cloud_status(state: State<'_, AppState>) -> Status {
 
 #[tauri::command(async)]
 pub fn cloud_create(state: State<'_, AppState>, server: String, display_name: String) -> Result<Created> {
-    cloud(&state).create_account(&server, &display_name, &service::device_name())
+    let r = cloud(&state).create_account(&server, &display_name, &service::device_name())?;
+    start_presence();
+    Ok(r)
 }
 
 #[tauri::command(async)]
 pub fn cloud_recover(state: State<'_, AppState>, server: String, code: String) -> Result<Status> {
-    cloud(&state).recover(&server, &code, &service::device_name())
+    let r = cloud(&state).recover(&server, &code, &service::device_name())?;
+    start_presence();
+    Ok(r)
 }
 
 #[tauri::command(async)]
@@ -70,7 +75,11 @@ pub fn cloud_join_start(state: State<'_, AppState>, link: String) -> Result<Join
 
 #[tauri::command(async)]
 pub fn cloud_join_poll(state: State<'_, AppState>) -> Result<Option<Status>> {
-    cloud(&state).join_poll()
+    let r = cloud(&state).join_poll()?;
+    if r.is_some() {
+        start_presence();
+    }
+    Ok(r)
 }
 
 /// Turning a category on sends it at once; turning it off can delete the remote copy.
@@ -163,18 +172,64 @@ pub fn cloud_invite_accept(state: State<'_, AppState>, link: String) -> Result<A
 
 #[tauri::command(async)]
 pub fn cloud_leave(state: State<'_, AppState>) -> Result<()> {
+    presence::stop();
     cloud(&state).leave()
 }
 
 #[tauri::command(async)]
 pub fn cloud_delete_account(state: State<'_, AppState>) -> Result<()> {
+    presence::stop();
     cloud(&state).delete_account()
+}
+
+/// The live presence state (the window also gets `cloud-presence` events).
+#[tauri::command]
+pub fn cloud_presence() -> LiveState {
+    presence::last_state()
+}
+
+/// What the presence loop needs from the app.
+struct LiveHost;
+
+impl presence::Host for LiveHost {
+    fn session(&self) -> Option<(String, String)> {
+        let app = crate::notify::app()?;
+        use tauri::Manager;
+        let state = app.try_state::<AppState>()?;
+        let c = cloud(&state);
+        let st = c.state();
+        Some((st.server.clone()?, c.store.token()?.to_string())).filter(|_| st.signed_in())
+    }
+    fn renew(&self) -> Result<()> {
+        let app = crate::notify::app().ok_or_else(|| crate::error::AppError::new("cloud_signed_out", "TekBoard se ferme."))?;
+        use tauri::Manager;
+        let state = app.try_state::<AppState>().ok_or_else(|| crate::error::AppError::new("cloud_signed_out", "TekBoard se ferme."))?;
+        cloud(&state).renew_session()
+    }
+    fn emit(&self, s: &LiveState) {
+        crate::notify::emit("cloud-presence", s.clone());
+    }
+    fn notify(&self, n: &serde_json::Value) {
+        crate::notify::emit("cloud-notification", n.clone());
+    }
+    fn random(&self) -> f64 {
+        let b = crate::cloud::crypto::random::<8>().unwrap_or([7; 8]);
+        (u64::from_be_bytes(b) >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+fn start_presence() {
+    presence::start(std::sync::Arc::new(LiveHost));
 }
 
 /// Every 15 minutes, the enabled categories are sent again (nothing when all are off or
 /// no account exists: no request at all).
 pub fn start_background(app: tauri::AppHandle) {
     use tauri::Manager;
+    // Live presence, only with an account (no connection at all otherwise).
+    if app.try_state::<AppState>().is_some_and(|s| cloud(&s).state().signed_in()) {
+        start_presence();
+    }
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(15 * 60));
         if let Some(state) = app.try_state::<AppState>() {
