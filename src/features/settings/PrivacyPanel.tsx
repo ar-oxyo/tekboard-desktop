@@ -4,7 +4,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { HardDrive, Laptop, Link2, LogOut, RefreshCw, ShieldCheck, Smartphone, Trash2, UserPlus } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { Button, Card, CardTitle, cn, Dot, ErrorNote, Field, Input, Tag } from "../../components/ui";
+import { Button, Card, CardTitle, cn, Dot, ErrorNote, Field, Input, Notice, Tag } from "../../components/ui";
 import { api, asAppError, type CloudCategory, type CloudDevice, type CloudInviteCard, type CloudStatus } from "../../lib/api";
 import { CATEGORY_INFO, CATEGORY_ORDER, expiresIn, isMissingCommand, looksLikeInvite, serverProblem, STAYS_LOCAL } from "../../lib/cloud";
 import { timeAgo } from "../../lib/format";
@@ -363,6 +363,12 @@ function Mobile({ status, signedIn }: { status: CloudStatus; signedIn: boolean }
                 <DeviceRow key={d.id} device={d} />
               ))}
             </ul>
+            {status.untrusted.length > 0 && (
+              <Notice tone="warn" className="mt-2">
+                <strong>{t("Appareils ignorés : {list}.", { list: status.untrusted.join(", ") })}</strong>{" "}
+                {t("Le serveur les annonce, mais aucun ordinateur de ton compte ne les a signés. Ils ne reçoivent jamais ta clé de données. Si tu ne les connais pas, le serveur a peut-être été modifié.")}
+              </Notice>
+            )}
             {devices.data && others.length === 0 && <p className="mt-2 text-sm text-faint">{t("Aucun autre appareil. Un téléphone associé lit tes copies, sans pouvoir rien modifier.")}</p>}
           </div>
         </>
@@ -450,7 +456,7 @@ function DeviceRow({ device: d }: { device: CloudDevice }) {
       toast({
         kind: "ok",
         title: t("« {name} » révoqué", { name: d.name }),
-        detail: r.toPairAgain.length ? t("Nouvelle clé envoyée à {n} appareil(s). À associer de nouveau : {list}.", { n: r.rewrapped, list: r.toPairAgain.join(", ") }) : t("Nouvelle clé envoyée à {n} appareil(s), copies renvoyées.", { n: r.rewrapped }),
+        detail: r.ignored.length ? t("Nouvelle clé envoyée à {n} appareil(s). Ignorés, faute de signature valide dans le journal des appareils : {list}.", { n: r.rewrapped, list: r.ignored.join(", ") }) : t("Nouvelle clé envoyée à {n} appareil(s), copies renvoyées.", { n: r.rewrapped }),
       }),
   });
   const Icon = d.kind === "mobile" ? Smartphone : Laptop;

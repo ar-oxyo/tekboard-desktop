@@ -13,11 +13,12 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use super::client::{status_error, Body, Client, Sealed};
-use super::crypto::{self, DataKey, Ephemeral};
+use super::crypto::{self, DataKey, Ephemeral, PairMeta};
+use super::devlog::{self, Statement, View};
 use super::dto::Masker;
 use super::guard::Guard;
 use super::invite::{self, Check};
-use super::store::{self, CloudState, KnownDevice, Store, CATEGORIES};
+use super::store::{self, CloudState, KnownDevice, PendingAdd, Store, CATEGORIES};
 use crate::error::{AppError, Result};
 
 fn b64(d: &[u8]) -> String {
@@ -184,6 +185,8 @@ pub struct Status {
     pub key_epoch: u64,
     /// The phone's web shell, with its version and SHA-256 to compare (not published yet).
     pub shell: Option<ShellInfo>,
+    /// Devices or log entries without a valid chain at the last check: ignored.
+    pub untrusted: Vec<String>,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -238,9 +241,9 @@ pub struct SyncReport {
 #[serde(rename_all = "camelCase")]
 pub struct RevokeReport {
     pub rewrapped: u32,
-    /// Devices this computer cannot hand the new key to (paired from another desktop):
-    /// they must be paired again.
-    pub to_pair_again: Vec<String>,
+    /// Devices of the server's list without a valid chain of signatures in the device log:
+    /// ignored (they never receive K), and shown to the user.
+    pub ignored: Vec<String>,
     pub resent: Vec<String>,
 }
 
@@ -303,6 +306,8 @@ struct Pending {
     started: i64,
     /// Set once the offer's HMAC checked out.
     peer: Option<Vec<u8>>,
+    /// The Ed25519 key of a desktop joining (checked by the same HMAC).
+    device: Option<[u8; 32]>,
 }
 
 struct Join {
@@ -371,6 +376,7 @@ impl Cloud {
             devices: st.devices.clone(),
             key_epoch: st.key_epoch,
             shell: None,
+            untrusted: st.untrusted.clone(),
         }
     }
 
@@ -465,6 +471,8 @@ impl Cloud {
             ..Default::default()
         };
         self.store.save(&st)?;
+        // The root of the device log; tried again before any pairing if this fails.
+        let _ = self.ensure_log();
         Ok(Created { status: self.status(), recovery_code: crypto::recovery_code(&seed) })
     }
 
@@ -511,6 +519,9 @@ impl Cloud {
             ..Default::default()
         };
         self.store.save(&st)?;
+        // The server reset the log with the old key: this desktop roots the new one.
+        self.store.set_enc_key(&Ephemeral::generate()?)?;
+        let _ = self.ensure_log();
         Ok(self.status())
     }
 
@@ -532,6 +543,9 @@ impl Cloud {
     /// Sends the enabled categories. `build` gives a category's JSON (the DTOs); the
     /// presence directory is built here from the friends list.
     pub fn sync(&self, only: Option<&str>, build: &dyn Fn(&'static str, &mut Masker) -> Result<Vec<u8>>) -> Result<SyncReport> {
+        // Another desktop may have rotated K: pick it up before sealing anything.
+        let _ = self.refresh_key();
+        let _ = self.ensure_log();
         let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
         let mut st = self.state();
         let k = self.store.data_key().ok_or_else(not_signed_in)?;
@@ -672,7 +686,7 @@ impl Cloud {
         let origin = st.server.clone().ok_or_else(not_signed_in)?;
         let link = invite::pair_link(&origin, &res.pair_id, &eph.public(), secret.as_slice());
         let qr = super::qr::encode(&link)?;
-        pending(|m| m.insert(res.pair_id.clone(), Pending { eph, secret, kind: kind.clone(), started: now(), peer: None }));
+        pending(|m| m.insert(res.pair_id.clone(), Pending { eph, secret, kind: kind.clone(), started: now(), peer: None, device: None }));
         Ok(PairStart { pair_id: res.pair_id, kind, link, qr, expires_at: res.expires_at })
     }
 
@@ -700,6 +714,7 @@ impl Cloud {
             }
             let code = crypto::pairing_code(&p.eph.public(), &peer);
             p.peer = Some(peer);
+            p.device = device.and_then(|d| d.try_into().ok());
             Ok(Some(code))
         })?;
         match verdict {
@@ -711,25 +726,37 @@ impl Cloud {
         }
     }
 
-    /// After the user compared the codes: K wrapped under the device's key, then the server
-    /// creates the device. The wrapping key stays here for later rotations.
+    /// After the user compared the codes: K, the account fingerprint and this desktop's
+    /// identity go in the pairing envelope (TKP1, under W); the server creates the device;
+    /// then this desktop signs the device into the log, so that every desktop of the
+    /// account can hand it the next K.
     pub fn pair_confirm(&self, pair_id: &str, device_name: &str) -> Result<KnownDevice> {
         let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-        let mut st = self.state();
+        let mut view = self.ensure_log()?;
+        let st = self.state();
         let k = self.store.data_key().ok_or_else(not_signed_in)?;
-        let (w, kind) = pending(|m| {
+        let (w, kind, peer, device) = pending(|m| {
             let p = m.get(pair_id).ok_or_else(|| AppError::new("cloud_gone", "Cette association a expiré : recommence."))?;
-            let peer = p.peer.as_ref().ok_or_else(|| AppError::new("cloud_conflict", "Compare d'abord le code à 6 chiffres."))?;
-            Ok::<_, AppError>((p.eph.wrap_key(pair_id, peer)?, p.kind.clone()))
+            let peer = p.peer.clone().ok_or_else(|| AppError::new("cloud_conflict", "Compare d'abord le code à 6 chiffres."))?;
+            Ok::<_, AppError>((p.eph.wrap_key(pair_id, &peer)?, p.kind.clone(), peer, p.device))
         })?;
-        let wrapped = crypto::wrap(&w, st.key_epoch.max(1), &k)?;
+        let key = self.store.device_key()?;
+        let own_dev = st.device_id.as_deref().and_then(devlog::unhex16).ok_or_else(not_signed_in)?;
+        let meta = PairMeta { account_fp: self.account_fp(&st)?, signer: key.verifying_key().to_bytes(), signer_device: own_dev };
+        let envelope = crypto::seal_pair_envelope(&w, st.key_epoch.max(1), &k, &meta)?;
         #[derive(Deserialize)]
         struct Confirmed {
             device_id: String,
         }
-        let r: Confirmed = self.with_session(|c| c.post_json(&format!("/v1/pair/{pair_id}/confirm"), json!({ "wrapped_key": b64(&wrapped), "device_name": device_name })))?;
+        let r: Confirmed = self.with_session(|c| c.post_json(&format!("/v1/pair/{pair_id}/confirm"), json!({ "wrapped_key": b64(&envelope), "device_name": device_name })))?;
         pending(|m| m.remove(pair_id));
-        self.store.set_wrap_key(&r.device_id, Some(&w))?;
+        let add = PendingAdd { device_id: r.device_id.clone(), kind: kind.clone(), enc_pub: b64(&peer), sign_pub: device.map(|d| b64(&d)) };
+        let logged = self.append_add(&mut view, &add).is_ok();
+        let mut st = self.state();
+        if !logged {
+            // Sent again at the next sync: until then, other desktops ignore this device.
+            st.pending_log.push(add);
+        }
         let dev = KnownDevice { id: r.device_id.clone(), name: device_name.trim().to_string(), kind: kind.clone(), paired_at: now() };
         st.devices.push(dev.clone());
         st.key_epoch = st.key_epoch.max(1);
@@ -788,50 +815,177 @@ impl Cloud {
             *g = None;
             return Err(status_error(&a));
         }
+        let j = g.take().ok_or_else(|| AppError::new("cloud_gone", "Aucune liaison en cours."))?;
         let r: PairClaimRes = a.json()?;
         let w = j.eph.wrap_key_as_peer(&j.pair_id, &j.desktop_pub)?;
         let wrapped = unb64(&r.wrapped_key).ok_or_else(|| AppError::new("invalid_wrapped_key", "Clé enveloppée illisible."))?;
-        let (epoch, k) = crypto::unwrap(&w, &wrapped)?;
+        let (epoch, k, meta) = crypto::open_pair_envelope(&w, &wrapped)?;
+        // The fingerprint comes from the envelope (authenticated by ECDH and the 6-digit
+        // code), never from the server: a server that announces another one is refused.
+        let me: MeRes = Client::new(&j.origin, self.guard.clone())?.with_token(Some(Zeroizing::new(r.token.clone()))).get_json("/v1/me")?;
+        check_account_fp(&meta.account_fp, &me.fingerprint)?;
         self.store.set_device_key(&j.key)?;
         self.store.set_token(Some(&r.token))?;
         self.store.set_data_key(Some(&k))?;
-        self.store.set_wrap_key(&r.device_id, Some(&w))?;
-        let c = c.with_token(self.store.token());
-        let me: MeRes = c.get_json("/v1/me")?;
+        self.store.set_enc_key(&j.eph)?;
         let previous = self.state();
         let st = CloudState {
             server: Some(j.origin.clone()),
             account_id: Some(r.account_id),
             device_id: Some(r.device_id),
             display_name: me.display_name,
-            // Taken from the server on first use: this computer never held the first key.
-            fingerprint: Some(me.fingerprint),
+            fingerprint: Some(devlog::hex(&meta.account_fp)),
             key_epoch: epoch,
             versions: previous.versions,
+            linked_by: Some(devlog::hex(&meta.signer_device)),
             ..Default::default()
         };
         self.store.save(&st)?;
-        *g = None;
+        // Countersigns the desktop that linked this one (the first desktop may not have
+        // written this one's entry yet: done again at the next sync).
+        let _ = self.ensure_log();
         Ok(Some(self.status()))
     }
 
-    /// A linked desktop picks up K after another desktop rotated it.
-    pub fn refresh_key(&self) -> Result<()> {
+    /// Picks up K after another desktop rotated it: a `TKW2` signed by a desktop that the
+    /// device log trusts, for this device, with a higher epoch. Anything else changes
+    /// nothing (an older epoch, the pairing envelope already read).
+    pub fn refresh_key(&self) -> Result<bool> {
         let mut st = self.state();
         let dev = st.device_id.clone().ok_or_else(not_signed_in)?;
-        let Some(w) = self.store.wrap_key(&dev) else { return Ok(()) };
         #[derive(Deserialize)]
         struct Key {
             wrapped_key: String,
         }
-        let r: Key = self.with_session(|c| c.get_json("/v1/sync/key"))?;
-        let (epoch, k) = crypto::unwrap(&w, &unb64(&r.wrapped_key).unwrap_or_default())?;
-        if epoch < st.key_epoch {
-            return Err(AppError::new("rollback", "Le serveur a renvoyé une ancienne clé : elle est refusée."));
+        let r: Key = match self.with_session(|c| c.get_json("/v1/sync/key")) {
+            Ok(r) => r,
+            // The first desktop has no wrapped key until another desktop rotates K.
+            Err(e) if e.code() == "cloud_not_found" => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        let blob = unb64(&r.wrapped_key).unwrap_or_default();
+        if crypto::wrapped_kind(&blob) != Some("rotation") || crypto::wrapped_epoch(&blob).unwrap_or(0) <= st.key_epoch {
+            return Ok(false);
         }
+        let view = self.log_view()?;
+        let id = devlog::unhex16(&dev).ok_or_else(not_signed_in)?;
+        let (epoch, k, _) = crypto::unwrap_for_device(&self.store.enc_key()?, &id, &blob, |s| view.signers.contains(s))?;
         self.store.set_data_key(Some(&k))?;
+        st = self.state();
         st.key_epoch = epoch;
-        self.store.save(&st)
+        self.store.save(&st)?;
+        Ok(true)
+    }
+
+    // ───────── the device log (shared keyring) ─────────
+
+    fn account_fp(&self, st: &CloudState) -> Result<[u8; 32]> {
+        st.fingerprint.as_deref().and_then(hex_decode).and_then(|v| v.try_into().ok()).ok_or_else(not_signed_in)
+    }
+
+    fn fetch_log(&self) -> Result<Vec<devlog::LogEntry>> {
+        #[derive(Deserialize)]
+        struct Log {
+            entries: Vec<devlog::LogEntry>,
+        }
+        Ok(self.with_session(|c| c.get_json::<Log>("/v1/devices/log"))?.entries)
+    }
+
+    /// The log, verified from the account fingerprint and the last head seen here (which
+    /// moves forward). Entries that do not trace back to the root are listed.
+    pub fn log_view(&self) -> Result<View> {
+        let entries = self.fetch_log()?;
+        let mut st = self.state();
+        let fp = self.account_fp(&st)?;
+        let last = st.log_head.as_ref().and_then(|(seq, h)| hex_decode(h).and_then(|v| v.try_into().ok()).map(|h: [u8; 32]| (*seq, h)));
+        let view = devlog::verify(&entries, &fp, last)?;
+        st.log_head = view.head.map(|(seq, h)| (seq, devlog::hex(&h)));
+        self.store.save(&st)?;
+        Ok(view)
+    }
+
+    /// Appends one statement signed with this desktop's key; once more on a conflict
+    /// (another desktop appended meanwhile).
+    fn append(&self, view: &mut View, s: &Statement) -> Result<()> {
+        let key = self.store.device_key()?;
+        for attempt in 0..2 {
+            let (seq, prev) = view.next();
+            let e = devlog::sign(&key, seq, &prev, s);
+            let sent = self.with_session(|c| c.ok("POST", "/v1/devices/log", Body::Json(serde_json::to_value(&e)?)));
+            match sent {
+                Ok(_) => {
+                    *view = self.log_view()?;
+                    return Ok(());
+                }
+                Err(err) if err.code() == "cloud_conflict" && attempt == 0 => *view = self.log_view()?,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(AppError::new("cloud_conflict", "Journal des appareils occupé : réessaie."))
+    }
+
+    fn append_add(&self, view: &mut View, a: &PendingAdd) -> Result<()> {
+        let bad = || AppError::new("invalid_key", "Clé d'appareil illisible.");
+        let s = Statement {
+            op: devlog::OP_ADD,
+            device_id: devlog::unhex16(&a.device_id).ok_or_else(bad)?,
+            kind: if a.kind == "desktop" { devlog::KIND_DESKTOP } else { devlog::KIND_MOBILE },
+            enc_pub: Some(unb64(&a.enc_pub).and_then(|v| v.try_into().ok()).ok_or_else(bad)?),
+            sign_pub: match a.sign_pub.as_deref() {
+                Some(k) => Some(unb64(k).and_then(|v| v.try_into().ok()).ok_or_else(bad)?),
+                None => None,
+            },
+        };
+        if view.devices.contains_key(&a.device_id) {
+            return Ok(());
+        }
+        self.append(view, &s)
+    }
+
+    /// Makes sure this desktop has its place in the log: the root entry for the first
+    /// desktop (its own key is the account key), the countersignature of the desktop that
+    /// linked it otherwise; then sends the entries the server did not take yet.
+    pub fn ensure_log(&self) -> Result<View> {
+        let mut view = self.log_view()?;
+        let mut st = self.state();
+        let key = self.store.device_key()?;
+        let me = key.verifying_key().to_bytes();
+        let own = st.device_id.clone().ok_or_else(not_signed_in)?;
+        let own_id = devlog::unhex16(&own).ok_or_else(not_signed_in)?;
+        if view.head.is_none() {
+            if crypto::sha256(&me) != self.account_fp(&st)? {
+                return Err(AppError::new("devlog_root", "Le journal des appareils est vide : seul le premier ordinateur du compte peut le commencer."));
+            }
+            let enc: [u8; 65] = self.store.enc_key()?.public().try_into().map_err(|_| AppError::new("invalid_key", "Clé de réception illisible."))?;
+            self.append(&mut view, &Statement { op: devlog::OP_ADD, device_id: own_id, kind: devlog::KIND_DESKTOP, enc_pub: Some(enc), sign_pub: Some(me) })?;
+        }
+        if let Some(by) = st.linked_by.clone() {
+            let mine = view.devices.get(&own).filter(|d| d.active);
+            if mine.is_some_and(|d| !d.vouched) {
+                if let Some(target) = view.trusted(&by).and_then(|d| d.sign_pub) {
+                    let by_id = devlog::unhex16(&by).ok_or_else(not_signed_in)?;
+                    self.append(&mut view, &Statement { op: devlog::OP_VOUCH, device_id: by_id, kind: devlog::KIND_DESKTOP, enc_pub: None, sign_pub: Some(target) })?;
+                }
+            }
+        }
+        if !st.pending_log.is_empty() && view.signers.contains(&me) {
+            let mut left = Vec::new();
+            for a in std::mem::take(&mut st.pending_log) {
+                if self.append_add(&mut view, &a).is_err() {
+                    left.push(a);
+                }
+            }
+            let mut now_st = self.state();
+            now_st.pending_log = left;
+            self.store.save(&now_st)?;
+        }
+        // What the user sees: log entries and devices of the server without a valid chain.
+        let server: Vec<(String, String)> = self.devices()?.into_iter().map(|d| (d.id, d.name)).collect();
+        let (_, ignored) = devlog::plan_rotation(&view, &server, &own);
+        let mut st = self.state();
+        st.untrusted = view.rejected.iter().map(|r| format!("entrée {r}")).chain(ignored).collect();
+        self.store.save(&st)?;
+        Ok(view)
     }
 
     // ───────── devices ─────────
@@ -840,32 +994,40 @@ impl Cloud {
         self.with_session(|c| c.get_json("/v1/devices"))
     }
 
-    /// Revokes a device at once, then rotates K: the new key goes to every remaining device
-    /// this computer paired, and the enabled copies are sent again under it.
+    /// Revokes a device at once and writes it in the log, then rotates K: the new key goes
+    /// to every remaining device whose entry traces back to the account key, whichever
+    /// desktop paired it (TKW2, signed here). A device of the server's list without such a
+    /// chain is ignored and reported. The enabled copies are then sent again under the new K.
     pub fn revoke(&self, device_id: &str, build: &dyn Fn(&'static str, &mut Masker) -> Result<Vec<u8>>) -> Result<RevokeReport> {
         let mut report = RevokeReport::default();
         {
             let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-            let mut st = self.state();
-            if st.device_id.as_deref() == Some(device_id) {
+            let st = self.state();
+            let own = st.device_id.clone().ok_or_else(not_signed_in)?;
+            if own == device_id {
                 return Err(AppError::new("cloud_conflict", "C'est cet ordinateur : utilise « Quitter TekConnect ».".to_string()));
             }
+            let mut view = self.ensure_log()?;
             self.with_session(|c| c.ok("DELETE", &format!("/v1/devices/{device_id}"), Body::None))?;
-            self.store.set_wrap_key(device_id, None)?;
-            st.devices.retain(|d| d.id != device_id);
+            if let Some(dev) = view.trusted(device_id).cloned() {
+                let id = devlog::unhex16(device_id).ok_or_else(not_signed_in)?;
+                self.append(&mut view, &Statement { op: devlog::OP_REVOKE, device_id: id, kind: dev.kind, enc_pub: None, sign_pub: None })?;
+            }
+            let key = self.store.device_key()?;
             let k = DataKey::generate()?;
             let epoch = st.key_epoch + 1;
-            for d in self.devices()?.into_iter().filter(|d| !d.current) {
-                match self.store.wrap_key(&d.id) {
-                    Some(w) => {
-                        let wrapped = crypto::wrap(&w, epoch, &k)?;
-                        self.with_session(|c| c.ok("PUT", &format!("/v1/devices/{}/wrapped-key", d.id), Body::Json(json!({ "wrapped_key": b64(&wrapped) }))))?;
-                        report.rewrapped += 1;
-                    }
-                    None => report.to_pair_again.push(d.name),
-                }
+            let server: Vec<(String, String)> = self.devices()?.into_iter().map(|d| (d.id, d.name)).collect();
+            let (wrap, ignored) = devlog::plan_rotation(&view, &server, &own);
+            for (id, enc) in wrap {
+                let raw = devlog::unhex16(id).ok_or_else(not_signed_in)?;
+                let wrapped = crypto::wrap_for_device(&enc, &raw, epoch, &k, &key)?;
+                self.with_session(|c| c.ok("PUT", &format!("/v1/devices/{id}/wrapped-key"), Body::Json(json!({ "wrapped_key": b64(&wrapped) }))))?;
+                report.rewrapped += 1;
             }
+            report.ignored = ignored;
             self.store.set_data_key(Some(&k))?;
+            let mut st = self.state();
+            st.devices.retain(|d| d.id != device_id);
             st.key_epoch = epoch;
             self.store.save(&st)?;
         }
@@ -982,6 +1144,18 @@ pub fn device_name() -> String {
     n.map(|h| format!("TekBoard · {h}")).unwrap_or_else(|| "TekBoard".into())
 }
 
+/// A linked desktop compares the account fingerprint of the pairing envelope with the one
+/// the server announces; they must be equal.
+pub fn check_account_fp(from_envelope: &[u8; 32], from_server: &str) -> Result<()> {
+    if devlog::hex(from_envelope) != from_server.to_ascii_lowercase() {
+        return Err(AppError::new(
+            "cloud_fingerprint",
+            "Le serveur annonce un autre compte que celui de l'ordinateur qui t'a associé : liaison refusée.",
+        ));
+    }
+    Ok(())
+}
+
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 {
         return None;
@@ -1011,6 +1185,16 @@ mod tests {
         let r = recover_message("https://a.example", &[1; 16], &[2; 32], &[3; 32], &[4; 32]);
         assert!(r.starts_with(b"TekConnect recover v1\0"));
         assert!(r.ends_with(&[4; 32]));
+    }
+
+    #[test]
+    fn a_linked_desktop_refuses_a_fingerprint_the_envelope_did_not_give() {
+        let fp = [0xabu8; 32];
+        assert!(check_account_fp(&fp, &"ab".repeat(32)).is_ok());
+        assert!(check_account_fp(&fp, &"AB".repeat(32)).is_ok(), "hex case does not matter");
+        let e = check_account_fp(&fp, &"cd".repeat(32)).unwrap_err();
+        assert_eq!(e.code(), "cloud_fingerprint");
+        assert!(check_account_fp(&fp, "").is_err());
     }
 
     #[test]

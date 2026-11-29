@@ -42,6 +42,7 @@ function seed(p: URLSearchParams): CloudStatus {
     devices: on ? [{ id: "d2", name: "Téléphone de Lou", kind: "mobile", pairedAt: now() - 12 * 86_400 }, { id: "d3", name: "Portable", kind: "desktop", pairedAt: now() - 3 * 86_400 }] : [],
     keyEpoch: on ? 2 : 0,
     shell: null,
+    untrusted: [],
   };
 }
 
@@ -102,7 +103,7 @@ export const cloudFixtures: Record<string, (a: A, p: URLSearchParams) => unknown
   cloud_revoke: (a, p) => {
     get(p);
     devices = devices.filter((d) => d.id !== a.deviceId);
-    return { rewrapped: devices.filter((d) => !d.current).length, toPairAgain: [], resent: ["agenda", "tasks"] };
+    return { rewrapped: devices.filter((d) => !d.current).length, ignored: [], resent: ["agenda", "tasks"] };
   },
   cloud_invite_create: () => {
     const c = card(null, now() + 7 * 86_400);

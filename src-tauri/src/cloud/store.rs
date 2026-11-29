@@ -2,8 +2,9 @@
 //! - `state.json` (0600): server, account, preferences (every category off by default),
 //!   versions, dates, devices paired from here. No secret.
 //! - `secrets.json` (0600, written like `ai::secrets`): the TekConnect device key, distinct
-//!   from Connect's LAN identity; the session token; the data key K; each paired device's
-//!   wrapping key. Never in the settings, never sent to the window.
+//!   from Connect's LAN identity; the session token; the data key K; this desktop's P-256
+//!   receiving key (K after a rotation by another desktop). Never in the settings, never
+//!   sent to the window.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -56,6 +57,27 @@ pub struct CloudState {
     pub key_epoch: u64,
     pub devices: Vec<KnownDevice>,
     pub has_recovery: bool,
+    /// Last head of the device log seen here (`seq`, hex hash): a shorter or rewritten
+    /// log is refused.
+    pub log_head: Option<(u64, String)>,
+    /// The desktop that linked this one (its device id), countersigned in the log.
+    pub linked_by: Option<String>,
+    /// Entries of devices paired here that the server has not taken yet (sent again).
+    pub pending_log: Vec<PendingAdd>,
+    /// Devices of the server's list (or entries of the log) without a valid chain, by name
+    /// or position, at the last check. Shown to the user; they never receive K.
+    pub untrusted: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PendingAdd {
+    pub device_id: String,
+    pub kind: String,
+    /// base64url P-256 key the device receives K under.
+    pub enc_pub: String,
+    /// base64url Ed25519 key (a desktop).
+    pub sign_pub: Option<String>,
 }
 
 impl CloudState {
@@ -75,10 +97,7 @@ pub struct Store {
 const DEVICE_KEY: &str = "device_key";
 const TOKEN: &str = "token";
 const DATA_KEY: &str = "data_key";
-
-fn wrap_name(device: &str) -> String {
-    format!("wrap.{device}")
-}
+const ENC_KEY: &str = "enc_key";
 
 impl Store {
     pub fn new(data_dir: &Path) -> Self {
@@ -164,14 +183,19 @@ impl Store {
         self.set_bytes(DATA_KEY, k.map(|k| k.bytes().as_slice()))
     }
 
-    pub fn wrap_key(&self, device: &str) -> Option<Zeroizing<[u8; 32]>> {
-        let b = self.get_bytes(&wrap_name(device))?;
-        let arr: [u8; 32] = b.as_slice().try_into().ok()?;
-        Some(Zeroizing::new(arr))
+    /// This desktop's P-256 receiving key (K comes to it under this key after another
+    /// desktop rotates it), created on first use.
+    pub fn enc_key(&self) -> Result<super::crypto::Ephemeral> {
+        if let Some(b) = self.get_bytes(ENC_KEY) {
+            return super::crypto::Ephemeral::from_secret(&b);
+        }
+        let k = super::crypto::Ephemeral::generate()?;
+        self.set_enc_key(&k)?;
+        Ok(k)
     }
 
-    pub fn set_wrap_key(&self, device: &str, w: Option<&[u8; 32]>) -> Result<()> {
-        self.set_bytes(&wrap_name(device), w.map(|w| w.as_slice()))
+    pub fn set_enc_key(&self, k: &super::crypto::Ephemeral) -> Result<()> {
+        self.set_bytes(ENC_KEY, Some(k.secret_bytes().as_slice()))
     }
 
     /// Forgets everything (account deleted on the server, or the user leaves TekConnect).
@@ -211,16 +235,16 @@ mod tests {
         store.set_token(Some("tkc_FAKEtokenFORtestsONLY")).unwrap();
         let k = DataKey::generate().unwrap();
         store.set_data_key(Some(&k)).unwrap();
-        store.set_wrap_key("dev1", Some(&[3u8; 32])).unwrap();
+        let enc = store.enc_key().unwrap();
         let mut st = CloudState { account_id: Some("acc".into()), ..Default::default() };
         st.categories.insert("agenda".into(), true);
         store.save(&st).unwrap();
 
         assert_eq!(store.load(), st);
         assert_eq!(store.data_key().unwrap().bytes(), k.bytes());
-        assert_eq!(*store.wrap_key("dev1").unwrap(), [3u8; 32]);
+        assert_eq!(store.enc_key().unwrap().public(), enc.public(), "the receiving key is kept");
         let state_text = std::fs::read_to_string(store.dir().join("state.json")).unwrap();
-        assert!(!state_text.contains("tkc_") && !state_text.contains("device_key"), "no secret in the state file");
+        assert!(!state_text.contains("tkc_") && !state_text.contains("device_key") && !state_text.contains("enc_key"), "no secret in the state file");
         if cfg!(unix) {
             for f in ["secrets.json", "state.json"] {
                 assert_eq!(crate::platform::mode_of(&std::fs::metadata(store.dir().join(f)).unwrap()), Some(0o600), "{f}");

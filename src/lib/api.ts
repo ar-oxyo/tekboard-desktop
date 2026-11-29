@@ -2422,6 +2422,8 @@ export interface CloudStatus {
   devices: CloudKnownDevice[];
   keyEpoch: number;
   shell: { version: string; sha256: string } | null;
+  /** Devices or log entries without a valid chain of signatures: never given the key. */
+  untrusted: string[];
 }
 
 export interface CloudCreated {
@@ -2465,7 +2467,7 @@ export interface CloudSyncReport {
 
 export interface CloudRevokeReport {
   rewrapped: number;
-  toPairAgain: string[];
+  ignored: string[];
   resent: string[];
 }
 

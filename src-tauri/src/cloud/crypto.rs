@@ -115,8 +115,6 @@ pub fn check_not_rolled_back(category: &str, received: u64, last_seen: u64) -> R
 
 pub const OFFER_DOMAIN: &[u8] = b"tekboard-pair-offer-v1";
 pub const PAIR_INFO: &[u8] = b"tekboard-pair-v1";
-pub const WRAP_MAGIC: &[u8; 4] = b"TKW1";
-pub const WRAP_DOMAIN: &[u8] = b"tekboard-wrap-v1";
 
 /// The desktop's ephemeral P-256 key for one pairing (in the QR, never stored).
 pub struct Ephemeral(SecretKey);
@@ -197,30 +195,167 @@ pub fn pairing_code(desktop_pub: &[u8], peer_pub: &[u8]) -> String {
     format!("{n:06}")
 }
 
-/// AAD of a wrapped K: `"tekboard-wrap-v1"` ‖ epoch (u64 big-endian).
-fn wrap_aad(epoch: u64) -> Vec<u8> {
-    [WRAP_DOMAIN, &epoch.to_be_bytes()].concat()
+// ───────────────────────────── pairing envelope (TKP1) ─────────────────────────────
+
+pub const PAIR_MAGIC: &[u8; 4] = b"TKP1";
+pub const PAIR_KEY_DOMAIN: &[u8] = b"tekboard-pair-key-v1\0";
+pub const PAIR_META_DOMAIN: &[u8] = b"tekboard-pair-meta-v1\0";
+pub const PAIR_ENVELOPE_LEN: usize = 4 + 8 + 12 + 48 + 12 + 96;
+
+/// What the pairing envelope tells the new device besides K: the account fingerprint
+/// (never taken from the server), and the desktop that paired it (its signing key and id).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PairMeta {
+    pub account_fp: [u8; 32],
+    pub signer: [u8; 32],
+    pub signer_device: [u8; 16],
 }
 
-/// K wrapped for one device under its W: `TKW1` ‖ epoch (8) ‖ nonce (12) ‖ ciphertext
-/// and tag (48). The epoch grows at each rotation; a device refuses an older one.
-pub fn wrap(w: &[u8; 32], epoch: u64, k: &DataKey) -> Result<Vec<u8>> {
-    let nonce = random::<12>()?;
-    let ct = gcm(w)
-        .encrypt(Nonce::from_slice(&nonce), Payload { msg: k.bytes(), aad: &wrap_aad(epoch) })
-        .map_err(|_| bad("seal_failed", "Chiffrement impossible."))?;
-    Ok([WRAP_MAGIC.as_slice(), &epoch.to_be_bytes(), &nonce, &ct].concat())
+/// `TKP1` ‖ epoch (8) ‖ nonce (12) ‖ AES-GCM_W(K) (48) ‖ nonce (12) ‖ AES-GCM_W(meta) (96),
+/// with AAD `"tekboard-pair-key-v1\0" ‖ epoch` and `"tekboard-pair-meta-v1\0" ‖ epoch`.
+/// K is sealed alone so that the phone can unwrap it straight into a non-extractable key.
+pub fn seal_pair_envelope(w: &[u8; 32], epoch: u64, k: &DataKey, meta: &PairMeta) -> Result<Vec<u8>> {
+    seal_pair_envelope_with(w, epoch, k, meta, random::<12>()?, random::<12>()?)
 }
 
-pub fn unwrap(w: &[u8; 32], blob: &[u8]) -> Result<(u64, DataKey)> {
-    if blob.len() != 4 + 8 + 12 + 48 || &blob[..4] != WRAP_MAGIC {
-        return Err(bad("invalid_wrapped_key", "Clé enveloppée illisible."));
+pub fn seal_pair_envelope_with(w: &[u8; 32], epoch: u64, k: &DataKey, meta: &PairMeta, n1: [u8; 12], n2: [u8; 12]) -> Result<Vec<u8>> {
+    if n1 == n2 {
+        return Err(bad("seal_failed", "Chiffrement impossible."));
     }
-    let epoch = u64::from_be_bytes(blob[4..12].try_into().expect("8 bytes"));
-    let k = gcm(w)
-        .decrypt(Nonce::from_slice(&blob[12..24]), Payload { msg: &blob[24..], aad: &wrap_aad(epoch) })
-        .map_err(|_| bad("invalid_wrapped_key", "Clé enveloppée altérée."))?;
-    Ok((epoch, DataKey::from_bytes(&Zeroizing::new(k))?))
+    let e = epoch.to_be_bytes();
+    let g = gcm(w);
+    let ck = g
+        .encrypt(Nonce::from_slice(&n1), Payload { msg: k.bytes(), aad: &[PAIR_KEY_DOMAIN, &e].concat() })
+        .map_err(|_| bad("seal_failed", "Chiffrement impossible."))?;
+    let m = Zeroizing::new([meta.account_fp.as_slice(), &meta.signer, &meta.signer_device].concat());
+    let cm = g
+        .encrypt(Nonce::from_slice(&n2), Payload { msg: &m, aad: &[PAIR_META_DOMAIN, &e].concat() })
+        .map_err(|_| bad("seal_failed", "Chiffrement impossible."))?;
+    Ok([PAIR_MAGIC.as_slice(), &e, &n1, &ck, &n2, &cm].concat())
+}
+
+pub fn open_pair_envelope(w: &[u8; 32], blob: &[u8]) -> Result<(u64, DataKey, PairMeta)> {
+    let err = || bad("invalid_wrapped_key", "Enveloppe d'association illisible ou altérée.");
+    if blob.len() != PAIR_ENVELOPE_LEN || &blob[..4] != PAIR_MAGIC {
+        return Err(err());
+    }
+    let e: [u8; 8] = blob[4..12].try_into().expect("8 bytes");
+    let g = gcm(w);
+    let k = g
+        .decrypt(Nonce::from_slice(&blob[12..24]), Payload { msg: &blob[24..72], aad: &[PAIR_KEY_DOMAIN, &e].concat() })
+        .map_err(|_| err())?;
+    let m = Zeroizing::new(
+        g.decrypt(Nonce::from_slice(&blob[72..84]), Payload { msg: &blob[84..], aad: &[PAIR_META_DOMAIN, &e].concat() })
+            .map_err(|_| err())?,
+    );
+    let meta = PairMeta {
+        account_fp: m[..32].try_into().expect("32"),
+        signer: m[32..64].try_into().expect("32"),
+        signer_device: m[64..80].try_into().expect("16"),
+    };
+    Ok((u64::from_be_bytes(e), DataKey::from_bytes(&Zeroizing::new(k))?, meta))
+}
+
+// ───────────────────────────── K for a device of the log (TKW2) ─────────────────────────────
+
+pub const WRAP2_MAGIC: &[u8; 4] = b"TKW2";
+pub const WRAP2_DOMAIN: &[u8] = b"tekboard-wrap-v2\0";
+pub const WRAP2_INFO: &[u8] = b"tekboard-wrap-v2";
+pub const WRAP2_SIG_DOMAIN: &[u8] = b"tekboard-wrap-v2-sig\0";
+pub const WRAP2_LEN: usize = 4 + 8 + 16 + 65 + 12 + 48 + 32 + 64;
+
+impl Ephemeral {
+    /// The 32-byte scalar, to keep a device's receiving key in `secrets.json`.
+    pub fn secret_bytes(&self) -> Zeroizing<[u8; 32]> {
+        let mut a = Zeroizing::new([0u8; 32]);
+        a.copy_from_slice(&self.0.to_bytes());
+        a
+    }
+    pub fn from_secret(b: &[u8]) -> Result<Self> {
+        SecretKey::from_slice(b).map(Ephemeral).map_err(|_| bad("invalid_key", "Clé de réception illisible."))
+    }
+    fn shared(&self, peer: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+        let pk = PublicKey::from_sec1_bytes(peer).map_err(|_| bad("invalid_key", "Clé de l'appareil illisible."))?;
+        let s = p256::ecdh::diffie_hellman(self.0.to_nonzero_scalar(), pk.as_affine());
+        Ok(Zeroizing::new(s.raw_secret_bytes().to_vec()))
+    }
+}
+
+fn wrap2_key(shared: &[u8], device_id: &[u8; 16], eph_pub: &[u8], recipient: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+    let info = [WRAP2_INFO, eph_pub, recipient].concat();
+    let mut out = Zeroizing::new([0u8; 32]);
+    Hkdf::<Sha256>::new(Some(device_id), shared)
+        .expand(&info, out.as_mut_slice())
+        .map_err(|_| bad("hkdf_failed", "Dérivation impossible."))?;
+    Ok(out)
+}
+
+fn wrap2_aad(epoch: u64, device_id: &[u8; 16]) -> Vec<u8> {
+    [WRAP2_DOMAIN, &epoch.to_be_bytes(), device_id].concat()
+}
+
+/// K for one device of the log, by any desktop: ECDH between a fresh key and the device's
+/// receiving key (from its signed entry), HKDF (salt = device id), AES-GCM, then signed by
+/// this desktop so that the device knows who sent it (and the server cannot):
+/// `TKW2` ‖ epoch ‖ device id ‖ ephemeral key (65) ‖ nonce ‖ ciphertext (48) ‖ signer (32) ‖ signature (64).
+pub fn wrap_for_device(recipient: &[u8; 65], device_id: &[u8; 16], epoch: u64, k: &DataKey, signer: &ed25519_dalek::SigningKey) -> Result<Vec<u8>> {
+    wrap_for_device_with(recipient, device_id, epoch, k, signer, &Ephemeral::generate()?, random::<12>()?)
+}
+
+pub fn wrap_for_device_with(recipient: &[u8; 65], device_id: &[u8; 16], epoch: u64, k: &DataKey, signer: &ed25519_dalek::SigningKey, eph: &Ephemeral, nonce: [u8; 12]) -> Result<Vec<u8>> {
+    use ed25519_dalek::Signer as _;
+    let eph_pub = eph.public();
+    let w = wrap2_key(&eph.shared(recipient)?, device_id, &eph_pub, recipient)?;
+    let ct = gcm(&w)
+        .encrypt(Nonce::from_slice(&nonce), Payload { msg: k.bytes(), aad: &wrap2_aad(epoch, device_id) })
+        .map_err(|_| bad("seal_failed", "Chiffrement impossible."))?;
+    let mut out = [WRAP2_MAGIC.as_slice(), &epoch.to_be_bytes(), device_id, &eph_pub, &nonce, &ct, &signer.verifying_key().to_bytes()].concat();
+    let sig = signer.sign(&[WRAP2_SIG_DOMAIN, &out].concat()).to_bytes();
+    out.extend_from_slice(&sig);
+    Ok(out)
+}
+
+/// Reads the magic of a wrapped key: `TKP1` (from the pairing) or `TKW2` (a rotation).
+pub fn wrapped_kind(blob: &[u8]) -> Option<&'static str> {
+    match blob.get(..4)? {
+        b"TKP1" => Some("pair"),
+        b"TKW2" => Some("rotation"),
+        _ => None,
+    }
+}
+
+pub fn wrapped_epoch(blob: &[u8]) -> Option<u64> {
+    Some(u64::from_be_bytes(blob.get(4..12)?.try_into().ok()?))
+}
+
+/// Opens a `TKW2` for this device. `trusted` says whether a desktop signing key may hand
+/// out K (it comes from the verified device log). Returns the epoch, K and the signer.
+pub fn unwrap_for_device(own: &Ephemeral, device_id: &[u8; 16], blob: &[u8], trusted: impl Fn(&[u8; 32]) -> bool) -> Result<(u64, DataKey, [u8; 32])> {
+    let err = |m: &str| bad("invalid_wrapped_key", m);
+    if blob.len() != WRAP2_LEN || &blob[..4] != WRAP2_MAGIC {
+        return Err(err("Clé enveloppée illisible."));
+    }
+    let signed_len = WRAP2_LEN - 64;
+    let signer: [u8; 32] = blob[signed_len - 32..signed_len].try_into().expect("32");
+    let sig: [u8; 64] = blob[signed_len..].try_into().expect("64");
+    let vk = ed25519_dalek::VerifyingKey::from_bytes(&signer).map_err(|_| err("Clé enveloppée mal signée."))?;
+    if vk.is_weak() || vk.verify_strict(&[WRAP2_SIG_DOMAIN, &blob[..signed_len]].concat(), &ed25519_dalek::Signature::from_bytes(&sig)).is_err() {
+        return Err(err("Clé enveloppée mal signée : refusée."));
+    }
+    if !trusted(&signer) {
+        return Err(bad("untrusted_wrap", "Cette clé a été envoyée par un appareil absent de ton journal : refusée."));
+    }
+    if blob[12..28] != device_id[..] {
+        return Err(err("Cette clé était destinée à un autre appareil."));
+    }
+    let epoch = u64::from_be_bytes(blob[4..12].try_into().expect("8"));
+    let eph_pub = &blob[28..93];
+    let own_pub = own.public();
+    let w = wrap2_key(&own.shared(eph_pub)?, device_id, eph_pub, &own_pub)?;
+    let k = gcm(&w)
+        .decrypt(Nonce::from_slice(&blob[93..105]), Payload { msg: &blob[105..153], aad: &wrap2_aad(epoch, device_id) })
+        .map_err(|_| err("Clé enveloppée altérée."))?;
+    Ok((epoch, DataKey::from_bytes(&Zeroizing::new(k))?, signer))
 }
 
 // ───────────────────────────── encodings, fingerprints, codes ─────────────────────────────
@@ -371,13 +506,49 @@ pub mod tests {
         assert_ne!(*desk.wrap_key("ffffffffffffffffffffffffffffffff", &phone.key.public()).unwrap(), *w_phone, "salted by the pair id");
 
         let k = DataKey::generate().unwrap();
-        let wrapped = wrap(&w_desk, 3, &k).unwrap();
-        let (epoch, k2) = unwrap(&w_phone, &wrapped).unwrap();
-        assert_eq!((epoch, k2.bytes()), (3, k.bytes()));
-        let mut t = wrapped.clone();
+        let meta = PairMeta { account_fp: [1; 32], signer: [2; 32], signer_device: [3; 16] };
+        let env = seal_pair_envelope(&w_desk, 3, &k, &meta).unwrap();
+        assert_eq!(env.len(), PAIR_ENVELOPE_LEN);
+        let (epoch, k2, m2) = open_pair_envelope(&w_phone, &env).unwrap();
+        assert_eq!((epoch, k2.bytes(), &m2), (3, k.bytes(), &meta));
+        let mut t = env.clone();
         t[5] ^= 1; // epoch changed: the AAD no longer matches
-        assert!(unwrap(&w_phone, &t).is_err());
+        assert!(open_pair_envelope(&w_phone, &t).is_err());
+        let mut t = env.clone();
+        t[100] ^= 1; // the fingerprint part is authenticated too
+        assert!(open_pair_envelope(&w_phone, &t).is_err());
+        assert!(open_pair_envelope(&[0u8; 32], &env).is_err(), "another W");
         assert!(desk.wrap_key(pair_id, &[4u8; 65]).is_err(), "a point off the curve");
+    }
+
+    #[test]
+    fn rotation_wraps_k_for_a_device_key_signed_by_the_sending_desktop() {
+        let phone = Ephemeral::generate().unwrap();
+        let pk: [u8; 65] = phone.public().try_into().unwrap();
+        let desk = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let dk = desk.verifying_key().to_bytes();
+        let id = [5u8; 16];
+        let k = DataKey::generate().unwrap();
+        let w = wrap_for_device(&pk, &id, 4, &k, &desk).unwrap();
+        assert_eq!(w.len(), WRAP2_LEN);
+        assert_eq!((wrapped_kind(&w), wrapped_epoch(&w)), (Some("rotation"), Some(4)));
+        let (epoch, k2, signer) = unwrap_for_device(&phone, &id, &w, |s| s == &dk).unwrap();
+        assert_eq!((epoch, k2.bytes(), signer), (4, k.bytes(), dk));
+        // Signed by a key the log does not trust (the server's own): refused.
+        let server = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+        let forged = wrap_for_device(&pk, &id, 5, &DataKey::generate().unwrap(), &server).unwrap();
+        assert_eq!(unwrap_for_device(&phone, &id, &forged, |s| s == &dk).unwrap_err().code(), "untrusted_wrap");
+        // Any changed byte breaks the signature; another device id or key does not open it.
+        for i in [5, 20, 40, 100, 160] {
+            let mut t = w.clone();
+            t[i] ^= 1;
+            assert!(unwrap_for_device(&phone, &id, &t, |_| true).is_err(), "byte {i}");
+        }
+        assert!(unwrap_for_device(&phone, &[6u8; 16], &w, |_| true).is_err());
+        assert!(unwrap_for_device(&Ephemeral::generate().unwrap(), &id, &w, |_| true).is_err());
+        // The receiving key survives a round trip through secrets.json.
+        let back = Ephemeral::from_secret(phone.secret_bytes().as_slice()).unwrap();
+        assert_eq!(back.public(), phone.public());
     }
 
     #[test]
