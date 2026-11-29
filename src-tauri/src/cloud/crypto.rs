@@ -79,7 +79,11 @@ fn gcm(key: &[u8; 32]) -> Aes256Gcm {
 }
 
 pub fn seal(k: &DataKey, category: &str, version: u64, plaintext: &[u8]) -> Result<Vec<u8>> {
-    let nonce = random::<12>()?;
+    seal_with(k, category, version, plaintext, random::<12>()?)
+}
+
+/// `seal` with a given nonce: only for the cross-check vectors of the phone.
+pub fn seal_with(k: &DataKey, category: &str, version: u64, plaintext: &[u8], nonce: [u8; 12]) -> Result<Vec<u8>> {
     let ct = gcm(k.bytes())
         .encrypt(Nonce::from_slice(&nonce), Payload { msg: plaintext, aad: &sync_aad(category, version) })
         .map_err(|_| bad("seal_failed", "Chiffrement impossible."))?;

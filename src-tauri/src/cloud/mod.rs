@@ -22,3 +22,5 @@ pub mod service;
 pub mod store;
 #[cfg(test)]
 mod e2e;
+#[cfg(test)]
+mod vectors;
