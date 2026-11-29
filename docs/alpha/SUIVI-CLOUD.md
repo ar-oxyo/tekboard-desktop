@@ -57,6 +57,12 @@ Branche `alpha/tekconnect-cloud` (locale, jamais poussée, tirée de `feature/te
 - **Lien profond** : enregistré à l'exécution pour l'utilisateur (`register("tekboard")`) ; `tauri.cloud.conf.json` le déclare pour un bundle construit avec `--config`, jamais dans `tauri.conf.json`.
 - **Interface** : un nouvel onglet « Confidentialité » dans Réglages ; un seul bouton encre par état (« Créer mon compte » sans compte, « Associer un téléphone » avec) ; désactiver une catégorie ouvre sur place le choix « Arrêter et supprimer la copie » / « Arrêter seulement » ; la coquille web du téléphone est annoncée « pas encore publiée » (aucune empreinte inventée).
 
+## Décisions (orchestrateur, 29/11/2026, points ouverts de B1)
+
+1. **Trousseau partagé entre desktops** : oui. Chaque clé d'enveloppe d'appareil est **signée par le desktop qui l'a associée**. Les desktops liés se signent mutuellement au moment de la liaison. Le serveur garde ce journal des appareils en ajout seul. Lors d'une rotation, le desktop enveloppe la nouvelle K pour **tous** les appareils du compte dont la chaîne de signatures remonte à un desktop qu'il connaît. Il ignore et signale tout appareil sans chaîne valide, ce qui protège contre un serveur qui injecterait un faux appareil.
+2. **Empreinte du compte sur un desktop lié** : la recevoir du serveur au premier usage, puis la croire (TOFU), **n'est pas acceptable**. L'empreinte voyage dans l'enveloppe chiffrée de l'association, authentifiée par ECDH et confirmée par le code à 6 chiffres. Le desktop lié refuse si le serveur annonce une autre empreinte.
+3. **`recovery_pubkey`** : **obligatoire** pour tout nouveau compte. Les tests de la phase A sont mis à jour pour en fournir une.
+
 ## Journal
 
 - 2026-11-28 : modèle de menaces et architecture ; serveur complet de la phase A et ses tests (42 verts) ; démarrage local réel testé (`/healthz`, en-têtes, journaux expurgés, base 0600 dans un dossier 0700, arrêt propre). Clippy non installé sur la machine : non lancé.
