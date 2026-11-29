@@ -10,10 +10,15 @@ Branche `alpha/tekconnect-cloud` (locale, jamais poussée, tirée de `feature/te
 | A | `docs/alpha/TEKCONNECT.md` (architecture, API, crypto, métadonnées, limites, phase B) | fait |
 | A | Serveur `server/` : comptes par clé Ed25519, sessions, présence, relations, notifications, invitations, page `/i/<id>`, magasin Mobile Sync, association du téléphone, limites, journaux expurgés, purge | fait |
 | A | Tests serveur (`cargo test` dans `server/`) : 15 unitaires + 24 HTTP + 3 WebSocket | verts |
-| B | Client desktop : garde de sortie, connexion, WebSocket avec reconnexion, Mobile Sync chiffré, association (QR, ECDH, code), carte d'invitation, lien profond, Réglages › Confidentialité | à faire |
-| B | PWA `mobile/` | à faire |
-| B | `deploy/` (Compose, Caddy, sauvegardes `age`, `DEPLOY.md`) ; test de bout en bout `docker compose up` en local | à faire |
-| B | Relecture finale `security-review` | à faire |
+| B1 | Serveur : kit de récupération, deuxième desktop par association, sessions glissantes 30 j / 90 j, `presence_read` séparé de `sync_read`, version des copies choisie par le desktop et monotone, catégorie `presence` | fait |
+| B1 | Tests serveur : 17 unitaires + 24 HTTP + 9 phase B + 3 WebSocket (53) | verts |
+| B1 | Client desktop derrière la feature `cloud` : garde de sortie, client unique, clé d'appareil 0600, DTO en liste blanche, Mobile Sync chiffré (AES-256-GCM, version dans l'AAD, refus du retour en arrière), association (QR, HMAC, code, ECDH+HKDF), deuxième desktop, révocation et rotation de K, invitations vérifiées par empreinte, lien profond, test garde « aucune commande sans la feature » | fait |
+| B1 | Réglages › Confidentialité (Local, TekConnect, Mobile), carte d'invitation, association, kit ; faux backend ; captures clair et sombre | fait |
+| B1 | Test de bout en bout local (binaire `server/` sur 127.0.0.1 + client Rust) | vert |
+| B2 | Client WebSocket de présence sur le desktop | à faire |
+| B2 | PWA `mobile/` | à faire |
+| B2 | `deploy/` (Compose, Caddy, sauvegardes `age`, `DEPLOY.md`, `!.env.example` dans `.gitignore`) ; test de bout en bout `docker compose up` en local | à faire |
+| B2 | Relecture finale `security-review` | à faire |
 
 ## Décisions (phase A)
 
@@ -39,6 +44,20 @@ Branche `alpha/tekconnect-cloud` (locale, jamais poussée, tirée de `feature/te
 5. **Retour en arrière** : oui. Un compteur de version monotone par catégorie est inclus dans l'AAD d'AES-GCM. Le client mémorise la dernière version vue et refuse une version inférieure, en affichant un message clair.
 6. **PWA et serveur compromis** : le risque est accepté pour l'alpha et documenté en clair. Il est atténué par une CSP stricte, des scripts sans `eval`, une version de la coquille et son empreinte SHA-256 affichées sur le desktop pour comparaison, et la clé K non extractible côté WebCrypto. Une application installée est notée comme piste pour plus tard.
 
+## Décisions (phase B1)
+
+- **Présence** : permission par appareil (`devices.presence_read`), pas une nouvelle valeur de `sessions.scope` (contrainte CHECK de la migration 1, qu'on n'édite pas) ; la session calcule ses portées à chaque requête, donc l'activation et la désactivation s'appliquent tout de suite.
+- **Version des copies** : choisie par le desktop (`X-Sync-Version`, aussi dans l'AAD) et strictement croissante côté serveur (409 sinon). Le compteur local ne redescend jamais, même après une suppression de la copie ou un nouveau compte.
+- **K enveloppée** : clé d'enveloppe W par appareil dérivée à l'association (ECDH P-256 + HKDF), gardée des deux côtés ; une rotation renvoie K sous W avec une époque croissante (`TKW1`), authentifiée sans nouvel échange. Conséquence assumée : seul le desktop qui a associé un appareil peut lui renvoyer K ; les autres appareils sont listés « à associer de nouveau ».
+- **Récupération** : révoque tous les appareils (le desktop perdu détenait K), supprime associations et copies, remplace la clé du compte (l'empreinte change, amis et invitations restent). La clé de récupération ne se connecte jamais (403) et ne peut pas être une clé d'appareil.
+- **Deuxième desktop** : `kind` fixé à `POST /v1/pair` par le desktop ; le MAC de l'offre couvre aussi sa clé Ed25519 ; une clé déjà connue est refusée (409). L'empreinte du compte d'un desktop lié vient du serveur (confiance au premier usage, documentée).
+- **Signature de connexion** : le client signe l'origine qu'il a saisie, jamais celle que le serveur annonce (refus si elles diffèrent).
+- **Garde de sortie** : relit chaque chaîne d'un JSON sans échappement (un `\\` ou un `\u002f` ne cache rien) ; ne bloque ni `tkc_` ni les longues suites aléatoires dans les champs de protocole (clés, signatures en base64url) ; les longues suites sont en revanche masquées dans les textes libres des copies, champ par champ.
+- **QR** : `qrcodegen` (crate optionnel de la feature), rendu en un chemin SVG ; toujours sombre sur clair, même en mode sombre (les caméras lisent mal un code inversé).
+- **Lien profond** : enregistré à l'exécution pour l'utilisateur (`register("tekboard")`) ; `tauri.cloud.conf.json` le déclare pour un bundle construit avec `--config`, jamais dans `tauri.conf.json`.
+- **Interface** : un nouvel onglet « Confidentialité » dans Réglages ; un seul bouton encre par état (« Créer mon compte » sans compte, « Associer un téléphone » avec) ; désactiver une catégorie ouvre sur place le choix « Arrêter et supprimer la copie » / « Arrêter seulement » ; la coquille web du téléphone est annoncée « pas encore publiée » (aucune empreinte inventée).
+
 ## Journal
 
 - 2026-11-28 : modèle de menaces et architecture ; serveur complet de la phase A et ses tests (42 verts) ; démarrage local réel testé (`/healthz`, en-têtes, journaux expurgés, base 0600 dans un dossier 0700, arrêt propre). Clippy non installé sur la machine : non lancé.
+- 2026-11-29 : phase B1. Serveur : migration 2, récupération, deuxième desktop, sessions glissantes, `presence_read`, versions monotones (53 tests verts). Desktop : feature `cloud` (client, garde, crypto, DTO, synchro, association, invitations, lien profond) avec 41 tests unitaires, le test garde de build et le test de bout en bout (ignoré par défaut) ; Réglages › Confidentialité, carte d'invitation, association, kit, faux backend, captures clair et sombre regardées, détecteur Impeccable sans alerte sur les fichiers touchés, `missing-en` vide. Bout en bout local vert (compte → synchro chiffrée de « tasks » → base et blob du serveur sans clair → téléphone simulé qui déchiffre → présence 403 puis 200 → deuxième desktop → révocation et rotation → invitation vérifiée et lien falsifié refusé → suppression vérifiée → suppression du compte). Reste B2 : PWA, client WebSocket de présence, `deploy/` et `DEPLOY.md`, `!.env.example`, `security-review`.
