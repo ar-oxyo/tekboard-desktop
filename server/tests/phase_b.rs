@@ -5,85 +5,13 @@ mod common;
 
 use axum::http::StatusCode;
 use common::*;
-use ed25519_dalek::{Signer, SigningKey};
-use serde_json::{json, Value};
+use ed25519_dalek::Signer;
+use serde_json::json;
 use tekconnect_server::crypto;
 use tekconnect_server::clock::Clock;
 use tekconnect_server::purge;
 
 const DAY: i64 = 24 * 3600;
-
-fn key() -> SigningKey {
-    SigningKey::from_bytes(&crypto::random_bytes::<32>())
-}
-
-fn b64k(k: &SigningKey) -> String {
-    crypto::b64(k.verifying_key().as_bytes())
-}
-
-/// Signs up with a recovery key; returns the user and the recovery key.
-async fn signup_with_recovery(h: &H, name: &str) -> (User, SigningKey) {
-    let dev = key();
-    let rec = key();
-    let ch = h.post("/v1/auth/challenge", None, json!({ "pubkey": b64k(&dev) })).await.json();
-    let (cid, nonce) = parse_challenge(&ch);
-    let msg = crypto::auth_message(&h.state.cfg.public_url, &cid, &nonce, dev.verifying_key().as_bytes());
-    let r = h
-        .post(
-            "/v1/auth/login",
-            None,
-            json!({
-                "challenge_id": ch["challenge_id"],
-                "pubkey": b64k(&dev),
-                "signature": crypto::b64(&dev.sign(&msg).to_bytes()),
-                "device_name": "Poste de test",
-                "display_name": name,
-                "recovery_pubkey": b64k(&rec),
-            }),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::OK, "{}", r.text());
-    let v = r.json();
-    let user = User {
-        key: dev,
-        token: v["token"].as_str().unwrap().into(),
-        account_id: v["account_id"].as_str().unwrap().into(),
-        device_id: v["device_id"].as_str().unwrap().into(),
-    };
-    (user, rec)
-}
-
-fn parse_challenge(ch: &Value) -> ([u8; 16], [u8; 32]) {
-    let cid: [u8; 16] = hex::decode(ch["challenge_id"].as_str().unwrap()).unwrap().try_into().unwrap();
-    let nonce: [u8; 32] = crypto::unb64(ch["nonce"].as_str().unwrap()).unwrap().try_into().unwrap();
-    (cid, nonce)
-}
-
-/// The recovery request, signed by `rec_signer` (as the recovery key) and `dev_signer`.
-async fn recover(h: &H, rec: &SigningKey, rec_signer: &SigningKey, new_key: &SigningKey, dev_signer: &SigningKey) -> Resp {
-    let ch = h.post("/v1/auth/challenge", None, json!({ "pubkey": b64k(rec) })).await.json();
-    let (cid, nonce) = parse_challenge(&ch);
-    let msg = crypto::recover_message(
-        &h.state.cfg.public_url,
-        &cid,
-        &nonce,
-        rec.verifying_key().as_bytes(),
-        new_key.verifying_key().as_bytes(),
-    );
-    h.post(
-        "/v1/auth/recover",
-        None,
-        json!({
-            "challenge_id": ch["challenge_id"],
-            "recovery_pubkey": b64k(rec),
-            "new_pubkey": b64k(new_key),
-            "recovery_signature": crypto::b64(&rec_signer.sign(&msg).to_bytes()),
-            "device_signature": crypto::b64(&dev_signer.sign(&msg).to_bytes()),
-            "device_name": "Nouveau poste",
-        }),
-    )
-    .await
-}
 
 // ---------- recovery kit ----------
 

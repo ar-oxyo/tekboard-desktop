@@ -135,6 +135,19 @@ pub const MIGRATIONS: &[&str] = &[
     ALTER TABLE pairings ADD COLUMN kind TEXT NOT NULL DEFAULT 'mobile' CHECK (kind IN ('mobile', 'desktop'));
     ALTER TABLE pairings ADD COLUMN device_pubkey BLOB;
     "#,
+    // 3 (phase B2): the account's device log, append-only (signed by its desktops).
+    r#"
+    CREATE TABLE device_log (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        seq        INTEGER NOT NULL,
+        body       TEXT NOT NULL,
+        hash       BLOB NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, seq)
+    );
+    CREATE TRIGGER device_log_append_only BEFORE UPDATE ON device_log
+    BEGIN SELECT RAISE(ABORT, 'device_log is append-only'); END;
+    "#,
 ];
 
 fn configure(conn: &Connection, wal: bool) -> rusqlite::Result<()> {

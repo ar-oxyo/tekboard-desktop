@@ -134,16 +134,16 @@ pub async fn login(State(st): State<AppState>, ApiJson(req): ApiJson<LoginReq>) 
                     if key_in_use(&tx, &pubkey)? {
                         return Err(ApiError::Forbidden("device_revoked"));
                     }
-                    if let Some(r) = recovery {
-                        if key_in_use(&tx, &r)? {
-                            return Err(ApiError::BadRequest("invalid_key"));
-                        }
+                    // Every new account comes with its recovery kit (decision of 29/11).
+                    let Some(r) = recovery else { return Err(ApiError::BadRequest("recovery_required")) };
+                    if key_in_use(&tx, &r)? {
+                        return Err(ApiError::BadRequest("invalid_key"));
                     }
                     let account_id = crypto::new_id();
                     let device_id = crypto::new_id();
                     tx.execute(
                         "INSERT INTO accounts (id, pubkey, display_name, created_at, recovery_pubkey) VALUES (?1, ?2, ?3, ?4, ?5)",
-                        params![account_id, pubkey.as_slice(), display_name, now, recovery.as_ref().map(|r| r.as_slice())],
+                        params![account_id, pubkey.as_slice(), display_name, now, r.as_slice()],
                     )?;
                     tx.execute(
                         "INSERT INTO devices (id, account_id, kind, name, pubkey, created_at, last_seen_at)
@@ -204,6 +204,8 @@ pub async fn recover(State(st): State<AppState>, ApiJson(req): ApiJson<RecoverRe
             tx.execute("DELETE FROM sessions WHERE account_id = ?1", [&account_id])?;
             tx.execute("DELETE FROM pairings WHERE account_id = ?1", [&account_id])?;
             tx.execute("DELETE FROM sync_blobs WHERE account_id = ?1", [&account_id])?;
+            // The device log was rooted in the lost key: the new desktop starts a new one.
+            tx.execute("DELETE FROM device_log WHERE account_id = ?1", [&account_id])?;
             tx.execute("UPDATE accounts SET pubkey = ?1 WHERE id = ?2", params![new_key.as_slice(), account_id])?;
             let device_id = crypto::new_id();
             tx.execute(

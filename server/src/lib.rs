@@ -6,6 +6,7 @@ pub mod clock;
 pub mod config;
 pub mod crypto;
 pub mod db;
+pub mod devlog;
 pub mod error;
 pub mod extract;
 pub mod guard;
@@ -30,7 +31,7 @@ use crate::db::Db;
 use crate::log::Logger;
 use crate::presence::Presence;
 use crate::ratelimit::{Limiters, RateLimiter};
-use crate::routes::{account, auth, invites, pair, relations, sync, ws};
+use crate::routes::{account, auth, devlog as devlog_routes, invites, pair, relations, sync, ws};
 
 /// Largest JSON body accepted anywhere.
 pub const JSON_LIMIT: usize = 16 * 1024;
@@ -81,6 +82,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/account", delete(account::delete_account))
         .route("/v1/devices", get(account::devices))
         .route("/v1/devices/{id}", delete(account::revoke_device).patch(account::patch_device))
+        .route("/v1/devices/log", get(devlog_routes::list).post(devlog_routes::append))
         .route("/v1/devices/{id}/wrapped-key", put(account::put_wrapped_key))
         .route("/v1/friends", get(relations::friends))
         .route("/v1/friends/requests", post(relations::request))
