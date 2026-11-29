@@ -4,6 +4,11 @@ pub mod analytics;
 pub mod credits;
 pub mod bench;
 pub mod calfeed;
+/// Private alpha (`--features cloud`): TekConnect Cloud. Absent otherwise.
+#[cfg(feature = "cloud")]
+pub mod cloud;
+#[cfg(feature = "cloud")]
+pub mod commands_cloud;
 pub mod board_contract;
 pub mod boards;
 pub mod brain;
@@ -127,6 +132,8 @@ fn start(app: &mut tauri::App) -> std::result::Result<(), String> {
     commands_my::start_background(app.handle().clone());
     commands_cal::start_background(app.handle().clone());
     commands_ai::start_background(app.handle().clone());
+    #[cfg(feature = "cloud")]
+    start_cloud(app);
     // Artix's tools, reachable by the Claude Code runs TekBoard starts (see ai::ipc).
     if let Err(e) = ai::ipc::serve(app.handle().clone()) {
         eprintln!("TekBoard: tools channel not opened: {e}");
@@ -153,15 +160,39 @@ fn start(app: &mut tauri::App) -> std::result::Result<(), String> {
 
 pub use desktop::show_main;
 
+/// Alpha TekConnect Cloud: periodic sync of the enabled copies (none by default), and the
+/// `tekboard://invite/…` deep link, registered for this user only.
+#[cfg(feature = "cloud")]
+fn start_cloud(app: &mut tauri::App) {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    commands_cloud::start_background(app.handle().clone());
+    #[cfg(any(target_os = "linux", windows))]
+    if let Err(e) = app.deep_link().register("tekboard") {
+        eprintln!("TekBoard: tekboard:// links not registered: {e}");
+    }
+    app.deep_link().on_open_url(|event| {
+        for url in event.urls() {
+            commands_cloud::on_deep_link(url.as_str());
+        }
+    });
+    if let Ok(Some(urls)) = app.deep_link().get_current() {
+        for url in urls {
+            commands_cloud::on_deep_link(url.as_str());
+        }
+    }
+}
+
 /// Tekboard's folders are readable by their owner only (they hold the MY Epitech session).
 fn restrict(dir: &std::path::Path) {
     let _ = platform::restrict_dir(dir);
 }
 
 pub fn run() {
-    tauri::Builder::default()
-        // First: a second `tekboard` hands its arguments over and quits before anything starts.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| desktop::second_instance(app, argv)))
+    // First: a second `tekboard` hands its arguments over and quits before anything starts.
+    let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| desktop::second_instance(app, argv)));
+    #[cfg(feature = "cloud")]
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
+    builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -534,6 +565,48 @@ pub fn run() {
             commands_dev::readme_diff,
             commands_dev::readme_write,
             commands_dev::readme_ai_start,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_status,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_create,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_recover,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_join_start,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_join_poll,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_set_category,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_sync_now,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_delete_remote,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_pair_start,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_pair_poll,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_pair_confirm,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_pair_cancel,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_devices,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_revoke,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_invite_create,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_invites,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_invite_revoke,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_invite_open,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_invite_accept,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_leave,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_delete_account,
         ])
         .build(tauri::generate_context!())
         .expect("error while building TekBoard")
@@ -551,4 +624,39 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod alpha_guard {
+    /// TekConnect Cloud stays out of every normal build, and its crates are optional.
+    #[test]
+    fn cloud_is_not_a_default_feature() {
+        let manifest: toml::Value = toml::from_str(include_str!("../Cargo.toml")).unwrap();
+        let default = manifest["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "default features: {default:?}");
+        let cloud: Vec<&str> = manifest["features"]["cloud"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        for dep in ["aes-gcm", "p256", "hkdf", "hmac", "ed25519-dalek", "tauri-plugin-deep-link", "qrcodegen", "zeroize"] {
+            assert!(cloud.contains(&format!("dep:{dep}").as_str()), "{dep} is pulled by the feature");
+            assert_eq!(manifest["dependencies"][dep]["optional"].as_bool(), Some(true), "{dep} must be optional");
+        }
+    }
+
+    /// Without the feature, no cloud command is compiled or registered, and the normal
+    /// configuration declares no deep link.
+    #[cfg(not(feature = "cloud"))]
+    #[test]
+    fn a_normal_build_has_no_cloud_command() {
+        let lib = include_str!("lib.rs");
+        let registered: Vec<&str> = lib.lines().filter(|l| l.trim_start().starts_with("commands_cloud::cloud_")).collect();
+        let gated = lib
+            .lines()
+            .zip(lib.lines().skip(1))
+            .filter(|(a, b)| a.trim() == "#[cfg(feature = \"cloud\")]" && b.trim_start().starts_with("commands_cloud::cloud_"))
+            .count();
+        assert!(!registered.is_empty());
+        assert_eq!(gated, registered.len(), "every cloud command is behind the feature");
+        assert!(!cfg!(feature = "cloud"));
+        let conf = include_str!("../tauri.conf.json");
+        assert!(!conf.contains("deep-link") && !conf.contains("tekboard://"), "no deep link in a normal build");
+    }
 }

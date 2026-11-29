@@ -46,6 +46,17 @@ icalendar = { version = "0.17.17", default-features = false, features = ["parser
 rrule = "0.14.0"
 chrono-tz = "0.10.4"
 
+# Private alpha (`--features cloud`), never in a normal build: the TekConnect Cloud client
+# (docs/alpha/TEKCONNECT.md). Every crate below is optional and pulled in by that feature only.
+ed25519-dalek = { version = "2.2", optional = true }
+aes-gcm = { version = "0.10.3", optional = true }
+p256 = { version = "0.13.2", optional = true, default-features = false, features = ["ecdh", "std"] }
+hkdf = { version = "0.12.4", optional = true }
+hmac = { version = "0.12.1", optional = true }
+zeroize = { version = "1.8", optional = true }
+qrcodegen = { version = "1.8", optional = true }
+tauri-plugin-deep-link = { version = "2.4", optional = true }
+
 # Windows only (see `platform.rs` and docs/WINDOWS.md): nothing of this is built on Linux.
 [target.'cfg(windows)'.dependencies]
 dirs = "7"
@@ -53,6 +64,22 @@ interprocess = "2.4"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 getrandom = "0.3"
 widestring = "1"
+
+[features]
+default = []
+# Private alpha, never in a normal build: TekConnect Cloud (account, Mobile Sync, pairing,
+# invitations, `tekboard://` deep link). Build with `--features cloud`.
+cloud = [
+    "dep:ed25519-dalek",
+    "dep:aes-gcm",
+    "dep:p256",
+    "dep:hkdf",
+    "dep:hmac",
+    "dep:zeroize",
+    "dep:qrcodegen",
+    "dep:tauri-plugin-deep-link",
+    "tauri-plugin-single-instance/deep-link",
+]
 
 [dev-dependencies]
 tempfile = "3"

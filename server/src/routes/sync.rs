@@ -16,7 +16,8 @@ use crate::extract::{AnySession, Full};
 use crate::guard;
 use crate::AppState;
 
-pub const CATEGORIES: [&str; 4] = ["agenda", "projects", "tasks", "stats"];
+/// `presence` holds the friends' directory (names for `GET /v1/presence`), not presence itself.
+pub const CATEGORIES: [&str; 5] = ["agenda", "projects", "tasks", "stats", "presence"];
 /// Header carrying the version of a blob (the same number is in its AAD).
 pub const VERSION_HEADER: &str = "x-sync-version";
 /// Versions stay exact in JavaScript numbers.
