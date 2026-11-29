@@ -7,6 +7,7 @@ import { compareJob, drafts } from "./playgroundFixture";
 import { boards } from "./boardsFixture";
 import { calFixtures, isFeedOn } from "./calFixture";
 import { extraPeers, shareFixtures } from "./shareFixture";
+import { cloudFixtures } from "./cloudFixture";
 import { hubIdeasFixtures, hubLinksJob } from "./hubIdeasFixture";
 import { hubDeps, hubProjectFixtures, hubStructureJob, hubTasks } from "./hubProjectFixture";
 
@@ -333,6 +334,7 @@ function withFeed(a: typeof agenda, p: URLSearchParams): typeof agenda {
 
 export const fixtures: Record<string, Fixture> = {
   ...calFixtures,
+  ...(cloudFixtures as Record<string, Fixture>),
   ...(shareFixtures as Record<string, Fixture>),
   ...hubIdeasFixtures,
   ...hubProjectFixtures,

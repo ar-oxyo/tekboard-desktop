@@ -2,7 +2,7 @@
 // once in the middle, the advanced and the developer's at the end. Pure, tested in tabs.test.ts.
 import { t } from "../../lib/i18n";
 
-export type SettingsTab = "general" | "design" | "accounts" | "ai" | "tools" | "data" | "about" | "developer";
+export type SettingsTab = "general" | "design" | "accounts" | "ai" | "tools" | "data" | "privacy" | "about" | "developer";
 
 export const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; dev?: boolean }> = [
   { id: "general", label: t("Général") },
@@ -11,6 +11,7 @@ export const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; dev?: boolea
   { id: "ai", label: "Artix" },
   { id: "tools", label: t("Outils") },
   { id: "data", label: t("Données") },
+  { id: "privacy", label: t("Confidentialité") },
   { id: "about", label: t("À propos") },
   { id: "developer", label: t("Développeur"), dev: true },
 ];

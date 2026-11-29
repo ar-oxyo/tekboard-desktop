@@ -5,7 +5,7 @@
 import { listen } from "@tauri-apps/api/event";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 
-export type Domain = "hub" | "plan" | "repos" | "focus" | "memory" | "insights" | "runs" | "subjects" | "my" | "libraries" | "settings" | "prompts" | "templates" | "ai" | "activity" | "playground" | "arena" | "boards" | "brain" | "agenda";
+export type Domain = "hub" | "plan" | "repos" | "focus" | "memory" | "insights" | "runs" | "subjects" | "my" | "libraries" | "settings" | "prompts" | "templates" | "ai" | "activity" | "playground" | "arena" | "boards" | "brain" | "agenda" | "cloud";
 
 /** Query key prefixes fed by each domain. */
 export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
@@ -31,6 +31,8 @@ export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
   hub: [["hub"]],
   // The agenda subscription feeds (calfeed), read on their own schedule.
   agenda: [["repos", "agenda"], ["cal-status"], ["today"]],
+  // TekConnect Cloud (alpha): account, Mobile Sync, devices, invitations.
+  cloud: [["cloud"]],
 };
 
 /** What each writing command changes. Read-only commands are absent. */
@@ -141,6 +143,20 @@ export const COMMAND_DOMAINS: Record<string, Domain[]> = {
   cal_fetch_link: ["agenda"],
   cal_remove: ["agenda"],
   cal_refresh: ["agenda"],
+  cloud_create: ["cloud"],
+  cloud_recover: ["cloud"],
+  cloud_join_poll: ["cloud"],
+  cloud_set_category: ["cloud"],
+  cloud_sync_now: ["cloud"],
+  cloud_delete_remote: ["cloud"],
+  cloud_pair_confirm: ["cloud"],
+  cloud_pair_cancel: ["cloud"],
+  cloud_revoke: ["cloud"],
+  cloud_invite_create: ["cloud"],
+  cloud_invite_revoke: ["cloud"],
+  cloud_invite_accept: ["cloud"],
+  cloud_leave: ["cloud"],
+  cloud_delete_account: ["cloud"],
   project_config_set: ["repos"],
   quick_forget: ["runs"],
   testrepo_env_delete: ["runs"],

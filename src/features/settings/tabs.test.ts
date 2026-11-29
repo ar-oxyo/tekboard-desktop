@@ -15,6 +15,10 @@ describe("settings tabs", () => {
     expect(visibleTabs(false).some((x) => x.id === "developer")).toBe(false);
   });
 
+  it("has a privacy tab for what stays local and what leaves", () => {
+    expect(resolveTab("privacy", false)).toBe("privacy");
+  });
+
   it("ignores unknown ids", () => {
     expect(resolveTab("nope", true)).toBeNull();
     expect(resolveTab(null, true)).toBeNull();

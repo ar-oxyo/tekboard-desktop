@@ -53,6 +53,7 @@ import { ReadmeDialog } from "../features/tools/ReadmeDialog";
 import { remember, entryOf, isDevPage, sectionForKey, sectionOf } from "./sections";
 import { goBack, goForward } from "./history";
 import { ShortcutsDialog } from "./ShortcutsDialog";
+import { InviteHost } from "../features/cloud/InviteCard";
 import { SectionTabs, Sidebar } from "./Sidebar";
 import { runMySync } from "../features/myepitech/useMySync";
 import { applyLang, t } from "../lib/i18n";
@@ -528,6 +529,7 @@ export function App() {
       <TaskDialog />
       <QuickCapture />
       <ShortcutsDialog />
+      <InviteHost />
       <InboxDialog />
       <FocusBar />
       <Toaster />

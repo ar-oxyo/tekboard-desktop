@@ -48,7 +48,7 @@ export function installMock() {
   const prefs: Record<string, unknown> = { ...((typeof seeded === "function" ? seeded({}, params) : seeded) as object), ...(mode ? { colorMode: mode } : {}), ...(params.has("lite") ? { lite: params.get("lite") !== "0" } : {}), ...(params.has("dev") ? { devMode: true } : {}) };
   if (params.has("lite")) localStorage.setItem("tekboard.lite", params.get("lite") !== "0" ? "on" : "off");
 
-  // ?open=artix|inbox|palette|shortcuts|capture|share|share-note|received opens an overlay once the app has started.
+  // ?open=artix|inbox|palette|shortcuts|capture|share|share-note|received|invite|pair opens an overlay once the app has started.
   const open = params.get("open");
   const stab = params.get("stab");
   // ?space=demo: seated at a lively TekSpace table (panel, chat, music, focus).
@@ -66,6 +66,9 @@ export function installMock() {
       else if (open === "share") ui.openSharePicker();
       else if (open === "share-note") ui.openSharePicker("note", ["f00dbabe00112233"]);
       else if (open === "received") ui.openReceived("t1");
+      // TekConnect Cloud: a received invitation ticket, or the pairing dialog (code step).
+      else if (open === "invite") void Promise.all([import("../features/cloud/bus"), import("./cloudFixture")]).then(([b, f]) => b.useCloudBus.getState().openInvite(f.demoInviteLink(params)));
+      else if (open === "pair") void import("../features/cloud/bus").then((b) => b.useCloudBus.getState().openPair("mobile"));
     }, 600);
 
   mockWindows(params.get("window") === "capture" ? "capture" : "main");

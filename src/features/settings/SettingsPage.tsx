@@ -22,6 +22,7 @@ import { AboutPanel } from "./AboutPanel";
 import { AerAccount } from "./AerAccount";
 import { AgendaFeeds } from "./AgendaFeeds";
 import { DeveloperPanel } from "./DeveloperPanel";
+import { PairHost, PrivacyPanel } from "./PrivacyPanel";
 import { DisplaySettings } from "./DisplaySettings";
 import { resolveTab, visibleTabs, type SettingsTab } from "./tabs";
 import { applyLang, t } from "../../lib/i18n";
@@ -128,9 +129,9 @@ export function SettingsPage() {
         </div>
       )}
 
-      <div className="mb-6 flex items-center gap-5 border-b border-ink/6" role="tablist" aria-label={t("Sections des réglages")}>
+      <div className="mb-6 flex items-center gap-5 overflow-x-auto border-b border-ink/6" role="tablist" aria-label={t("Sections des réglages")}>
         {visibleTabs(dev).map(({ id, label }) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => (setTab(id), setPending(null))} className={`-mb-px h-9 border-b-2 px-1 text-sm transition-colors duration-150 ${tab === id ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"}`}>
+          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => (setTab(id), setPending(null))} className={`-mb-px h-9 shrink-0 border-b-2 px-1 text-sm whitespace-nowrap transition-colors duration-150 ${tab === id ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"}`}>
             {label}
           </button>
         ))}
@@ -324,6 +325,12 @@ export function SettingsPage() {
         </div>
       )}
       {tab === "data" && <DataCard />}
+      {tab === "privacy" && (
+        <>
+          <PrivacyPanel />
+          <PairHost />
+        </>
+      )}
       {tab === "about" && <AboutPanel settings={settings.data} />}
       {tab === "developer" && <DeveloperPanel />}
       {tab === "design" && (
