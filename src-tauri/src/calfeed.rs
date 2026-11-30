@@ -700,6 +700,11 @@ fn ahead(start: &str, now: DateTime<Utc>) -> bool {
     }
 }
 
+/// A stored start as a Unix instant (an all-day date at midnight UTC).
+fn start_ts(start: &str) -> Option<i64> {
+    DateTime::parse_from_rfc3339(start).map(|d| d.timestamp()).ok().or_else(|| NaiveDate::parse_from_str(start, "%Y-%m-%d").ok().and_then(|d| d.and_hms_opt(0, 0, 0)).map(|d| d.and_utc().timestamp()))
+}
+
 struct Row {
     start: String,
     end: Option<String>,
@@ -724,6 +729,20 @@ pub fn apply(conn: &Connection, account: &str, events: &[Occurrence], now: DateT
         }
     }
     let t = now.timestamp();
+    // The window moves forward with time: the next instance of a known series, or anything at
+    // its far edge, only entered the window; it is not a new session.
+    let mut series_end: HashMap<&str, i64> = HashMap::new();
+    for ((uid, rid), row) in &existing {
+        if let (false, Some(at)) = (rid.is_empty(), start_ts(&row.start)) {
+            let end = series_end.entry(uid.as_str()).or_insert(at);
+            *end = (*end).max(at);
+        }
+    }
+    let edge = (now + Duration::days(AHEAD_DAYS - 1)).timestamp();
+    let slid_in = |o: &Occurrence| {
+        let at = start_ts(&o.start);
+        at.is_some_and(|a| a >= edge) || (!o.recurrence_id.is_empty() && at.zip(series_end.get(o.uid.as_str())).is_some_and(|(a, end)| a > *end))
+    };
     let mut changes = Changes::default();
     let tx = conn.unchecked_transaction()?;
     let mut present = HashSet::new();
@@ -733,7 +752,7 @@ pub fn apply(conn: &Connection, account: &str, events: &[Occurrence], now: DateT
         let h = hash(o);
         match existing.get(&key) {
             None => {
-                let change = (!first).then_some("new");
+                let change = (!first && !slid_in(o)).then_some("new");
                 if change.is_some() && o.status != CANCELLED && ahead(&o.start, now) {
                     changes.added += 1;
                 }
@@ -1188,6 +1207,21 @@ pub mod tests {
         assert_eq!(all.iter().find(|e| e.uid == "outlook-abc").unwrap().change.as_deref(), Some("room"));
         // The past occurrence of the series (23/11) is not "ahead": never counted, still kept in the window.
         assert!(all.iter().any(|e| e.start == "2026-11-23T08:00:00Z"));
+    }
+
+    #[test]
+    fn a_series_entering_the_moving_window_is_not_new() {
+        let conn = db::open_in_memory().unwrap();
+        let now = at(NOW);
+        let weekly = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:weekly-1\r\nDTSTART:20261123T080000Z\r\nDTEND:20261123T090000Z\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Kick-off\r\nEND:VEVENT\r\n".to_string();
+        let added = format!("{weekly}BEGIN:VEVENT\r\nUID:new-1\r\nDTSTART:20261210T130000Z\r\nDTEND:20261210T140000Z\r\nSUMMARY:Review\r\nEND:VEVENT\r\n");
+        let fake = Fake::new(vec![body(format!("{weekly}END:VCALENDAR\r\n"), "\"a\""), body(format!("{weekly}END:VCALENDAR\r\n"), "\"b\""), body(format!("{added}END:VCALENDAR\r\n"), "\"c\"")]);
+        refresh(&conn, "student", &fake, now);
+        let Outcome::Updated { changes, .. } = refresh(&conn, "student", &fake, now + Duration::days(8)) else { panic!() };
+        assert_eq!(changes.total(), 0, "a week later, the next Kick-off only entered the window");
+        assert!(events(&conn, "student").unwrap().iter().all(|e| e.change.is_none()));
+        let Outcome::Updated { changes, .. } = refresh(&conn, "student", &fake, now + Duration::days(9)) else { panic!() };
+        assert_eq!(changes.added, 1, "a session really added to the feed is new");
     }
 
     #[test]

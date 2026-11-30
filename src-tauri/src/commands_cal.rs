@@ -81,10 +81,11 @@ pub fn cal_status(state: State<'_, AppState>) -> CalStatus {
     CalStatus { minutes: state.settings().map(|s| s.cal_sync_minutes).unwrap_or(30), feeds: statuses(&state) }
 }
 
-/// Reads one account's feed: the network part without the database lock.
+/// Reads one account's feed: the network part without the database lock. The link is read
+/// once `BUSY` is held, so a link removed or replaced meanwhile is never read back in.
 pub(crate) fn refresh_one(state: &AppState, account: &str) -> Result<Outcome> {
-    let link = link_of(account).ok_or_else(no_feed)?;
     let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    let link = link_of(account).ok_or_else(no_feed)?;
     let previous = calfeed::state(&state.conn(), account)?;
     let at = chrono::Utc::now();
     let read = calfeed::download(&link, previous.as_ref(), &calfeed::Http, at);
