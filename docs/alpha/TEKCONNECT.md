@@ -12,8 +12,9 @@ TekConnect Cloud ajoute deux services **facultatifs** à TekBoard, qui reste ent
 |---|---|---|
 | Serveur (axum, SQLite) | `server/` (crate séparé, hors des dépendances du desktop) | A (fait) |
 | Client desktop (garde de sortie, synchro, association, carte d'invitation, lien profond, Réglages › Confidentialité), derrière la feature cargo `cloud` | `src-tauri/src/cloud/`, `src-tauri/src/commands_cloud.rs`, `src/features/cloud/`, `src/features/settings/PrivacyPanel.tsx` | B1 (fait) |
-| PWA mobile (Vite + Preact, lecture seule) | `mobile/` | B2 |
-| Déploiement (Docker Compose, Caddy, sauvegardes `age`) | `deploy/` | B2 |
+| PWA mobile (Vite + Preact, lecture seule), servie sous `/m/` | `mobile/`, `server/src/shell.rs` | B2 (fait) |
+| Journal des appareils (trousseau partagé), client WebSocket de présence | `server/src/devlog.rs`, `src-tauri/src/cloud/devlog.rs`, `cloud/presence.rs` | B2 (fait) |
+| Déploiement (Docker Compose, Caddy, sauvegardes `age`) | `deploy/` | B2 (fait, jamais lancé) |
 
 ## Serveur
 
@@ -31,7 +32,7 @@ TekConnect Cloud ajoute deux services **facultatifs** à TekBoard, qui reste ent
 
 ### Comptes et sessions
 - Un compte = une clé publique Ed25519 d'appareil, **distincte** de l'identité LAN de Connect (qui reste un certificat mTLS épinglé). Pas de mot de passe, pas d'e-mail. Un deuxième desktop a sa propre clé (`devices.pubkey`), liée par l'association (voir plus bas) ; la connexion cherche la clé parmi les desktops du compte.
-- **Kit de récupération** : à la création, le client envoie `recovery_pubkey` (une seconde clé Ed25519, jamais écrite sur le disque, montrée une seule fois sous la forme `TKR1-…` : la graine en base32 et 2 octets de contrôle). Le serveur ne garde que la clé publique, enregistrée seulement à la création. `POST /v1/auth/recover {challenge_id, recovery_pubkey, new_pubkey, recovery_signature, device_signature, device_name}` : défi demandé pour la clé de récupération, puis les **deux** clés signent `"TekConnect recover v1\0" ‖ origin ‖ 0x00 ‖ challenge_id ‖ nonce ‖ clé de récupération ‖ nouvelle clé`. Effet : nouvelle clé de desktop, tous les appareils révoqués (sessions, clés enveloppées), associations et copies supprimées (elles étaient sous l'ancienne K), clé du compte remplacée (l'empreinte change ; amis et invitations restent). La clé de récupération ne se connecte jamais et ne fait rien d'autre.
+- **Kit de récupération** : obligatoire (B2, un compte sans `recovery_pubkey` répond 400 `recovery_required`). À la création, le client envoie `recovery_pubkey` (une seconde clé Ed25519, jamais écrite sur le disque, montrée une seule fois sous la forme `TKR1-…` : la graine en base32 et 2 octets de contrôle). Le serveur ne garde que la clé publique, enregistrée seulement à la création. `POST /v1/auth/recover {challenge_id, recovery_pubkey, new_pubkey, recovery_signature, device_signature, device_name}` : défi demandé pour la clé de récupération, puis les **deux** clés signent `"TekConnect recover v1\0" ‖ origin ‖ 0x00 ‖ challenge_id ‖ nonce ‖ clé de récupération ‖ nouvelle clé`. Effet : nouvelle clé de desktop, tous les appareils révoqués (sessions, clés enveloppées), associations et copies supprimées (elles étaient sous l'ancienne K), clé du compte remplacée (l'empreinte change ; amis et invitations restent), journal des appareils effacé (il partait de l'ancienne clé ; le nouveau desktop en commence un). La clé de récupération ne se connecte jamais et ne fait rien d'autre.
 - Empreinte publique : `SHA-256(clé publique)` en hexadécimal ; c'est elle que le client compare pour les codes de sécurité.
 - Connexion :
   1. `POST /v1/auth/challenge {pubkey}` → `{challenge_id, nonce, origin, expires_at}` (60 s, usage unique).
@@ -51,7 +52,7 @@ Publiques (limitées par IP) :
 
 Portée `full` (desktop) :
 - Compte : `GET /v1/me`, `PATCH /v1/me`, `DELETE /v1/account`, `POST /v1/auth/logout`
-- Appareils : `GET /v1/devices`, `DELETE /v1/devices/{id}`, `PATCH /v1/devices/{id} {presence_read}` (téléphone seulement), `PUT /v1/devices/{id}/wrapped-key`
+- Appareils : `GET /v1/devices`, `DELETE /v1/devices/{id}`, `PATCH /v1/devices/{id} {presence_read}` (téléphone seulement), `PUT /v1/devices/{id}/wrapped-key`, `POST /v1/devices/log` (une entrée signée par la clé du desktop appelant)
 - Amis : `GET /v1/friends`, `POST /v1/friends/requests`, `POST /v1/friends/requests/{id}/accept|decline`, `DELETE /v1/friends/{account}`
 - Blocages : `GET /v1/blocks`, `POST /v1/blocks`, `DELETE /v1/blocks/{account}`
 - Notifications : `GET /v1/notifications`, `POST /v1/notifications/read`, `DELETE /v1/notifications`
@@ -60,12 +61,14 @@ Portée `full` (desktop) :
 - Association : `POST /v1/pair {kind: mobile|desktop}`, `GET /v1/pair/{id}`, `POST /v1/pair/{id}/confirm`, `DELETE /v1/pair/{id}`
 - Synchro : `GET /v1/sync`, `PUT|GET|DELETE /v1/sync/{cat}`, `DELETE /v1/sync`
 
-Portée `sync_read` (téléphone) : `GET /v1/sync`, `GET /v1/sync/{cat}`, `GET /v1/sync/key`, `GET /v1/me`, `POST /v1/auth/logout`. `GET /v1/presence` seulement avec `presence_read` (403 `presence_not_allowed` sinon). Tout le reste répond 403.
+Portée `sync_read` (téléphone) : `GET /v1/sync`, `GET /v1/sync/{cat}`, `GET /v1/sync/key`, `GET /v1/devices/log`, `GET /v1/me`, `POST /v1/auth/logout`.
+
+Page du téléphone (publique, si `TEKCONNECT_SHELL_DIR` est défini) : `GET /m/`, `/m/pair` (la page), `/m/<fichier>` (seulement les fichiers listés dans `shell.json`, chacun vérifié par SHA-256 au démarrage : un fichier différent empêche le serveur de démarrer), `/m/shell.json`. En-têtes : CSP `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `no-cache` (les fichiers `assets/` empreintés : `immutable`), COOP et CORP `same-origin`, `Permissions-Policy` fermée. `GET /v1/presence` seulement avec `presence_read` (403 `presence_not_allowed` sinon). Tout le reste répond 403.
 
 ### Présence
 - Le client ouvre `/v1/ws`, s'authentifie (réponse `{"type":"ready","friends":[{account_id,status}]}`), puis envoie `{"type":"ping","status":"online|away|busy|invisible"}` toutes les **25 s**. Sans message pendant **60 s**, le serveur ferme et passe le compte hors ligne.
 - La présence n'est visible que des amis acceptés et non bloqués ; `invisible` apparaît hors ligne. Le serveur pousse `presence` et `notification` aux connexions ouvertes.
-- Reconnexion (client, phase B) : attente progressive 1 s → 60 s avec jitter complet ; hors ligne, les notifications attendent en base et sont relues à la reconnexion.
+- Client du desktop (`cloud/presence.rs`, B2) : une boucle tokio par compte, `wss://` (racines `webpki-roots`) sauf vers cet ordinateur, `hello` avec le jeton, `ping` toutes les 25 s ; reconnexion avec attente progressive à jitter complet (attente uniforme dans [0, min(60 s, 1 s·2ⁿ)], remise à zéro au `ready`) ; hors ligne, l'état dit « hors ligne, nouvel essai dans N s » et les notifications attendent en base ; un jeton refusé est renouvelé une fois par défi-réponse, un appareil révoqué arrête la boucle. La fenêtre reçoit `cloud-presence` et `cloud-notification` ; Réglages › Confidentialité affiche l'état.
 - **Présence sur le téléphone** : permission séparée `presence_read`, désactivée par défaut pour chaque téléphone (`devices.presence_read`), que seul le desktop active (`PATCH /v1/devices/{id}`), quand l'utilisateur active la catégorie « Présence de mes amis ». Le changement s'applique à la session en cours. Le téléphone ne peut pas se l'accorder.
 - Au plus 4 connexions WebSocket par compte, messages de 4 Kio au plus ; seule une session `full` ouvre la présence en temps réel (le téléphone lit `GET /v1/presence`). La session est revérifiée à chaque battement, et la déconnexion, la révocation ou la suppression du compte ferment le socket immédiatement.
 
@@ -111,14 +114,36 @@ Portée `sync_read` (téléphone) : `GET /v1/sync`, `GET /v1/sync/{cat}`, `GET /
 | Jetons, ids, nonces | 32 / 16 octets de `getrandom` | serveur |
 | Stockage des jetons et du secret de réclamation | SHA-256 (`sha2`) ; comparaison en temps constant (`subtle`) | serveur |
 | Données synchronisées | Blob `TKS1` ‖ nonce (12) ‖ AES-256-GCM sous K (32 o) ; AAD = `"tekboard-sync-v1\0" ‖ catégorie ‖ 0x00 ‖ version (u64 big-endian)` | desktop (`aes-gcm`) |
-| Clé d'enveloppe W (par appareil) | ECDH P-256 (clé éphémère du QR × clé de l'appareil), puis HKDF-SHA256 (sel = `pair_id`, info = `"tekboard-pair-v1" ‖ clé du QR ‖ clé de l'appareil`) → 32 o, gardée des deux côtés | desktop (`p256`, `hkdf`) / téléphone (WebCrypto, clé non extractible) |
-| Enveloppe de K | `TKW1` ‖ époque (u64 BE) ‖ nonce (12) ‖ AES-256-GCM_W(K), AAD = `"tekboard-wrap-v1" ‖ époque` ; l'époque croît à chaque rotation, une époque inférieure est refusée | desktop / téléphone |
+| Clé d'association W | ECDH P-256 (clé éphémère du QR × clé de réception de l'appareil), puis HKDF-SHA256 (sel = `pair_id`, info = `"tekboard-pair-v1"` ‖ clé du QR ‖ clé de l'appareil) → 32 o ; ne sert qu'à l'enveloppe TKP1, puis est oubliée (B2) | desktop (`p256`, `hkdf`) / téléphone (WebCrypto, non extractible) |
+| Enveloppe d'association (TKP1, 180 o) | `TKP1` ‖ époque (8) ‖ nonce (12) ‖ GCM_W(K) (48) ‖ nonce (12) ‖ GCM_W(empreinte du compte 32 ‖ clé Ed25519 du desktop qui associe 32 ‖ son id 16) (96) ; AAD `"tekboard-pair-key-v1\0" ‖ époque` et `"tekboard-pair-meta-v1\0" ‖ époque`. K est scellée seule pour que le téléphone la déballe directement en clé non extractible (`unwrapKey`). L'empreinte du compte vient d'ici, jamais du serveur (B2) | desktop / téléphone |
+| K après une rotation (TKW2, 249 o) | `TKW2` ‖ époque (8) ‖ id de l'appareil (16) ‖ clé éphémère P-256 (65) ‖ nonce (12) ‖ GCM(K) (48) ‖ signataire Ed25519 (32) ‖ signature (64). Clé = HKDF-SHA256(ECDH(éphémère, clé de réception de l'appareil), sel = id, info = `"tekboard-wrap-v2"` ‖ éphémère ‖ clé de réception) ; AAD = `"tekboard-wrap-v2\0"` ‖ époque ‖ id ; signature de `"tekboard-wrap-v2-sig\0"` ‖ tout ce qui précède. Acceptée seulement si le signataire est un desktop de confiance du journal, pour cet appareil, avec une époque plus haute | desktop / téléphone |
+| Journal des appareils | entrée signée Ed25519 : `"tekboard-devlog-v1\0"` ‖ seq (u64 BE) ‖ prev (32) ‖ op (1 : add, 2 : revoke, 3 : vouch) ‖ id (16) ‖ type (1 : desktop, 2 : mobile) ‖ clé de réception P-256 (65 ou zéros) ‖ clé Ed25519 (32 ou zéros) ‖ signataire (32) ; chaînage `SHA-256(message ‖ signature)` | serveur (forme) / desktop / téléphone (confiance) |
 | Preuve de l'offre | HMAC-SHA256 avec le secret du QR (`hmac`), vérifiée en temps constant | téléphone → desktop |
 | Code d'association | 4 premiers octets de `SHA-256(clé du QR ‖ clé de l'appareil)`, en entier big-endian, modulo 10⁶, sur 6 chiffres | desktop + téléphone |
 | Lien d'invitation | fragment = 16 premiers octets de `SHA-256(clé de l'invitant)` en base32 minuscule sans remplissage (26 caractères) ; code de sécurité = 4 groupes de 4 chiffres (chaque groupe : 4 octets de l'empreinte, modulo 10⁴) | desktop |
 | Kit de récupération | graine Ed25519 (32 o) ‖ 2 octets de `SHA-256("tekboard-recovery-v1" ‖ graine)`, en base32 majuscule, préfixe `TKR1`, groupes de 4 | desktop |
 
 Pas de crypto maison : uniquement des crates éprouvés (RustCrypto, dalek) et WebCrypto.
+
+## Journal des appareils (trousseau partagé, B2)
+
+Décision du 29/11 : chaque appareil est inscrit par le desktop qui l'a associé, les desktops liés se signent mutuellement, et une rotation envoie K à **tous** les appareils dont la chaîne remonte au compte.
+
+- **Le journal** (`device_log`, migration 3) est en ajout seul : `POST /v1/devices/log` exige la signature de la clé du desktop appelant, le numéro suivant et le hachage de l'entrée précédente (409 sinon) ; un déclencheur SQLite refuse toute modification ; aucune route ne supprime. Il part avec le compte (cascade) et une récupération le remet à zéro.
+- **Entrées** : `add` (l'appareil, son type, sa clé de réception P-256, et pour un desktop sa clé Ed25519), `revoke`, `vouch` (le desktop lié contre-signe celui qui l'a ajouté).
+- **Confiance**, recalculée par chaque client (`cloud/devlog.rs`, `mobile/src/crypto.ts`, mêmes règles) : l'entrée 0 doit être la clé du compte qui s'ajoute elle-même, et SHA-256 de cette clé doit être l'empreinte que le client connaît hors du serveur (sa propre clé pour le premier desktop, l'enveloppe d'association pour les autres). Ensuite une entrée ne compte que si elle est signée par un signataire actif ; un desktop ajouté devient signataire une fois qu'il a contre-signé (`vouch`) le desktop qui l'a ajouté (preuve qu'il tient sa clé) ; une révocation retire l'appareil et son pouvoir de signer pour la suite, ce qu'il a signé avant reste. Une entrée qui ne remonte pas à la racine est ignorée et listée ; une chaîne rompue, une autre racine ou un journal plus court ou réécrit que la dernière tête vue (`log_head`) est refusé en bloc.
+- **Rotation** (`revoke`) : le desktop inscrit la révocation, puis enveloppe une nouvelle K (TKW2, signée) pour chaque appareil de la liste du serveur qui a une entrée de confiance active, avec la clé de réception de cette entrée (jamais une clé fournie par le serveur). Un appareil de la liste sans entrée valide est ignoré et affiché (« Appareils ignorés ») : un serveur qui injecte un appareil ne reçoit jamais K (testé de bout en bout).
+- **Réception** : un desktop lié (`refresh_key`, avant chaque synchro) et le téléphone (`refreshKey`, à chaque ouverture) n'acceptent un TKW2 que s'il est signé par un signataire de leur vue du journal, pour leur id, avec une époque plus haute. Le premier desktop garde sa propre clé de réception (`enc_key`, 0600) pour recevoir K quand un autre desktop la change.
+- **Limites** : deux desktops qui font tourner K au même moment produisent deux K de même époque (le dernier écrit gagne, l'autre se resynchronise à la synchro suivante) ; les comptes de la phase B1 sans journal n'ont pas d'entrées pour leurs anciens appareils (à réassocier).
+
+## Page du téléphone (`mobile/`, B2)
+
+- Preact + Vite, 56 Ko de JS (20 Ko compressé), aucune autre dépendance d'exécution ; police Archivo (OFL) pour les titres, polices système ailleurs. Onglets Aujourd'hui, Agenda (jour, semaine), Projets, Organisation, et TekConnect seulement si la catégorie présence est active et que ce téléphone a `presence_read`. Bandeau de fraîcheur depuis l'horloge du desktop (`generatedAt` dans la copie chiffrée) ; clair, sombre ou automatique ; français et anglais.
+- **Association** : le fragment du QR est lu une fois puis retiré de l'adresse et de l'historique ; clé ECDH P-256 générée non extractible ; MAC, code à 6 chiffres, réclamation toutes les 2 s pendant 5 min ; W dérivée non extractible ; K déballée non extractible ; l'empreinte du compte de l'enveloppe doit être celle que `GET /v1/me` annonce, sinon refus.
+- **Lecture** : liste, refus d'une version inférieure à la dernière vue, déchiffrement (AAD catégorie et version), forme du DTO vérifiée (`schema` 1). Rien n'est écrit en clair : IndexedDB garde les clés non extractibles, le jeton, les versions et les dernières copies **encore chiffrées** (lecture hors ligne).
+- **Coquille** : le build écrit `shell.json` (SHA-256 de chaque fichier et une empreinte globale sur la liste triée) et `mobile/shell.lock.json`, versionné et inclus dans le desktop (`Status.shell`). Le build est reproductible (deux builds, même empreinte). « Tester la page servie » télécharge `/m/shell.json` et chaque fichier et compare. Le service worker ne met en cache que ces fichiers (jamais `/v1/`), sous un nom dérivé de l'empreinte.
+- **CSP** : en-tête du serveur et `<meta>` du build ; ni script en ligne ni `eval` (vérifié dans le JS construit) ; les données de démonstration (`src/dev/demo.ts`, `?demo=1`) n'existent qu'en `vite` dev.
+- **Tests** : `mobile/src/crypto.test.ts` ouvre les vecteurs produits par le code Rust (`src-tauri/src/cloud/vectors.rs` → `mobile/src/vectors.json`, que le test Rust compare à ce qu'il calcule) : même MAC, même code, même W, même K, même journal de confiance, refus du TKW2 d'un signataire inconnu ; `data.test.ts` pour les écrans et la couverture anglaise.
 
 ## Métadonnées visibles du serveur
 
@@ -130,10 +155,8 @@ Pas de crypto maison : uniquement des crates éprouvés (RustCrypto, dalek) et W
 ## Limites de l'alpha
 
 - Perdre la clé du desktop **et** le kit de récupération (sans autre desktop lié), c'est perdre le compte.
-- Après une révocation, la nouvelle K n'est renvoyée qu'aux appareils associés **depuis ce desktop** (lui seul connaît leur W) ; les autres sont listés « à associer de nouveau ».
-- Un desktop lié lit l'empreinte du compte sur le serveur à la liaison (confiance au premier usage) ; le premier desktop la calcule depuis sa propre clé.
+- Après une révocation, la nouvelle K va à tous les appareils dont la chaîne remonte au compte ; un appareil associé pendant la phase B1, sans entrée dans le journal, est ignoré (à réassocier).
 - Le retour en arrière est refusé par catégorie (version dans l'AAD, dernière version vue), mais un serveur peut toujours **retenir** une copie (servir la dernière qu'il a, sans la nouvelle).
-- Pas encore de client WebSocket de présence sur le desktop (B2) : la présence se lit par `GET /v1/presence`.
 - Une PWA servie par un serveur compromis peut voler K (voir le modèle de menaces).
 - SQLite sur un seul nœud ; pas de haute disponibilité.
 - La jonction réelle à un espace ou un projet HUB invité passe encore par Connect (LAN) ; un relais Internet n'est pas prévu dans ce lot.
@@ -146,18 +169,19 @@ Feature cargo `cloud`, absente des builds normaux (`default = []`, toutes ses cr
 - `cloud/client.rs` : le seul client HTTP (ureq) ; garde d'abord, aucune redirection suivie, `https` exigé sauf sur cet ordinateur, jeton seulement dans `Authorization`, erreurs sans URL. Un blob binaire n'est accepté que sous la forme `Sealed`, construite après le passage du garde.
 - `cloud/crypto.rs` : formats ci-dessus (RustCrypto `aes-gcm`, `p256`, `hkdf`, `hmac`, `sha2` ; `ed25519-dalek`), aléa système refusé s'il est nul, K effacée de la mémoire (`zeroize`).
 - `cloud/dto.rs` : DTO mobiles en liste blanche (`*_FIELDS`, testés objet par objet) : agenda (d'hier à +31 j, titre, jour, horaires, module, salle, drapeaux), projets (école : titre, module, rendu, état ; HUB : titre, maturité), tâches (titre, priorité, échéance, état, projet opaque), stats (4 nombres), présence (id et nom des amis). Jamais de chemin, de note, d'id MY, de lien ni de couleur ; les projets sont désignés par un hachage de leur clé locale.
-- `cloud/store.rs` : `<données>/cloud/` en 0700 ; `state.json` (préférences, toutes désactivées par défaut, versions monotones, dates, appareils associés d'ici) et `secrets.json` (0600, comme `ai::secrets` : clé d'appareil TekConnect, distincte de Connect ; jeton ; K ; W de chaque appareil).
-- `cloud/service.rs` : création du compte et kit, récupération, synchro (version = max(locale, serveur) + 1, nouvel essai sur 409), relecture avec refus du retour en arrière, désactivation avec suppression vérifiée (un `GET` suivant doit répondre 404), association (QR, MAC, code, confirmation, W gardée), liaison d'un deuxième desktop, révocation avec rotation de K et nouvel envoi, invitations (création avec le préfixe d'empreinte, ouverture vérifiée, acceptation), sortie et suppression du compte. Reconnexion automatique par défi quand la session a expiré.
+- `cloud/store.rs` : `<données>/cloud/` en 0700 ; `state.json` (préférences, toutes désactivées par défaut, versions monotones, dates, appareils associés d'ici, dernière tête du journal des appareils, appareils ignorés) et `secrets.json` (0600, comme `ai::secrets` : clé d'appareil TekConnect, distincte de Connect ; jeton ; K ; la clé de réception P-256 de ce desktop).
+- `cloud/service.rs` : création du compte et kit, récupération, synchro (version = max(locale, serveur) + 1, nouvel essai sur 409), relecture avec refus du retour en arrière, désactivation avec suppression vérifiée (un `GET` suivant doit répondre 404), association (QR, MAC, code, enveloppe TKP1 avec l'empreinte, inscription au journal), liaison d'un deuxième desktop, journal des appareils (racine, contre-signature, entrées en attente), révocation avec rotation de K pour toute chaîne valide (TKW2) et nouvel envoi, test de la page servie, invitations (création avec le préfixe d'empreinte, ouverture vérifiée, acceptation), sortie et suppression du compte. Reconnexion automatique par défi quand la session a expiré.
 - `cloud/invite.rs` : liens `https://<domaine>/i/<id>#<préfixe>`, `tekboard://invite/<id>[#<préfixe>]` et `…/m/pair#…` ; `check_inviter` recalcule l'empreinte depuis la clé reçue (jamais le champ du serveur) et refuse un préfixe différent.
-- `commands_cloud.rs` : 21 commandes minces, synchro de fond toutes les 15 min seulement si une catégorie est active, lien profond `tekboard://invite/…` (`tauri-plugin-deep-link`, enregistré pour l'utilisateur ; `tauri.cloud.conf.json` le déclare pour un bundle `--config`).
+- `cloud/devlog.rs` : format et vérification du journal des appareils, plan de rotation. `cloud/presence.rs` : client WebSocket de présence. `cloud/vectors.rs` (test) : vecteurs croisés pour la page du téléphone.
+- `commands_cloud.rs` : 23 commandes minces (dont `cloud_presence`, `cloud_shell_check`), synchro de fond toutes les 15 min seulement si une catégorie est active, lien profond `tekboard://invite/…` (`tauri-plugin-deep-link`, enregistré pour l'utilisateur ; `tauri.cloud.conf.json` le déclare pour un bundle `--config`).
 - Interface : Réglages › Confidentialité (`PrivacyPanel.tsx`) en trois blocs : Local (ce qui ne part jamais), TekConnect (ce qui part et pourquoi, compte, code de sécurité, kit, invitations, sortie, suppression), Mobile (catégories avec ce qu'elles envoient et n'envoient jamais, dernière synchro, champs masqués, appareils, révocation, empreinte de la page web du téléphone, suppression des copies). Carte d'invitation (`features/cloud/InviteCard.tsx`), association et liaison (`PairDialog.tsx`), kit et récupération (`AccountDialogs.tsx`). Faux backend : `src/dev/cloudFixture.ts`.
 - Test de bout en bout : `cloud/e2e.rs` (ignoré par défaut) contre le binaire `server/` sur 127.0.0.1.
 
-## Phase B (reste à faire : B2)
+## Reste à faire avant un vrai déploiement
 
-- **PWA `mobile/`** (Vite + Preact, lecture seule) : Aujourd'hui, Agenda (jour, semaine), Projets, Organisation, TekConnect minimal (présence avec `presence_read`) ; bandeau de fraîcheur ; manifest, icônes, clair et sombre, CSP stricte, scripts sans `eval` ; service worker limité à la coquille. Côté crypto, reproduire en WebCrypto les formats du tableau ci-dessus (clé ECDH non extractible, W gardée non extractible dans IndexedDB, refus des versions et époques inférieures). Le serveur devra servir `/m/` avec sa propre CSP, et le desktop afficher la version et le SHA-256 de la coquille (`Status.shell`, `None` aujourd'hui).
-- **Client WebSocket de présence** sur le desktop (battement 25 s, reconnexion 1 s → 60 s avec jitter complet) et affichage dans Connect.
-- **`deploy/`** : Docker Compose, Caddy (TLS automatique, `tls internal` en local), réseau interne, image non-root, système de fichiers en lecture seule, `cap_drop: ALL`, sauvegardes `age` avec rotation, healthcheck, `.env.example` seulement (ajouter `!.env.example` au `.gitignore` racine), `DEPLOY.md` (rétention, suppression).
-- **Tests de bout en bout** avec `docker compose up` en local (le test `cloud::e2e` tourne déjà contre le binaire), puis relecture finale `security-review`.
+- Lancer réellement `deploy/` (jamais fait ici) et tester le WebSocket à travers Caddy, les sauvegardes et une restauration.
+- Tester l'association et la page sur de vrais téléphones (iOS Safari, Android Chrome), et la page installée sur l'écran d'accueil.
+- Affichage de la présence dans Connect (le client tourne, Réglages montre son état et le nombre d'amis en ligne).
+- Une application installée (ou une extension de vérification) pour sortir du risque « serveur qui sert une page piégée ».
 
 Interfaces : l'API ci-dessus est stable pour l'alpha ; `server/src/api.rs` regroupe les types de requête et de réponse, recopiés dans `src-tauri/src/cloud/service.rs`.
