@@ -3825,4 +3825,12 @@ export const en: Record<string, string> = {
   "{n} : plus tard": "{n}: later",
   "Tu n'es dans aucun espace.": "You are not in any space.",
   "Concentration": "Focus",
+  "il y a {n} min": "{n} min ago",
+  "il y a {n} h": "{n} h ago",
+  "hier": "yesterday",
+  "il y a {n} jours": "{n} days ago",
+  "il y a {n} mois": "{n} months ago",
+  "il y a {n} an": "{n} year ago",
+  "il y a {n} ans": "{n} years ago",
+  "Palette de commandes": "Command palette",
 };

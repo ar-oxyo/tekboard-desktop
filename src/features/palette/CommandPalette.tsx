@@ -6,6 +6,7 @@ import { CalendarCheck, Code2, GitBranch, SquareTerminal, Inbox, Lightbulb, PenL
 import { useEffect, useState, type ReactNode } from "react";
 import { isDevPage, sectionKey, SECTIONS } from "../../app/sections";
 import { PAGE_ICON } from "../../app/pageIcons";
+import { openPage } from "../../app/lazyPages";
 import { startFocus } from "../planning/Focus";
 import { suggestPlan } from "../artix/suggest";
 import { Badge } from "../../components/ui";
@@ -65,7 +66,7 @@ export function CommandPalette() {
     setOpen(false);
     fn();
   };
-  const go = (page: Page) => run(() => setPage(page));
+  const go = (page: Page) => run(() => openPage(page));
   const tool = (id: ToolId, path: string) => {
     const ui = useUi.getState();
     if (id === "testing") ui.openTesting(path);
@@ -82,8 +83,8 @@ export function CommandPalette() {
           aria-describedby={undefined}
           className="glass anim-pop fixed top-[18vh] left-1/2 z-50 w-[600px] max-w-[92vw] origin-top -translate-x-1/2 overflow-hidden border border-ink/10 focus:outline-none"
         >
-          <Dialog.Title className="sr-only">Palette de commandes</Dialog.Title>
-          <Command loop label="Palette de commandes">
+          <Dialog.Title className="sr-only">{t("Palette de commandes")}</Dialog.Title>
+          <Command loop label={t("Palette de commandes")}>
             <Command.Input autoFocus value={search} onValueChange={setSearch} aria-label={t("Rechercher un projet, un sujet, une action, ou demander à Artix")} placeholder={t("Rechercher, ou demander à Artix…")} className="h-12 w-full border-b border-ink/6 bg-transparent px-4 text-sm text-fg placeholder:text-faint focus:outline-none" />
             <Command.List className="max-h-[380px] overflow-y-auto p-1.5">
               {/* Empty search: the projects opened last, first. */}

@@ -58,7 +58,7 @@ import { runMySync } from "../features/myepitech/useMySync";
 import { applyLang, t } from "../lib/i18n";
 import { hideSplash } from "../lib/splash";
 import { OnboardingFlow } from "../features/onboarding/OnboardingFlow";
-import { lazyPage } from "./lazyPages";
+import { lazyPage, openPage } from "./lazyPages";
 
 // Heavy screens load the first time they are opened (or hovered in the sidebar): see lazyPages.tsx.
 // TekSpace in particular: nothing of it runs or draws before.
@@ -332,7 +332,7 @@ export function App() {
         const section = sectionForKey(key);
         if (!section) return;
         e.preventDefault();
-        setPage(entryOf(section));
+        openPage(entryOf(section));
       }
     };
     window.addEventListener("keydown", onKey);

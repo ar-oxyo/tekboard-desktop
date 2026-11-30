@@ -246,6 +246,7 @@ export function SectionTabs() {
           aria-selected={p.page === page}
           onClick={() => setPage(p.page)}
           onPointerEnter={() => preloadPages([p.page])}
+          onFocus={() => preloadPages([p.page])}
           className={cn("h-7 rounded-(--btn-radius) px-2.5 text-sm transition-colors duration-(--dur-fast)", p.page === page ? "bg-ink/7 font-medium text-fg" : "text-muted hover:bg-ink/4 hover:text-fg")}
         >
           {p.label}

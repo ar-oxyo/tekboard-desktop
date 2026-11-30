@@ -1,5 +1,5 @@
 import { lazy, type ComponentType } from "react";
-import type { Page } from "../lib/store";
+import { useUi, type Page } from "../lib/store";
 
 // Heavy screens (code editor, canvas, TekSpace, HUB) load the first time they are opened.
 // The sidebar starts the download on hover. Once a module is there, its page renders it directly:
@@ -35,4 +35,23 @@ export function lazyPage(p: LazyPage): ComponentType {
 /** Starts loading the screens of `pages` that load lazily; a failure surfaces on the real open. */
 export function preloadPages(pages: Page[]) {
   for (const p of pages) if (p in LOADERS && !ready.has(p as LazyPage)) void load(p as LazyPage).catch(() => undefined);
+}
+
+/**
+ * Opens `p` from the keyboard (shortcut, palette), where no hover has preloaded it: a lazy page
+ * not loaded yet is fetched first, for at most `wait` ms, then shown directly instead of behind
+ * React's ~300 ms fallback. Nothing happens if another page was opened in the meantime.
+ */
+export function openPage(p: Page, wait = 250) {
+  const { setPage } = useUi.getState();
+  if (!(p in LOADERS) || ready.has(p as LazyPage)) return setPage(p);
+  const from = useUi.getState().page;
+  let done = false;
+  const go = () => {
+    if (done) return;
+    done = true;
+    if (useUi.getState().page === from) setPage(p);
+  };
+  void load(p as LazyPage).then(go, go);
+  window.setTimeout(go, wait);
 }
