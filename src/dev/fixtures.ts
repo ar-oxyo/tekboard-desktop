@@ -225,7 +225,13 @@ const analytics = {
   lastCommit: new Date((now - 3 * H) * 1000).toISOString(),
   byHour: [0, 0, 0, 0, 0, 0, 0, 1, 3, 9, 14, 18, 8, 6, 19, 24, 21, 17, 12, 9, 15, 22, 13, 4],
   byWeekday: [62, 71, 58, 66, 49, 23, 22],
-  monthly: [0, 1, 2, 3, 4, 5].map((m) => ({ date: day(-30 * (5 - m)).slice(0, 7) + "-01", count: [31, 48, 66, 72, 81, 53][m] })),
+  // Six calendar months ending with this one (30-day steps could land twice in one month).
+  monthly: [0, 1, 2, 3, 4, 5].map((m) => {
+    const d = new Date();
+    d.setDate(1);
+    d.setMonth(d.getMonth() - (5 - m));
+    return { date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`, count: [31, 48, 66, 72, 81, 53][m] };
+  }),
   repos: repos.slice(0, 5).map((r, i) => ({ path: r.path, name: r.name, mine: [96, 71, 64, 12, 108][i], others: [14, 0, 22, 0, 31][i], contributors: [{ name: "Camille Martin", commits: [96, 71, 64, 12, 108][i], me: true }], first: day(-90 + i * 9), last: day(-i) })),
   languages: [{ name: "C", files: 214, lines: 18420 }, { name: "Makefile", files: 12, lines: 610 }, { name: "Python", files: 9, lines: 980 }, { name: "Shell", files: 5, lines: 140 }],
   soloRepos: 3,
