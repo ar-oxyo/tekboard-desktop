@@ -3,6 +3,7 @@
 # configuration, construit l'image, démarre et contrôle. Relançable sans rien écraser.
 # Il ne touche jamais au pare-feu, à SSH, ni aux autres services ou conteneurs, et
 # n'installe aucune dépendance : il affiche la commande à lancer toi-même.
+# shellcheck disable=SC1091,SC2034
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
