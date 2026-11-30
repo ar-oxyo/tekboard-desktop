@@ -19,7 +19,9 @@ const EVENTS = ["my-write-events"] as const;
 
 /** The backend's write status, or nothing in a normal build (the command does not exist there). */
 export function useMyWrite() {
-  return useQuery({ queryKey: MY_WRITE_STATUS, queryFn: api.myWriteStatus, retry: false, staleTime: 0, refetchInterval: 5000 });
+  // Polled (a changed MY session disarms the real send) only once the command answered: in a
+  // build without the feature it fails once and is not called again.
+  return useQuery({ queryKey: MY_WRITE_STATUS, queryFn: api.myWriteStatus, retry: false, staleTime: 0, refetchInterval: (q) => (q.state.data ? 5000 : false) });
 }
 
 export function MyWritePanel() {

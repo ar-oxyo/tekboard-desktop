@@ -159,6 +159,10 @@ impl Ctx<'_> {
 
 impl Transport for Http {
     fn send(&self, token: &Token, req: &Request) -> Response {
+        // Tests never reach the network, whatever a test does by mistake: no read, no write.
+        if cfg!(test) {
+            return Response { status: 0, body: "network disabled in tests".into() };
+        }
         let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(20))).user_agent(USER_AGENT).max_redirects(0).build().into();
         let url = format!("{}{}", crate::myepitech::API, req.route);
         let auth = format!("Bearer {}", token.expose());
@@ -245,20 +249,27 @@ fn instant(iso: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.timestamp())
 }
 
+/// Longest title or module code kept from the site (cut, never trusted to be short).
+const MAX_TEXT: usize = 200;
+const MAX_CODE: usize = 40;
+
 fn event_of(v: &Value) -> Option<EventInfo> {
     let id = v["id"].as_i64().filter(|i| *i > 0)?;
     let start = v["startDate"].as_str()?.to_string();
     instant(&start)?;
-    let text = |k: &str| v[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let registrations = v["registrationsCount"].as_i64();
+    let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let text = |k: &str| v[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| cut(s, MAX_TEXT));
+    // An end that is not a date is no end (the overlap check reads it).
+    let end = v["endDate"].as_str().filter(|s| instant(s).is_some()).map(str::to_string);
+    let registrations = v["registrationsCount"].as_i64().filter(|n| *n >= 0);
     let capacity = v["maxCapacity"].as_i64().or_else(|| v["maxRegistrations"].as_i64()).filter(|c| *c > 0);
     let seats_left = registrations.zip(capacity).map(|(r, c)| (c - r).max(0));
     Some(EventInfo {
         id,
         title: text("fullTitle").or_else(|| text("title")).or_else(|| text("activityName")).unwrap_or_else(|| format!("#{id}")),
-        module: text("unitCode"),
+        module: text("unitCode").map(|m| cut(&m, MAX_CODE)),
         start,
-        end: text("endDate"),
+        end,
         registrations,
         capacity,
         seats_left,
@@ -439,18 +450,37 @@ pub struct Preview {
     pub overlaps: Vec<String>,
 }
 
+/// 128 random bits from the system. Fails closed: no nonce, no preview (never a weak one).
 fn nonce() -> Result<String> {
-    use std::io::Read;
     let mut b = [0u8; 16];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| AppError::new("my_write_random", format!("Aléa système indisponible : {e}")))?;
+    #[cfg(unix)]
+    let got = {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| e.to_string())
+    };
+    #[cfg(windows)]
+    let got = getrandom::fill(&mut b).map_err(|e| e.to_string());
+    got.map_err(|e| AppError::new("my_write_random", format!("Aléa système indisponible : {e}")))?;
+    if b.iter().all(|x| *x == 0) {
+        return Err(AppError::new("my_write_random", "Aléa système indisponible."));
+    }
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
-/// `null` → not registered, an object → registered, anything else → unknown.
-fn registered_from(body: &str) -> Option<bool> {
+/// What `GET …/registrations/me` says for `event_id`: `null` → not registered, the registration
+/// (a positive numeric `id`, and the same `eventId` when it gives one) → registered. Anything else,
+/// including a registration for another session, is unknown: never taken as a confirmation.
+fn registered_from(body: &str, event_id: i64) -> Option<bool> {
     match serde_json::from_str::<Value>(body).ok()? {
         Value::Null => Some(false),
-        Value::Object(m) if m.contains_key("id") => Some(true),
+        Value::Object(m) => {
+            let id_ok = m.get("id").and_then(Value::as_i64).is_some_and(|i| i > 0);
+            let event_ok = match m.get("eventId") {
+                None | Some(Value::Null) => true,
+                Some(e) => e.as_i64() == Some(event_id),
+            };
+            (id_ok && event_ok).then_some(true)
+        }
         _ => None,
     }
 }
@@ -486,7 +516,7 @@ pub fn prepare(state: &WriteState, ctx: &Ctx, action: Action, event_id: i64) -> 
         if r.status == 401 {
             return Err(AppError::new("my_unauthorized", "MY Epitech refuse la session : reconnecte-toi, puis réessaie."));
         }
-        let now_state = (r.status == 200).then(|| registered_from(&r.body)).flatten();
+        let now_state = (r.status == 200).then(|| registered_from(&r.body, event_id)).flatten();
         (now_state.or(event.registered), if now_state.is_some() { "site" } else if event.registered.is_some() { "sync" } else { "unknown" })
     };
     match (action, registered, source) {
@@ -563,11 +593,12 @@ pub struct Outcome {
     pub confirmed: bool,
 }
 
-fn server_message(body: &str) -> Option<String> {
+/// The server's message, redacted whole first and only then cut: a cut never leaves half a token.
+fn server_message(body: &str, token: Option<&Token>) -> Option<String> {
     let v: Value = serde_json::from_str(body).ok()?;
     let m = &v["message"];
     let text = m.as_str().map(str::to_string).or_else(|| m.as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")))?;
-    Some(text.chars().take(200).collect())
+    Some(redact(&text, token).chars().take(200).collect())
 }
 
 /// HTTP answer of a write → what the UI says. Messages are the ones the site translates.
@@ -575,7 +606,7 @@ pub fn map_error(status: u16, body: &str, token: Option<&Token>) -> Option<Write
     if (200..300).contains(&status) {
         return None;
     }
-    let message = server_message(body).map(|m| redact(&m, token));
+    let message = server_message(body, token);
     let low = message.as_deref().unwrap_or("").to_lowercase();
     let has = |s: &str| low.contains(s);
     let kind = match status {
@@ -640,7 +671,7 @@ pub fn commit(state: &WriteState, ctx: &Ctx, nonce: &str) -> Result<Outcome> {
         ctx.transport.pause();
         let back = ctx.transport.send(token, &Request::read_back(pending.event_id));
         if back.status == 200 {
-            out.registered = registered_from(&back.body);
+            out.registered = registered_from(&back.body, pending.event_id);
             out.checked_at = out.registered.map(|_| ctx.now);
         }
     }
@@ -912,5 +943,63 @@ mod tests {
         for (file, src) in [("ai/tools.rs", include_str!("ai/tools.rs")), ("ai/agent_tools.rs", include_str!("ai/agent_tools.rs")), ("ai/mcp.rs", include_str!("ai/mcp.rs")), ("ai/ipc.rs", include_str!("ai/ipc.rs")), ("ai/toolloop.rs", include_str!("ai/toolloop.rs"))] {
             assert!(!src.contains("mywrite") && !src.contains("my_write"), "{file} reaches the write module");
         }
+    }
+
+    #[test]
+    fn only_a_registration_for_this_very_session_counts_as_registered() {
+        assert_eq!(registered_from("null", 501), Some(false));
+        assert_eq!(registered_from(r#"{"id":9,"eventId":501}"#, 501), Some(true));
+        assert_eq!(registered_from(r#"{"id":9}"#, 501), Some(true));
+        for odd in [r#"{"id":9,"eventId":777}"#, r#"{"id":"9","eventId":501}"#, r#"{"id":0}"#, r#"{"eventId":501}"#, r#"{}"#, "[]", "true", "<html>", ""] {
+            assert_eq!(registered_from(odd, 501), None, "{odd}");
+        }
+        // A read-back about another session never confirms the write.
+        let conn = setup();
+        let (w, t, token) = (WriteState::default(), Mock::default(), Token::new(FAKE));
+        arm(&conn.lock().unwrap(), &w, Some(&token), true).unwrap();
+        t.answer("GET", 200, "null");
+        let c = ctx(&conn, Some(&token), NOW, &t);
+        let p = prepare(&w, &c, Action::Register, 501).unwrap();
+        t.answer("POST", 201, r#"{"id":9,"eventId":501}"#);
+        t.answer("GET", 200, r#"{"id":4,"eventId":12}"#);
+        let o = commit(&w, &c, &p.nonce).unwrap();
+        assert!(o.sent && !o.confirmed && o.registered.is_none() && o.checked_at.is_none());
+    }
+
+    #[test]
+    fn what_the_site_sends_is_bounded_before_it_is_shown() {
+        let long = "x".repeat(5000);
+        let v = serde_json::json!({"id": 7, "fullTitle": long, "unitCode": long, "startDate": iso(NOW + 3600), "endDate": "soon", "registrationsCount": -4, "maxCapacity": 10});
+        let e = event_of(&v).unwrap();
+        assert_eq!((e.title.chars().count(), e.module.as_ref().map(|m| m.chars().count())), (MAX_TEXT, Some(MAX_CODE)));
+        assert_eq!((e.end, e.registrations, e.seats_left), (None, None, None), "an end that is no date and a negative count are dropped");
+        assert!(event_of(&serde_json::json!({"id": 7, "startDate": "tomorrow"})).is_none());
+        assert!(event_of(&serde_json::json!({"id": -7, "startDate": iso(NOW)})).is_none());
+    }
+
+    #[test]
+    fn a_long_server_message_is_redacted_before_it_is_cut() {
+        // The token straddles the 200-character cut: no piece of it may survive.
+        let body = serde_json::json!({ "message": format!("{}{FAKE}", "x".repeat(190)) }).to_string();
+        for token in [None, Some(Token::new(FAKE))] {
+            let m = map_error(400, &body, token.as_ref()).unwrap().server_message.unwrap();
+            assert!(m.chars().count() <= 200 && !m.contains("eyJ") && !m.contains("ZmFrZS"), "{m}");
+        }
+    }
+
+    #[test]
+    fn the_real_transport_reaches_no_network_in_tests() {
+        let token = Token::new(FAKE);
+        for req in [Request::write(Action::Register, 501), Request::write(Action::Unregister, 501), Request::read_back(501)] {
+            let r = Http.send(&token, &req);
+            assert_eq!(r.status, 0, "{req:?}");
+        }
+    }
+
+    #[test]
+    fn a_nonce_is_128_random_bits_and_never_repeats() {
+        let a = nonce().unwrap();
+        let b = nonce().unwrap();
+        assert!(a.len() == 32 && a.chars().all(|c| c.is_ascii_hexdigit()) && a != b);
     }
 }
