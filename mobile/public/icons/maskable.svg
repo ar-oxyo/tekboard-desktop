@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Full bleed for Android's masks: the mark sits inside the 80% safe zone -->
+  <rect width="512" height="512" fill="#f3efe6"/>
+  <g transform="translate(256 256) scale(0.72) translate(-256 -256)">
+    <circle cx="256" cy="256" r="150" fill="none" stroke="#ddd6c7" stroke-width="38"/>
+    <circle cx="256" cy="256" r="150" fill="none" stroke="#006bab" stroke-width="38" stroke-linecap="round" stroke-dasharray="700 243" transform="rotate(-90 256 256)"/>
+    <path d="M190 204H322M256 204V324" fill="none" stroke="#1d1b19" stroke-width="52" stroke-linecap="round"/>
+  </g>
+</svg>
