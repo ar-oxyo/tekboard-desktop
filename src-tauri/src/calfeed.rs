@@ -31,6 +31,8 @@ pub const TIMEOUT_SECS: u64 = 20;
 const MAX_LINK: usize = 2048;
 const MAX_EVENTS: usize = 20_000;
 const MAX_INSTANCES: u16 = 2_000;
+/// Occurrences kept from one feed in all (a student's year is a few thousand).
+const MAX_OCCURRENCES: usize = 50_000;
 /// Zone of times written without one (floating), and of zones nobody can name.
 pub const DEFAULT_TZ: chrono_tz::Tz = chrono_tz::Europe::Paris;
 pub const CANCELLED: &str = "CANCELLED";
@@ -597,6 +599,10 @@ pub fn parse(text: &str, now: DateTime<Utc>) -> Result<Parsed> {
     let mut by_key: HashMap<(String, String), Occurrence> = HashMap::new();
     let (masters, mut overrides): (Vec<&Raw>, Vec<&Raw>) = raws.iter().partition(|r| r.recurrence_id.is_none());
     for r in masters {
+        if by_key.len() >= MAX_OCCURRENCES {
+            notes.push(format!("L'agenda compte plus de {MAX_OCCURRENCES} séances dans la fenêtre : la suite est ignorée."));
+            break;
+        }
         for (rid, at) in expand(r, from, to, &mut zones, &mut notes) {
             let o = r.occurrence(at, rid);
             let key = (o.uid.clone(), o.recurrence_id.clone());
