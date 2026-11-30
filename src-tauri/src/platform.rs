@@ -44,6 +44,17 @@ pub fn home_canonical() -> Option<PathBuf> {
     }
 }
 
+/// Whether `p` itself is a symbolic link (writing to it would land elsewhere).
+pub fn is_link(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Whether a canonical path lies in the home folder. False when the home folder is unknown
+/// (an empty home would contain every path).
+pub fn in_home(canonical: &Path) -> bool {
+    home_canonical().is_some_and(|h| !h.as_os_str().is_empty() && canonical.starts_with(h))
+}
+
 /// Whether `name` is a path (it has a separator) rather than a program to look up.
 /// Unix: `/` only, as before. Windows: `/` or `\`.
 pub fn is_path_like(name: &str) -> bool {
@@ -53,6 +64,16 @@ pub fn is_path_like(name: &str) -> bool {
 // ───────────────────────────── permissions ─────────────────────────────
 
 /// Sets the permission bits of `p` (Unix). Windows has no such bits: nothing is done.
+/// A path part Windows would not write as a plain file of that name: a device (`CON`, `NUL`,
+/// `COM1`…, with any extension), an alternate data stream (`a:b`), or a trailing dot or space
+/// (dropped by Windows, so two names could land on one file). Pure, so tested on any system.
+pub fn windows_unsafe_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+    device || part.contains(':') || part.ends_with('.') || part.ends_with(' ')
+}
+
 pub fn set_mode(p: &Path, mode: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -383,6 +404,30 @@ pub fn needs_linux(what: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn links_are_seen_and_only_the_home_folder_is_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (file, link) = (tmp.path().join("a.md"), tmp.path().join("b.md"));
+        std::fs::write(&file, "x").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(is_link(&link) && !is_link(&file) && !is_link(&tmp.path().join("absent.md")));
+        if let Some(home) = home_canonical().filter(|h| h.as_os_str().len() > 1) {
+            assert!(in_home(&home.join("x")));
+            assert!(!in_home(Path::new("/")), "the root is never inside the home folder");
+        }
+    }
+
+    #[test]
+    fn device_names_and_streams_are_not_plain_windows_files() {
+        for bad in ["CON", "nul.txt", "Com1.c", "LPT9", "a:b", "notes.", "notes ", "conout$"] {
+            assert!(windows_unsafe_name(bad), "{bad}");
+        }
+        for ok in ["console.c", "COM10", "main.c", "LPT", "nullable.h", ".gitignore"] {
+            assert!(!windows_unsafe_name(ok), "{ok}");
+        }
+    }
+
     use super::*;
 
     #[test]

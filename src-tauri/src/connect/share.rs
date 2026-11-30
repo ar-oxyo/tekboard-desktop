@@ -138,10 +138,9 @@ fn text_bundle(kind: &str, title: &str, name: &str, text: &str, meta: Value) -> 
 }
 
 pub fn build(state: &AppState, r: &Resource) -> Result<Built> {
-    let home = crate::platform::home_canonical().unwrap_or_default();
     let real = |p: &str| -> Result<PathBuf> {
         let c = std::fs::canonicalize(p).map_err(|_| AppError::new("not_found", format!("{p} n'existe plus")))?;
-        if !c.starts_with(&home) {
+        if !crate::platform::in_home(&c) {
             return Err(AppError::new("outside_home", "TekShare n'envoie que des fichiers de ton dossier personnel"));
         }
         Ok(c)
@@ -336,6 +335,8 @@ pub fn safe_rel(name: &str) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for c in p.components() {
         match c {
+            // On Windows a device name or a stream would not be the plain file it claims to be.
+            Component::Normal(s) if cfg!(windows) && crate::platform::windows_unsafe_name(&s.to_string_lossy()) => return None,
             Component::Normal(s) => out.push(s),
             _ => return None,
         }
