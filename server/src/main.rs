@@ -8,8 +8,30 @@ use tekconnect_server::db::{self, Db};
 use tekconnect_server::log::{Logger, StderrSink};
 use tekconnect_server::{purge, router, AppState};
 
+/// `tekconnect-server healthcheck`: the container's healthcheck (the image has no shell
+/// and no curl). Asks `/healthz` on the listening address, exits 0 on `200`.
+fn healthcheck() -> ! {
+    use std::io::{Read, Write};
+    let bind = std::env::var("TEKCONNECT_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
+    let port = bind.rsplit(':').next().unwrap_or("8787");
+    let ok = (|| -> std::io::Result<bool> {
+        let addr = format!("127.0.0.1:{port}").parse().map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
+        s.set_read_timeout(Some(Duration::from_secs(3)))?;
+        s.write_all(b"GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+        let mut buf = [0u8; 64];
+        let n = s.read(&mut buf)?;
+        Ok(buf[..n].starts_with(b"HTTP/1.0 200") || buf[..n].starts_with(b"HTTP/1.1 200"))
+    })()
+    .unwrap_or(false);
+    std::process::exit(if ok { 0 } else { 1 })
+}
+
 #[tokio::main]
 async fn main() {
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        healthcheck();
+    }
     let log = Logger::new(Arc::new(StderrSink));
     let cfg = match Config::from_env() {
         Ok(c) => c,
