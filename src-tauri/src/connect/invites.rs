@@ -95,6 +95,12 @@ pub fn cancel(conn: &Connection, to: &str, space: &str) -> Result<()> {
     Ok(())
 }
 
+/// Everything waiting for one contact (blocked or forgotten).
+pub fn drop_for(conn: &Connection, to: &str) -> Result<()> {
+    conn.execute("DELETE FROM space_invites WHERE to_fp = ?1", [to])?;
+    Ok(())
+}
+
 pub fn clear(conn: &Connection, space: &str) -> Result<()> {
     conn.execute("DELETE FROM space_invites WHERE space = ?1", [space])?;
     Ok(())
@@ -191,6 +197,10 @@ mod tests {
         clear(&conn, "s1").unwrap();
         assert!(pending(&conn, "s1", 150).unwrap().is_empty());
         assert!(due(&conn, &a, 140 + TTL).unwrap().is_empty(), "expired");
+        queue(&conn, &inv(&b, "s2"), 150).unwrap();
+        drop_for(&conn, &a).unwrap();
+        assert!(due(&conn, &a, 150).unwrap().is_empty(), "a blocked or forgotten contact keeps nothing waiting");
+        assert_eq!(due(&conn, &b, 150).unwrap().len(), 1);
         reset(&conn).unwrap();
         assert!(due(&conn, &a, 150).unwrap().is_empty());
     }

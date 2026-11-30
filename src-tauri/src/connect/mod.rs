@@ -844,6 +844,7 @@ impl Service {
     pub fn block(&self, fp: &str, blocked: bool) -> Result<()> {
         store::set_blocked(&lock(&self.db), fp, blocked, now())?;
         if blocked {
+            let _ = invites::drop_for(&lock(&self.db), fp);
             if let Some(p) = lock(&self.peers).remove(fp) {
                 let _ = p.tx.send(Message::Close(None));
             }
@@ -855,6 +856,7 @@ impl Service {
 
     pub fn forget(&self, fp: &str) -> Result<()> {
         store::forget(&lock(&self.db), fp)?;
+        let _ = invites::drop_for(&lock(&self.db), fp);
         if let Some(p) = lock(&self.peers).remove(fp) {
             let _ = p.tx.send(Message::Close(None));
         }
