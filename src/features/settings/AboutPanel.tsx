@@ -16,7 +16,7 @@ import { UpdatesCard } from "./UpdatesCard";
 const KIND: Record<string, string> = { appimage: "AppImage", deb: t("Paquet .deb"), nsis: t("Installateur Windows"), manual: t("Compilé à la main") };
 
 export function AboutPanel({ settings }: { settings: Settings }) {
-  const dev = useIsDev();
+  const devChannel = useIsDev();
   const info = useQuery({ queryKey: ["update-info"], queryFn: api.updateInfo, staleTime: Infinity });
   const [dev, setDev] = useDevMode();
   const toast = useUi((s) => s.toast);
@@ -47,7 +47,7 @@ export function AboutPanel({ settings }: { settings: Settings }) {
       <section className="flex items-center gap-5">
         <Logo className="size-16 shrink-0" />
         <div className="min-w-0">
-          <p className="display text-2xl font-medium">{dev ? "TekBoard Dev" : "TekBoard"}</p>
+          <p className="display text-2xl font-medium">{devChannel ? "TekBoard Dev" : "TekBoard"}</p>
           <button
             key={pulse}
             type="button"
