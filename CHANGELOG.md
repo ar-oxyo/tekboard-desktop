@@ -2,6 +2,48 @@
 
 Chaque version publiée a sa section ici ; la release GitHub reprend ce texte.
 
+## Non publié
+
+Ce qui arrivera avec la prochaine version. Rien n'est encore publié.
+
+**Planning et agenda**
+- **Agenda par abonnement** : colle le lien ICS de ton agenda (Student, et AER si tu l'utilises) ; salles, horaires déplacés et annulations arrivent dans le planning même quand la session MY Epitech a expiré. Ce qui a changé est signalé quelques jours, une séance annulée reste visible barrée. Le lien est traité comme un mot de passe.
+- Les **jalons de tes projets HUB** apparaissent dans le calendrier et sur Aujourd'hui ; un clic ouvre le projet. Ce ne sont jamais des heures occupées.
+
+**Projets**
+- **Statuts** choisis en un clic depuis Aujourd'hui et Projets : à commencer, en développement, en pause, review finale, terminé. « Terminé » reste personnel : il ne dit jamais qu'un projet est rendu ou validé.
+- **Avancement réel** : ton estimation, sinon tes tâches faites, sinon tes jalons atteints, sinon rien. Il n'est plus jamais déduit du temps passé ; temps prévu, temps travaillé et avancement sont affichés à part.
+- Les projets terminés quittent les cartes actives et se rangent dans un groupe « Terminés » en bas de Projets.
+
+**HUB**
+- HUB devient une **section** (Ctrl+3) ; les Réglages passent à Ctrl+,.
+- **Idées** : note une idée en un geste, ou envoie une capture de l'Inbox vers HUB. Une idée mûrit (brute, explorée, solide) et devient un projet, seule ou fusionnée avec d'autres.
+- **Constellation** : idées, projets, captures et compétences reliés sur une carte (ou en plan), avec des groupes ; Artix peut suggérer des liens, qui n'existent qu'une fois acceptés. Les noms ne se chevauchent plus.
+- **Espace projet** : couverture imprimée façon Riso, maturité en huit étapes libres, cartes « À préciser » une à la fois, ADN du projet, frise datée, jalons, tâches avec sous-tâches, priorités et dépendances, plusieurs tableaux blancs à partir de gabarits. « Structurer avec Artix » propose des champs que tu gardes ou laisses un par un.
+- **Pitch Studio** : pitch de 30 s compté en direct, pitch détaillé, répétition chronométrée avec prompteur, critique d'Artix, dossier exporté en Markdown ou PDF, et lien vers ta fiche de l'intranet Innovation avec la liste de ce qu'elle demande.
+- Les projets HUB forment un **portfolio** de couvertures, avec une étagère pour les projets terminés.
+
+**Stats et partage**
+- **Parcours** réorganisé dans Stats : chiffres clés d'abord, puis les notes par module avec des filtres. Aucune moyenne inventée : MY Epitech n'en donne pas.
+- **TekShare** : une feuille pour envoyer à un appareil appairé une capture, un tableau, un modèle, un prompt, une bibliothèque, un brouillon, un fichier HUB ou une note écrite sur place ; le sélecteur de fichiers ne s'ouvre que pour un fichier de l'ordinateur. Ce que tu reçois arrive dans une carte « Reçu ».
+
+**TekSpace**
+- Personnages plus vivants (marche, respiration, assis), salles reconnaissables à leur mobilier et à leur plaque, bulle à chaque changement de statut.
+- **Signes** : clique sur quelqu'un pour le saluer, lui proposer un café, travailler ensemble ou demander de l'aide ; il peut répondre « J'arrive » ou « Plus tard ». Rien n'arrive en « Ne pas déranger ».
+- **Minuteur focus partagé** calé sur l'horloge de l'hôte : toute la table voit la même seconde, avec carillon au changement de phase.
+- **Invitations aux absents** : un contact appairé reçoit ton invitation dès qu'il se reconnecte, tant que tu es dans l'espace.
+- Une TekBoard 1.2 et cette version ne se rejoignent pas dans TekSpace : l'écran demande de mettre à jour.
+
+**Windows (aperçu)**
+- TekBoard se construit pour Windows (installateur par utilisateur). Les agents d'Artix, la moulinette, le Playground et l'Arena y sont désactivés faute de bac à sable. Pas encore essayé sur un vrai PC.
+
+**Fluidité et corrections**
+- Plus de sauts à l'ouverture de la fiche projet, en filtrant la palette (Ctrl+K) ou à l'arrivée de la ligne MY Epitech dans la barre latérale.
+- Les pages lourdes (Labo, HUB, TekSpace) s'ouvrent sans roue d'attente, aussi au clavier (raccourci, palette).
+- Le panneau d'Artix reste ancré et pousse la page sur une fenêtre large, et passe par-dessus sur une fenêtre étroite ; il ne plante plus à la fermeture.
+- « il y a 5 min » et le titre de la palette de commandes sont traduits en anglais.
+- Le PDF du dossier HUB écrit au plus proche les lettres et symboles que ses polices n'ont pas (lettres accentuées d'Europe centrale, flèches) au lieu d'un « ? ».
+
 ## 1.2.0
 
 **Concentration**
