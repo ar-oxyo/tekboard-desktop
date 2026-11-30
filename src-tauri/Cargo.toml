@@ -54,6 +54,12 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 getrandom = "0.3"
 widestring = "1"
 
+[features]
+default = []
+# Private alpha, never in a normal build: experimental writes to MY Epitech (registering to a
+# session), see docs/alpha/MY-WRITE.md. Build with `--features my-write`.
+my-write = []
+
 [dev-dependencies]
 tempfile = "3"
 

@@ -9,6 +9,7 @@ import { calFixtures, isFeedOn } from "./calFixture";
 import { extraPeers, shareFixtures } from "./shareFixture";
 import { hubIdeasFixtures, hubLinksJob } from "./hubIdeasFixture";
 import { hubDeps, hubProjectFixtures, hubStructureJob, hubTasks } from "./hubProjectFixture";
+import { myWriteFixtures } from "./myWriteFixture";
 
 type Fixture = unknown | ((args: Record<string, unknown>, params: URLSearchParams) => unknown);
 
@@ -345,6 +346,7 @@ export const fixtures: Record<string, Fixture> = {
   ...(shareFixtures as Record<string, Fixture>),
   ...hubIdeasFixtures,
   ...hubProjectFixtures,
+  ...myWriteFixtures,
   my_overview: { syncedAt: now - 40 * 60, account: "camille.martin@epitech.eu", projects: [], creditsAcquired: 12, creditsTotal: 60, blocks: [], exams: [] },
   my_logtime: logtime,
   my_skill_tree: skillTree,

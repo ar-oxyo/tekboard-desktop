@@ -1305,6 +1305,67 @@ export interface PromptPreview {
   error: string | null;
   warnings: string[];
 }
+// ── MY Epitech, private alpha (Cargo feature `my-write`): these commands exist only in that build.
+export type MyWriteAction = "register" | "unregister";
+export interface MyWriteStatus {
+  available: boolean;
+  enabled: boolean;
+  armed: boolean;
+  connected: boolean;
+  lastWrite: number | null;
+  minIntervalSecs: number;
+  nonceTtlSecs: number;
+}
+export interface MyWriteEvent {
+  id: number;
+  title: string;
+  module: string | null;
+  start: string;
+  end: string | null;
+  registrations: number | null;
+  capacity: number | null;
+  seatsLeft: number | null;
+  full: boolean;
+  deadlineHours: number | null;
+  exam: boolean;
+  slots: boolean;
+  registered: boolean | null;
+  checkedAt: number | null;
+}
+export interface MyWriteEvents {
+  events: MyWriteEvent[];
+  syncedAt: number | null;
+  notes: string[];
+}
+export interface MyWriteRequest {
+  method: string;
+  url: string;
+  headers: Array<[string, string]>;
+  body: string | null;
+}
+export interface MyWritePreview {
+  nonce: string;
+  expiresAt: number;
+  action: MyWriteAction;
+  dryRun: boolean;
+  event: MyWriteEvent;
+  request: MyWriteRequest;
+  registered: boolean | null;
+  stateSource: "site" | "sync" | "unknown";
+  notes: string[];
+  overlaps: string[];
+}
+export interface MyWriteOutcome {
+  action: MyWriteAction;
+  eventId: number;
+  dryRun: boolean;
+  sent: boolean;
+  request: MyWriteRequest;
+  error: { kind: string; status: number; serverMessage: string | null } | null;
+  registered: boolean | null;
+  checkedAt: number | null;
+  confirmed: boolean;
+}
 // ── MY Epitech
 export interface MyStatus {
   windowOpen: boolean;
@@ -2288,6 +2349,15 @@ export const api = {
   /** Adds or syncs the AER account (sign-in window when needed). */
   myAerSync: () => invoke<MySyncReport>("my_aer_sync"),
   myAerForget: () => invoke<void>("my_aer_forget"),
+  /** Private alpha (`my-write` build only): rejects in a normal build, where the command does not exist. */
+  myWriteStatus: () => invoke<MyWriteStatus>("my_write_status"),
+  myWriteSetEnabled: (enabled: boolean) => invoke<MyWriteStatus>("my_write_set_enabled", { enabled }),
+  myWriteArm: (armed: boolean) => invoke<MyWriteStatus>("my_write_arm", { armed }),
+  myWriteEvents: () => invoke<MyWriteEvents>("my_write_events"),
+  myWritePrepare: (action: MyWriteAction, eventId: number) => invoke<MyWritePreview>("my_write_prepare", { action, eventId }),
+  /** Only after the confirmation dialog. */
+  myWriteCommit: (nonce: string) => invoke<MyWriteOutcome>("my_write_commit", { nonce }),
+  myWriteCancel: (nonce: string) => invoke<void>("my_write_cancel", { nonce }),
   myAcademic: () => invoke<Academic>("my_academic"),
   myOverview: () => invoke<MyOverview>("my_overview"),
   myApplyDeadlines: (projectIds: number[]) => invoke<number>("my_apply_deadlines", { projectIds }),

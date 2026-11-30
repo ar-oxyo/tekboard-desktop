@@ -74,6 +74,18 @@ Depuis le menu des applications, ou `tekboard` dans un terminal. Un court assist
 - [Développer](docs/GUIDE.md#développer) : compiler, lancer les tests, publier une version.
 - [Nouveautés](CHANGELOG.md) · [Sécurité](SECURITY.md)
 
+## Alpha privée : actions MY Epitech (branche `alpha/my-write-access`)
+
+Cette branche, locale et non publiée, teste une seule écriture : t'inscrire à une séance MY Epitech, ou t'en désinscrire, depuis TekBoard. Rien de cela n'existe dans les versions publiées.
+
+- **Absente par défaut.** Le code n'est compilé qu'avec la fonction Cargo `my-write` (`./scripts/tauri.sh cargo build --features my-write`). Une fois compilé, le réglage « Expérimental : actions MY » reste désactivé jusqu'à ce que tu l'actives, dans l'onglet « Inscriptions (expérimental) » de MY Epitech.
+- **À blanc par défaut.** Chaque action montre d'abord un aperçu : la séance, les conséquences et la requête exacte, jeton masqué. Sans « Envoi réel pendant cette session », rien ne part. Cet envoi réel se désarme quand tu quittes TekBoard ou quand ta session MY Epitech change.
+- **Une action à la fois, toujours confirmée.** L'aperçu porte un code à usage unique valable 60 secondes ; l'envoi n'a lieu qu'après la fenêtre de confirmation, une fois toutes les 5 secondes au plus, sans lot. Ensuite TekBoard relit l'état sur le site et ne dit « fait » que si la relecture le confirme.
+- **Les règles restent celles du site.** Places, délais, prérequis et examens sont vérifiés par MY Epitech, et son refus s'affiche tel quel. Les séances à créneaux restent sur le site.
+- **Ta session ne sort pas.** Le jeton reste en mémoire ; il n'apparaît ni dans les journaux, ni dans les erreurs, ni dans l'aperçu, ni chez Artix, qui n'a aucun outil d'écriture.
+
+Ce n'est pas un usage prévu par l'école : aucun accès officiel n'existe pour un client tiers, et l'API peut changer sans préavis. Vérifie le règlement de ton école avant d'activer l'envoi réel. Étude complète : [docs/alpha/MY-WRITE.md](docs/alpha/MY-WRITE.md) ; suivi : [docs/alpha/SUIVI.md](docs/alpha/SUIVI.md).
+
 ## English
 
 TekBoard is an independent personal project by an Epitech student, not affiliated with or endorsed by Epitech. It is a local-first desktop workspace for Epitech students on Linux (Windows as a preview): repositories and hand-ins with your own statuses, planning with your agenda's ICS subscription, MY Epitech sync (Student and AER accounts), a credits simulator, HUB (ideas, a constellation map, project spaces, a Pitch Studio), whiteboards, TekShare and TekSpace for working with peers on the local network, and Artix, an AI assistant working through controlled tools (Claude Code, OpenRouter, Ollama, or no AI). No account, no telemetry; see the Sécurité section above for what is protected and what is not. Install it with the command above or from the [latest release](https://github.com/ar-oxyo/tekboard-desktop/releases/latest); the interface can be switched to English.

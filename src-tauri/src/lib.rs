@@ -51,6 +51,11 @@ pub mod music;
 pub mod myaer;
 pub mod mydata;
 pub mod myepitech;
+/// Private alpha (`--features my-write`): experimental writes to MY Epitech. Absent otherwise.
+#[cfg(feature = "my-write")]
+pub mod mywrite;
+#[cfg(feature = "my-write")]
+pub mod commands_mywrite;
 pub mod myres;
 pub mod myview;
 pub mod notify;
@@ -124,6 +129,8 @@ fn start(app: &mut tauri::App) -> std::result::Result<(), String> {
         eprintln!("TekBoard: Connect unavailable: {e}");
     }
     app.manage(AppState { db, data_dir, cache_dir, jobs: jobs::Jobs::default(), my: Mutex::new(myepitech::Session::default()), my_aer: Mutex::new(myepitech::Session::default()), my_syncing: Mutex::new(false) });
+    #[cfg(feature = "my-write")]
+    app.manage(mywrite::WriteState::default());
     commands_my::start_background(app.handle().clone());
     commands_cal::start_background(app.handle().clone());
     commands_ai::start_background(app.handle().clone());
@@ -421,6 +428,20 @@ pub fn run() {
             commands_my::my_academic,
             commands_my::my_logtime,
             commands_my::my_free_slots,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_status,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_set_enabled,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_arm,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_events,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_prepare,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_commit,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_cancel,
             commands_plan::plan_state,
             commands_plan::plan_project_calendar,
             commands_plan::plan_categories,
@@ -551,4 +572,27 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod alpha_guard {
+    /// The experimental MY Epitech writes stay out of every normal build.
+    #[test]
+    fn my_write_is_not_a_default_feature() {
+        let manifest: toml::Value = toml::from_str(include_str!("../Cargo.toml")).unwrap();
+        let default = manifest["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "default features: {default:?}");
+        assert!(manifest["features"]["my-write"].as_array().unwrap().is_empty(), "the feature pulls nothing else in");
+    }
+
+    /// Without the feature, no write command is compiled or registered.
+    #[cfg(not(feature = "my-write"))]
+    #[test]
+    fn a_normal_build_registers_no_write_command() {
+        let lib = include_str!("lib.rs");
+        let registered: Vec<&str> = lib.lines().filter(|l| l.trim_start().starts_with("commands_mywrite::")).collect();
+        let gated = lib.lines().zip(lib.lines().skip(1)).filter(|(a, b)| a.trim() == "#[cfg(feature = \"my-write\")]" && b.trim_start().starts_with("commands_mywrite::")).count();
+        assert_eq!(gated, registered.len(), "every write command is behind the feature");
+        assert!(!cfg!(feature = "my-write"));
+    }
 }
