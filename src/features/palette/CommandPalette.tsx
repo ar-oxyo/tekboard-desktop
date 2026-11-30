@@ -11,6 +11,7 @@ import { startFocus } from "../planning/Focus";
 import { suggestPlan } from "../artix/suggest";
 import { Badge } from "../../components/ui";
 import { api } from "../../lib/api";
+import { useFeature } from "../../lib/channel";
 import { keys, useDevMode, useProjectActions, useRepos, useSettings, useSubjects, useTemplates } from "../../lib/hooks";
 import { displayName } from "../../lib/repos";
 import { useUi, type Page } from "../../lib/store";
@@ -48,6 +49,7 @@ export function CommandPalette() {
   const act = useProjectActions();
   const [search, setSearch] = useState("");
   const [dev] = useDevMode();
+  const cloud = useFeature("cloud");
   const ask = (text: string) => run(() => useUi.getState().openAssistant({ text }));
   // Captures (and tasks) found by the search index, from two characters on.
   const [query, setQuery] = useState("");
@@ -195,7 +197,7 @@ export function CommandPalette() {
               </Command.Group>
 
               <Command.Group heading={t("Aller à")} className={groupClass}>
-                {GO.filter(([page]) => dev || !isDevPage(page)).map(([page, label, icon, hint]) => (
+                {GO.filter(([page]) => (dev || !isDevPage(page)) && (page !== "phone" || cloud)).map(([page, label, icon, hint]) => (
                   <Item key={page} icon={icon} onSelect={go(page)} hint={hint}>
                     {label}
                   </Item>

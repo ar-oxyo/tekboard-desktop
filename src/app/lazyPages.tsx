@@ -9,6 +9,7 @@ const LOADERS = {
   playground: () => import("../features/playground/PlaygroundPage"),
   arena: () => import("../features/arena/ArenaPage"),
   boards: () => import("../features/whiteboard/BoardsPage"),
+  phone: () => import("../features/phone/PhonePage"),
   space: () => import("../features/space/SpacePage"),
   hub: () => import("../features/hub/HubPage"),
   ideas: () => import("../features/hub/IdeasPage"),

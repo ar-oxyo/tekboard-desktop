@@ -4,8 +4,10 @@
 //   ?cloud=new           no account yet (sign-up form, everything off)
 //   ?cloud=off           a normal build: the cloud commands do not exist
 //   ?open=invite         a received invitation (with ?invite=bare: a link without fingerprint)
+//   ?server=down         the Phone connection test fails (also reachable by typing an address with
+//                        "down", "tls", "dns", "notek", "slow" or "noweb" in it)
 //   ?open=pair           the pairing dialog, at the 6-digit code step (with ?step=qr: the QR code)
-import type { CloudCategory, CloudDevice, CloudInviteCard, CloudInviteView, CloudStatus } from "../lib/api";
+import type { CloudCategory, CloudDevice, CloudServerCheck, CloudInviteCard, CloudInviteView, CloudStatus } from "../lib/api";
 
 const now = () => Math.floor(Date.now() / 1000);
 const SERVER = "https://cloud.example.org";
@@ -28,6 +30,7 @@ function seed(p: URLSearchParams): CloudStatus {
         { id: "d1", kind: "desktop", name: "TekBoard · poste-maison", createdAt: now() - 40 * 86_400, lastSeenAt: now() - 30, current: true, presenceRead: true },
         { id: "d2", kind: "mobile", name: "Téléphone de Lou", createdAt: now() - 12 * 86_400, lastSeenAt: now() - 2 * 3600, current: false, presenceRead: false },
         { id: "d3", kind: "desktop", name: "Portable", createdAt: now() - 3 * 86_400, lastSeenAt: now() - 26 * 3600, current: false, presenceRead: false },
+        { id: "d5", kind: "mobile", name: "Pixel de Lou", createdAt: now() - 5 * 86_400, lastSeenAt: now() - 4 * 86_400, current: false, presenceRead: true },
       ]
     : [];
   invites = on ? [card("Révisions Corewar", now() + 5 * 86_400)] : [];
@@ -39,7 +42,7 @@ function seed(p: URLSearchParams): CloudStatus {
     safetyCode: on ? "2490 5651 7236 9141" : null,
     hasRecovery: on,
     categories: [category("agenda", on, 4 * 60, 37), category("projects", false, 0, 0), category("tasks", on, 4 * 60, 52, 1), category("stats", false, 0, 0), category("presence", false, 0, 0)],
-    devices: on ? [{ id: "d2", name: "Téléphone de Lou", kind: "mobile", pairedAt: now() - 12 * 86_400 }, { id: "d3", name: "Portable", kind: "desktop", pairedAt: now() - 3 * 86_400 }] : [],
+    devices: on ? [{ id: "d2", name: "Téléphone de Lou", kind: "mobile", pairedAt: now() - 12 * 86_400 }, { id: "d3", name: "Portable", kind: "desktop", pairedAt: now() - 3 * 86_400 }, { id: "d5", name: "Pixel de Lou", kind: "mobile", pairedAt: now() - 5 * 86_400 }] : [],
     keyEpoch: on ? 2 : 0,
     shell: { version: "0.1.0-alpha.1", sha256: "91ccad7b1c6d046c71c9c86d2228a2163128433ce16990c2aeda4b737c4bc447" },
     untrusted: p.get("untrusted") ? ["Injecté"] : [],
@@ -88,6 +91,7 @@ export const cloudFixtures: Record<string, (a: A, p: URLSearchParams) => unknown
     state = { ...seed(new URLSearchParams("cloud=on")), displayName: String(a.displayName ?? "Lou"), server: String(a.server ?? SERVER) };
     state.categories = state.categories.map((c) => ({ ...c, enabled: false, lastSync: null, version: 0, masked: 0 }));
     devices = devices.filter((d) => d.current);
+    state.devices = [];
     return { status: state, recoveryCode: "TKR1-MZXW-6YTB-OI4D-EMRS-GE3T-KNZW-G3TP-NFXW-Q5DF-OJTG-K4TB-MFQW-CYLB-MFQQ" };
   },
   cloud_set_category: (a, p) => {
@@ -107,10 +111,38 @@ export const cloudFixtures: Record<string, (a: A, p: URLSearchParams) => unknown
   },
   cloud_pair_start: (a) => ({ pairId: ID, kind: a.kind, link: `${SERVER}/m/pair#${ID}.BHx5…demo.c2VjcmV0`, qr: fakeQr(), expiresAt: now() + 290 }),
   cloud_pair_poll: (_a, p) => (p.get("step") === "qr" ? { state: "open", code: null } : { state: "offered", code: "418027" }),
-  cloud_pair_confirm: (a) => ({ id: "d4", name: String(a.deviceName), kind: "mobile", pairedAt: now() }),
+  cloud_pair_confirm: (a, p) => {
+    const s = get(p);
+    const d = { id: `d${devices.length + 10}`, name: String(a.deviceName), kind: "mobile" as const, pairedAt: now() };
+    devices = [...devices, { id: d.id, kind: d.kind, name: d.name, createdAt: d.pairedAt, lastSeenAt: now(), current: false, presenceRead: false }];
+    s.devices = [...s.devices, d];
+    return d;
+  },
+  cloud_server_check: (a, p): CloudServerCheck => {
+    const host = String(a.server ?? "").toLowerCase();
+    const mode = p.get("server") ?? (["down", "tls", "dns", "notek", "slow", "noweb"].find((k) => host.includes(k)) ?? "ok");
+    const base = { httpStatus: null, version: null, mobilePage: false, latencyMs: null };
+    switch (mode) {
+      case "down":
+        return { ...base, kind: "refused" };
+      case "dns":
+        return { ...base, kind: "dns" };
+      case "tls":
+        return { ...base, kind: "tls" };
+      case "slow":
+        return { ...base, kind: "timeout" };
+      case "notek":
+        return { ...base, kind: "not_tekconnect", httpStatus: 404 };
+      case "noweb":
+        return { ...base, kind: "ok", version: "0.1.0-alpha.1", latencyMs: 62 };
+      default:
+        return { ...base, kind: "ok", version: "0.1.0-alpha.1", mobilePage: true, latencyMs: 48 };
+    }
+  },
   cloud_revoke: (a, p) => {
     get(p);
     devices = devices.filter((d) => d.id !== a.deviceId);
+    get(p).devices = get(p).devices.filter((d) => d.id !== a.deviceId);
     return { rewrapped: devices.filter((d) => !d.current).length, ignored: [], resent: ["agenda", "tasks"] };
   },
   cloud_invite_create: () => {

@@ -1651,3 +1651,24 @@ code,
   width: 1px;
   background: var(--color-line-strong);
 }
+
+/* ───────────────────────── Phone ─────────────────────────
+   The link between the computer and the phone flows while pairing. It is the only motion on the
+   screen, and it stops under reduced motion, in light mode and with animations off. */
+@keyframes phone-flow {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+.phone-art .phone-flow {
+  animation: phone-flow 1.1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .phone-art .phone-flow {
+    animation: none;
+  }
+}
+:root[data-lite] .phone-art .phone-flow,
+:root[data-motion="off"] .phone-art .phone-flow {
+  animation: none;
+}

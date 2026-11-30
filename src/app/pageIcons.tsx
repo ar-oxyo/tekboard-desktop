@@ -1,5 +1,5 @@
 // One icon per screen, shared by the sidebar and the command palette.
-import { Calculator, Lightbulb, Orbit, Rocket, CalendarDays, ChartNoAxesColumn, Clock3, FileText, FlaskConical, FlaskRound, FolderGit2, Gamepad2, Gauge, GitBranch, GraduationCap, LayoutTemplate, LibraryBig, MonitorPlay, Network, PawPrint, PenLine, PenTool, Settings, Sun, Users } from "lucide-react";
+import { Calculator, Lightbulb, Orbit, Rocket, CalendarDays, ChartNoAxesColumn, Clock3, FileText, FlaskConical, FlaskRound, FolderGit2, Gamepad2, Gauge, GitBranch, GraduationCap, LayoutTemplate, LibraryBig, MonitorPlay, Network, PawPrint, PenLine, PenTool, Settings, Smartphone, Sun, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Page } from "../lib/store";
 
@@ -30,4 +30,5 @@ export const PAGE_ICON: Record<Page, ReactNode> = {
   connect: <Users className={ic} />,
   live: <MonitorPlay className={ic} />,
   space: <Gamepad2 className={ic} />,
+  phone: <Smartphone className={ic} />,
 };
