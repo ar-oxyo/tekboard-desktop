@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanEvent } from "./api";
-import { DEFAULT_PREFS, type PlanProject, type Span, addDays, busySpans, calItems, durInput, fmtDur, freeSlots, fromLocalIso, layoutDay, nextUp, parseDur, projectLoad, startOfWeek, toRegister, toLocalIso, workload } from "./plan";
+import { DEFAULT_PREFS, type PlanProject, type Span, addDays, busySpans, calItems, durInput, hubProjectOf, fmtDur, freeSlots, fromLocalIso, layoutDay, nextUp, parseDur, projectLoad, startOfWeek, toRegister, toLocalIso, workload } from "./plan";
 
 // Monday 16 November 2026, local time.
 const at = (day: number, h: number, m = 0) => new Date(2026, 10, day, h, m).getTime();
@@ -94,6 +94,16 @@ describe("calendar", () => {
     expect(items.map((i) => [i.title, i.cancelled])).toEqual([["Review", true], ["Workshop", false]]);
     expect(busySpans(items)).toEqual([{ start: at(17, 14), end: at(17, 15) }]);
     expect(workload(items, prefs, at(17, 0), 1)[0].school).toBe(60);
+  });
+  it("draws an open HUB milestone on its day, never as busy time, and opens its project", () => {
+    const items = calItems(
+      { tasks: [], events: [], projects: [], log: [] },
+      [{ kind: "milestone", title: "Covoit · Prototype", day: "2026-11-19", start: null, end: null, module: null, detail: "Lou", mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: null, eventId: null, projectKey: "hub:7", account: "student", ...FEED }],
+      [],
+    );
+    expect([items[0].kind, items[0].allDay, items[0].start, items[0].detail, hubProjectOf(items[0])]).toEqual(["milestone", true, at(19, 0), "Responsable : Lou", 7]);
+    expect(busySpans(items)).toEqual([]);
+    expect(workload(items, prefs, at(19, 0), 1)[0].handIns).toEqual([]);
   });
   it("places overlapping entries side by side", () => {
     const placed = layoutDay([{ start: 0, end: 60 }, { start: 30, end: 90 }, { start: 100, end: 120 }, { start: 40, end: 50 }]);

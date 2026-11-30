@@ -180,6 +180,9 @@ const board: BoardItem[] = repos
 
 const agenda = {
   items: [
+    // HUB milestones (mydata::hub_milestones), as in src/dev/hubProjectFixture.ts.
+    { kind: "milestone", title: "Covoit'Tek · Prototype testé", day: day(6), start: null, end: null, module: null, detail: "Lou", mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: null, eventId: null, projectKey: "hub:1", account: "student", room: null, cancelled: false, changed: null, feed: false },
+    { kind: "milestone", title: "Covoit'Tek · Démo au jury", day: day(20), start: null, end: null, module: null, detail: null, mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: null, eventId: null, projectKey: "hub:1", account: "student", room: null, cancelled: false, changed: null, feed: false },
     { kind: "activity", title: "Follow-up CPE", day: day(1), start: iso(1, 14), end: iso(1, 15), module: "G-CPE-110", detail: "Salle 2", mine: true, mandatory: true, exam: false, repoPath: null, until: null, status: "registered", eventId: 501, projectKey: null, account: "student", room: null, cancelled: false, changed: null, feed: false },
     { kind: "activity", title: "Keynote PSU", day: day(0), start: iso(0, 10), end: iso(0, 11), module: "G-PSU-100", detail: "Amphi", mine: true, mandatory: true, exam: false, repoPath: null, until: null, status: "registered", eventId: 502, projectKey: null, account: "both", room: null, cancelled: false, changed: null, feed: false },
   ],

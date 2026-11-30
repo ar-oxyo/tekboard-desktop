@@ -1371,7 +1371,7 @@ export interface MyOverview {
   exams: Array<{ label: string; best: number | null; required: number | null; max: number | null }>;
 }
 export interface AgendaItem {
-  kind: "deadline" | "start" | "activity" | "event" | "holiday";
+  kind: "deadline" | "start" | "activity" | "event" | "holiday" | "milestone";
   title: string;
   day: string;
   start: string | null;

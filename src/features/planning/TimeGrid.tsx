@@ -33,7 +33,7 @@ export function dropTarget(x: number, y: number): DropTarget | null {
   return { day, time: atMinutes(day, minutes) };
 }
 
-export const itemTitle = (i: CalItem) => [`${KIND_LABEL[i.kind]} · ${i.title}`, i.allDay ? null : `${hhmm(i.start)} – ${hhmm(i.end)} (${fmtDur((i.end - i.start) / MIN)})`, i.module, i.detail, ...feedLines(i.agenda), i.unregistered ? t("Tu n'es pas inscrit à cette séance") : null, i.agenda?.account === "aer" ? t("Agenda AER") : i.agenda?.account === "both" ? t("Dans tes agendas Student et AER") : null, i.source === "my" ? t("Depuis MY Epitech, en lecture seule") : null].filter(Boolean).join("\n");
+export const itemTitle = (i: CalItem) => [`${KIND_LABEL[i.kind]} · ${i.title}`, i.allDay ? null : `${hhmm(i.start)} – ${hhmm(i.end)} (${fmtDur((i.end - i.start) / MIN)})`, i.module, i.detail, ...feedLines(i.agenda), i.unregistered ? t("Tu n'es pas inscrit à cette séance") : null, i.agenda?.account === "aer" ? t("Agenda AER") : i.agenda?.account === "both" ? t("Dans tes agendas Student et AER") : null, i.kind === "milestone" ? t("Ouvre le projet HUB") : i.source === "my" ? t("Depuis MY Epitech, en lecture seule") : null].filter(Boolean).join("\n");
 
 interface Props {
   days: number[];

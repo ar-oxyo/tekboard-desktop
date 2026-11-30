@@ -139,7 +139,7 @@ export function planProjects(board: BoardItem[], repos: RepoInfo[], state: PlanS
 
 // ── Calendar items: personal entries and MY Epitech data on one model
 
-export type CalKind = PlanEvent["kind"] | "deadline" | "activity" | "campus" | "holiday" | "start";
+export type CalKind = PlanEvent["kind"] | "deadline" | "activity" | "campus" | "holiday" | "start" | "milestone";
 
 export interface CalItem {
   id: string;
@@ -165,13 +165,13 @@ export interface CalItem {
   agenda?: AgendaItem;
 }
 
-export const KIND_LABEL: Record<CalKind, string> = { session: t("Session de travail"), task: t("Tâche"), event: t("Événement"), reminder: t("Rappel"), block: t("Indisponible"), deadline: t("Rendu"), activity: t("Ta séance"), campus: t("Séance du campus"), holiday: t("Vacances"), start: t("Ouverture du projet") };
+export const KIND_LABEL: Record<CalKind, string> = { session: t("Session de travail"), task: t("Tâche"), event: t("Événement"), reminder: t("Rappel"), block: t("Indisponible"), deadline: t("Rendu"), activity: t("Ta séance"), campus: t("Séance du campus"), holiday: t("Vacances"), start: t("Ouverture du projet"), milestone: t("Jalon HUB") };
 /** Neutral colours of entries that belong to no project. */
-export const KIND_COLOR: Record<CalKind, string> = { session: "#0078bf", task: "#0078bf", event: "#00838a", reminder: "#ffb511", block: "#8a847a", deadline: "#ff6c2f", activity: "#7f8aa3", campus: "#8a847a", holiday: "#00a95c", start: "#00838a" };
+export const KIND_COLOR: Record<CalKind, string> = { session: "#0078bf", task: "#0078bf", event: "#00838a", reminder: "#ffb511", block: "#8a847a", deadline: "#ff6c2f", activity: "#7f8aa3", campus: "#8a847a", holiday: "#00a95c", start: "#00838a", milestone: "#00838a" };
 
 export type Filters = Record<"work" | "personal" | "handins" | "school" | "campus" | "holidays", boolean>;
 export const DEFAULT_FILTERS: Filters = { work: true, personal: true, handins: true, school: true, campus: false, holidays: true };
-const FILTER_OF: Record<CalKind, keyof Filters> = { session: "work", task: "work", event: "personal", reminder: "personal", block: "personal", deadline: "handins", start: "handins", activity: "school", campus: "campus", holiday: "holidays" };
+const FILTER_OF: Record<CalKind, keyof Filters> = { session: "work", task: "work", event: "personal", reminder: "personal", block: "personal", deadline: "handins", start: "handins", milestone: "handins", activity: "school", campus: "campus", holiday: "holidays" };
 export const visible = (i: CalItem, f: Filters) => f[FILTER_OF[i.kind]];
 
 /** Colour of one of your entries: its own, its category's, its project's, then its kind's. */
@@ -216,9 +216,16 @@ export function calItems(state: PlanState | undefined, agenda: AgendaItem[], pro
       } else end = Number.isNaN(stop) || stop <= at ? at + 60 * MIN : stop;
     }
     const p = a.repoPath ? byKey.get(a.repoPath) : undefined;
-    out.push({ id: `m${n}-${a.kind}-${a.start ?? a.day}`, source: "my", kind, title: a.title, start, end, allDay, project: a.repoPath, color: a.kind === "deadline" ? KIND_COLOR.deadline : (p?.color ?? KIND_COLOR[kind]), detail: a.detail, module: a.module, done: false, exam: a.exam, unregistered: a.status === "not_registered", cancelled: !!a.cancelled, agenda: a });
+    out.push({ id: `m${n}-${a.kind}-${a.start ?? a.day}`, source: "my", kind, title: a.title, start, end, allDay, project: a.repoPath, color: a.kind === "deadline" ? KIND_COLOR.deadline : (p?.color ?? KIND_COLOR[kind]), detail: a.kind === "milestone" && a.detail ? t("Responsable : {n}", { n: a.detail }) : a.detail, module: a.module, done: false, exam: a.exam, unregistered: a.status === "not_registered", cancelled: !!a.cancelled, agenda: a });
   });
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+/** The HUB project of a milestone shown in the calendar (`hub:<id>`), or null. */
+export function hubProjectOf(i: CalItem): number | null {
+  const key = i.kind === "milestone" ? i.agenda?.projectKey : null;
+  const id = key?.startsWith("hub:") ? Number(key.slice(4)) : Number.NaN;
+  return Number.isInteger(id) && id > 0 ? id : null;
 }
 
 // ── Free time
@@ -230,7 +237,7 @@ export interface Span {
 
 /** Time that cannot hold a work session: personal entries and the school sessions that are yours. */
 export function busySpans(items: CalItem[]): Span[] {
-  return items.filter((i) => !i.allDay && !i.unregistered && !i.cancelled && i.kind !== "deadline" && i.kind !== "start" && i.kind !== "campus" && i.kind !== "reminder").map((i) => ({ start: i.start, end: i.end }));
+  return items.filter((i) => !i.allDay && !i.unregistered && !i.cancelled && i.kind !== "deadline" && i.kind !== "start" && i.kind !== "milestone" && i.kind !== "campus" && i.kind !== "reminder").map((i) => ({ start: i.start, end: i.end }));
 }
 
 /** Free spans of at least `minMinutes` inside working hours, between `from` and `to`. */

@@ -28,7 +28,8 @@ export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
   arena: [["arena"]],
   boards: [["boards"]],
   brain: [["brain"], ["brain-count"]],
-  hub: [["hub"]],
+  // HUB milestones are drawn in the planning's calendar (the agenda).
+  hub: [["hub"], ["repos", "agenda"]],
   // The agenda subscription feeds (calfeed), read on their own schedule.
   agenda: [["repos", "agenda"], ["cal-status"], ["today"]],
 };

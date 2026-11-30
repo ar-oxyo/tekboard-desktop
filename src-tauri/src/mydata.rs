@@ -42,7 +42,8 @@ fn local_day(iso: &str) -> Option<String> {
 #[serde(rename_all = "camelCase")]
 pub struct AgendaItem {
     /// `deadline` (hand-in), `start` (a project opens), `activity` (a session of one of your
-    /// projects), `event` (a session listed for the campus), `holiday`.
+    /// projects), `event` (a session listed for the campus), `holiday`, `milestone` (an open
+    /// HUB milestone with a date; `detail` = member in charge).
     pub kind: &'static str,
     pub title: String,
     /// Local day the item is listed under (`YYYY-MM-DD`).
@@ -139,8 +140,38 @@ pub fn agenda(conn: &Connection, overview: &Overview, board: &[BoardItem]) -> Ag
         let my_cover = my_events.map(|at| (at - 7 * 86_400, at + 37 * 86_400));
         merge_feed(&mut a.items, &FeedSide { account, events: &events, ok_at, my_synced_at, my_cover }, now);
     }
+    a.items.extend(hub_milestones(conn));
     a.items.sort_by_key(sort_key);
     a
+}
+
+/// HUB milestones still open, on their day: your own dates, never busy time.
+fn hub_milestones(conn: &Connection) -> Vec<AgendaItem> {
+    let Ok(all) = crate::hub::dated_milestones(conn) else { return Vec::new() };
+    all.into_iter()
+        .map(|m| AgendaItem {
+            kind: "milestone",
+            title: format!("{} · {}", m.project, m.title),
+            day: m.day,
+            start: None,
+            end: None,
+            module: None,
+            detail: m.assignee,
+            mine: true,
+            mandatory: false,
+            exam: false,
+            repo_path: None,
+            until: None,
+            status: None,
+            event_id: None,
+            project_key: Some(crate::hub::key(m.project_id)),
+            account: "student",
+            room: None,
+            cancelled: false,
+            changed: None,
+            feed: false,
+        })
+        .collect()
 }
 
 /// One account's subscription feed, and how fresh MY Epitech's own answers are beside it.
@@ -719,6 +750,18 @@ mod tests {
         put(&conn, "/peer-evaluations/assignments/me", 200, r#"[{"activityName":"Pitch","status":"submitted","submittedAt":"2026-11-09T13:52:18Z"},{"activityName":"E-mail","status":"pending","submittedAt":null}]"#);
         assert_eq!(agenda(&conn, &o, &board).peer_todo, vec!["E-mail"]);
         assert!(a.notes.is_empty());
+    }
+
+    #[test]
+    fn open_hub_milestones_are_on_their_day_and_never_busy() {
+        let conn = db::open_in_memory().unwrap();
+        let o = school(&conn);
+        let p = crate::hub::save(&conn, &crate::hub::Project { name: "Covoit".into(), ..Default::default() }, 1_794_480_000).unwrap();
+        crate::hub::save_item(&conn, &crate::hub::Item { project_id: p.id, kind: "milestone".into(), title: "Prototype".into(), due_day: Some("2026-12-01".into()), ..Default::default() }, 1_794_480_000).unwrap();
+        let a = agenda(&conn, &o, &[]);
+        let m: Vec<_> = a.items.iter().filter(|i| i.kind == "milestone").cloned().collect();
+        assert_eq!(m.iter().map(|i| (i.title.as_str(), i.day.as_str(), i.project_key.clone())).collect::<Vec<_>>(), vec![("Covoit · Prototype", "2026-12-01", Some(crate::hub::key(p.id)))]);
+        assert!(crate::schedule::busy_from(&[], &m).is_empty());
     }
 
     #[test]

@@ -3833,4 +3833,8 @@ export const en: Record<string, string> = {
   "il y a {n} an": "{n} year ago",
   "il y a {n} ans": "{n} years ago",
   "Palette de commandes": "Command palette",
+  "Jalon HUB": "HUB milestone",
+  "Rendus et jalons HUB": "Hand-ins and HUB milestones",
+  "Responsable : {n}": "Owner: {n}",
+  "Ouvre le projet HUB": "Opens the HUB project",
 };

@@ -11,7 +11,7 @@ import { timeAgo } from "../../lib/format";
 import { keys, useCalRefresh, useCalStatus, useNow, usePref } from "../../lib/hooks";
 import { feedLines, freshness } from "../../lib/calfeed";
 import { api } from "../../lib/api";
-import { addDays, DEFAULT_FILTERS, fmtDur, MIN, startOfDay, startOfWeek, unplanned, visible, type CalItem, type Filters, type Load, type PlanProject } from "../../lib/plan";
+import { addDays, DEFAULT_FILTERS, fmtDur, hubProjectOf, MIN, startOfDay, startOfWeek, unplanned, visible, type CalItem, type Filters, type Load, type PlanProject } from "../../lib/plan";
 import { invalidate } from "../../lib/sync";
 import { suggestPlan } from "../artix/suggest";
 import { useUi } from "../../lib/store";
@@ -34,7 +34,7 @@ const L_IDEAS = t("Idées");
 const tr = t;
 
 type View = "day" | "week" | "month";
-const FILTER_LABEL: Array<[keyof Filters, string]> = [["work", t("Sessions de travail et tâches")], ["personal", t("Événements et rappels")], ["handins", t("Rendus")], ["school", t("Tes séances d'école")], ["campus", t("Tout le campus")], ["holidays", t("Vacances")]];
+const FILTER_LABEL: Array<[keyof Filters, string]> = [["work", t("Sessions de travail et tâches")], ["personal", t("Événements et rappels")], ["handins", t("Rendus et jalons HUB")], ["school", t("Tes séances d'école")], ["campus", t("Tout le campus")], ["holidays", t("Vacances")]];
 
 export function PlanningPage() {
   const data = usePlanData();
@@ -84,7 +84,9 @@ export function PlanningPage() {
         : `${new Date(days[0]).toLocaleDateString(locale(), { day: "numeric", month: "short" })} – ${new Date(days[6]).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" })}`;
 
   const open = (i: CalItem) => {
-    if (i.source === "plan") useUi.getState().editEvent(i.event!);
+    const hub = hubProjectOf(i);
+    if (hub) void import("../hub/useHub").then((m) => m.openProject(qc, hub));
+    else if (i.source === "plan") useUi.getState().editEvent(i.event!);
     else if (i.project) useUi.getState().openSheet(i.project);
     else toast({ kind: "info", title: i.title, detail: [i.module, i.detail, ...feedLines(i.agenda), t("Depuis MY Epitech : en lecture seule. Organise ton travail autour.")].filter(Boolean).join(" · ") });
   };

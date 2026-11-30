@@ -37,7 +37,7 @@ function JChip({ day }: { day: string | null }) {
   return <span className={cn("shrink-0 rounded-sm px-1.5 py-0.5 font-mono text-xs font-medium", j.urgent ? "ink-urgent text-fg" : "bg-ink/6 text-muted")}>{j.text}</span>;
 }
 
-const sameDay = (i: CalItem, day: number) => i.start < addDays(day, 1) && i.end > day && i.kind !== "campus" && !(i.allDay && i.kind !== "deadline" && i.kind !== "holiday");
+const sameDay = (i: CalItem, day: number) => i.start < addDays(day, 1) && i.end > day && i.kind !== "campus" && !(i.allDay && i.kind !== "deadline" && i.kind !== "milestone" && i.kind !== "holiday");
 
 /** What is on now, or what needs time: the screen's one primary action lives here. */
 export function HeroNow() {

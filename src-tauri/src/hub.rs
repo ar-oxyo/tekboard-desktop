@@ -209,6 +209,28 @@ pub fn items(conn: &Connection, project: i64) -> Result<Vec<Item>> {
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
+/// An open milestone with a date, as the planning's calendar shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatedMilestone {
+    pub project_id: i64,
+    pub project: String,
+    pub title: String,
+    pub day: String,
+    pub assignee: Option<String>,
+}
+
+/// Open milestones with a date, of every project not archived (shared copies included):
+/// what the planning draws on their day. A reached milestone leaves the calendar.
+pub fn dated_milestones(conn: &Connection) -> Result<Vec<DatedMilestone>> {
+    let mut st = conn.prepare(
+        "SELECT p.id, p.name, i.title, i.due_day, i.assignee FROM hub_items i JOIN hub_projects p ON p.id = i.project_id
+         WHERE i.kind = 'milestone' AND i.done = 0 AND COALESCE(i.due_day, '') <> '' AND p.stage <> 'archived'
+         ORDER BY i.due_day, p.name, i.id",
+    )?;
+    let rows = st.query_map([], |r| Ok(DatedMilestone { project_id: r.get(0)?, project: r.get(1)?, title: r.get(2)?, day: r.get(3)?, assignee: r.get(4)? }))?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
 /// Creates (`id == 0`) or updates one of my projects (or a shared copy I may edit). The
 /// repository path is checked by the caller (it must be inside the project folders).
 pub fn save(conn: &Connection, p: &Project, now: i64) -> Result<Project> {
@@ -559,6 +581,19 @@ mod tests {
         let f = facts(&conn, p.id, NOW).unwrap();
         assert_eq!((f.milestones, f.milestones_done, f.tasks, f.tasks_done, f.minutes_worked), (3, 1, 2, 1, 90));
         assert_eq!((f.next_milestone.as_deref(), f.next_due.as_deref()), (Some("Prototype"), Some("2026-12-01")));
+    }
+
+    #[test]
+    fn only_open_dated_milestones_of_live_projects_reach_the_calendar() {
+        let conn = db::open_in_memory().unwrap();
+        let p = save(&conn, &Project { name: "Covoit".into(), ..Default::default() }, NOW).unwrap();
+        let gone = save(&conn, &Project { name: "Ancien".into(), stage: "archived".into(), ..Default::default() }, NOW).unwrap();
+        for (project, t, done, day) in [(p.id, "Maquette", true, Some("2026-11-10")), (p.id, "Prototype", false, Some("2026-12-01")), (p.id, "Démo", false, None), (gone.id, "Oublié", false, Some("2026-12-02"))] {
+            save_item(&conn, &Item { project_id: project, kind: "milestone".into(), title: t.into(), done, due_day: day.map(str::to_string), assignee: Some("léo".into()), ..Default::default() }, NOW).unwrap();
+        }
+        save_item(&conn, &Item { project_id: p.id, kind: "link".into(), title: "Maquette Figma".into(), url: Some("https://example.test/x".into()), due_day: Some("2026-12-01".into()), ..Default::default() }, NOW).ok();
+        let m = dated_milestones(&conn).unwrap();
+        assert_eq!(m, vec![DatedMilestone { project_id: p.id, project: "Covoit".into(), title: "Prototype".into(), day: "2026-12-01".into(), assignee: Some("léo".into()) }]);
     }
 
     #[test]
