@@ -41,8 +41,8 @@ function seed(p: URLSearchParams): CloudStatus {
     categories: [category("agenda", on, 4 * 60, 37), category("projects", false, 0, 0), category("tasks", on, 4 * 60, 52, 1), category("stats", false, 0, 0), category("presence", false, 0, 0)],
     devices: on ? [{ id: "d2", name: "Téléphone de Lou", kind: "mobile", pairedAt: now() - 12 * 86_400 }, { id: "d3", name: "Portable", kind: "desktop", pairedAt: now() - 3 * 86_400 }] : [],
     keyEpoch: on ? 2 : 0,
-    shell: { version: "0.1.0-alpha.1", sha256: "ba11e7c1a8419a37a9b3f7f4f75818a8394d27af08d0726394c274b5449a0efd" },
-    untrusted: [],
+    shell: { version: "0.1.0-alpha.1", sha256: "91ccad7b1c6d046c71c9c86d2228a2163128433ce16990c2aeda4b737c4bc447" },
+    untrusted: p.get("untrusted") ? ["Injecté"] : [],
   };
 }
 
@@ -78,10 +78,10 @@ export const cloudFixtures: Record<string, (a: A, p: URLSearchParams) => unknown
   cloud_shell_check: (_a, p) =>
     p.get("shell") === "bad"
       ? { published: true, matches: false, servedVersion: "0.1.0-alpha.1", servedSha256: "0".repeat(64), differing: ["assets/index.js"] }
-      : { published: true, matches: true, servedVersion: "0.1.0-alpha.1", servedSha256: "ba11e7c1a8419a37a9b3f7f4f75818a8394d27af08d0726394c274b5449a0efd", differing: [] },
+      : { published: true, matches: true, servedVersion: "0.1.0-alpha.1", servedSha256: "91ccad7b1c6d046c71c9c86d2228a2163128433ce16990c2aeda4b737c4bc447", differing: [] },
   cloud_presence: (_a, p) =>
     p.get("live") === "offline"
-      ? { state: "offline", retryIn: 8, friends: [], reason: "Hors ligne ou serveur injoignable." }
+      ? { state: "offline", retryIn: 8, friends: [], reason: "Réseau absent ou serveur injoignable." }
       : { state: "online", retryIn: null, friends: [{ accountId: "f1", status: "online" }, { accountId: "f2", status: "offline" }], reason: null },
   cloud_invites: (_a, p) => (get(p), invites),
   cloud_create: (a) => {

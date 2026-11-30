@@ -15,10 +15,11 @@ Branche `alpha/tekconnect-cloud` (locale, jamais poussée, tirée de `feature/te
 | B1 | Client desktop derrière la feature `cloud` : garde de sortie, client unique, clé d'appareil 0600, DTO en liste blanche, Mobile Sync chiffré (AES-256-GCM, version dans l'AAD, refus du retour en arrière), association (QR, HMAC, code, ECDH+HKDF), deuxième desktop, révocation et rotation de K, invitations vérifiées par empreinte, lien profond, test garde « aucune commande sans la feature » | fait |
 | B1 | Réglages › Confidentialité (Local, TekConnect, Mobile), carte d'invitation, association, kit ; faux backend ; captures clair et sombre | fait |
 | B1 | Test de bout en bout local (binaire `server/` sur 127.0.0.1 + client Rust) | vert |
-| B2 | Client WebSocket de présence sur le desktop | à faire |
-| B2 | PWA `mobile/` | à faire |
-| B2 | `deploy/` (Compose, Caddy, sauvegardes `age`, `DEPLOY.md`, `!.env.example` dans `.gitignore`) ; test de bout en bout `docker compose up` en local | à faire |
-| B2 | Relecture finale `security-review` | à faire |
+| B2 | Décisions du 29/11 : journal des appareils signé en ajout seul (serveur + desktop), rotation pour toute chaîne valide (TKW2), empreinte du compte dans l'enveloppe d'association (TKP1), `recovery_pubkey` obligatoire ; un test par point, dont l'appareil injecté par le serveur | fait |
+| B2 | Client WebSocket de présence sur le desktop (battement 25 s, jitter complet 1 → 60 s, hors ligne, renouvellement de session) et ligne d'état dans Réglages | fait |
+| B2 | PWA `mobile/` (cinq onglets, association WebCrypto, coquille empreintée, service worker, clair et sombre, FR et EN), servie sous `/m/` par le serveur, vecteurs croisés Rust → vitest, « Tester la page servie » sur le desktop | fait |
+| B2 | `deploy/` (Compose, Caddy, image distroless non-root, sauvegardes `age`, `DEPLOY.md`, `!.env.example`) | écrit, validé statiquement ; **jamais lancé** (docker interdit ici) |
+| B2 | Relecture de sécurité finale | voir le journal |
 
 ## Décisions (phase A)
 
@@ -62,6 +63,17 @@ Branche `alpha/tekconnect-cloud` (locale, jamais poussée, tirée de `feature/te
 1. **Trousseau partagé entre desktops** : oui. Chaque clé d'enveloppe d'appareil est **signée par le desktop qui l'a associée**. Les desktops liés se signent mutuellement au moment de la liaison. Le serveur garde ce journal des appareils en ajout seul. Lors d'une rotation, le desktop enveloppe la nouvelle K pour **tous** les appareils du compte dont la chaîne de signatures remonte à un desktop qu'il connaît. Il ignore et signale tout appareil sans chaîne valide, ce qui protège contre un serveur qui injecterait un faux appareil.
 2. **Empreinte du compte sur un desktop lié** : la recevoir du serveur au premier usage, puis la croire (TOFU), **n'est pas acceptable**. L'empreinte voyage dans l'enveloppe chiffrée de l'association, authentifiée par ECDH et confirmée par le code à 6 chiffres. Le desktop lié refuse si le serveur annonce une autre empreinte.
 3. **`recovery_pubkey`** : **obligatoire** pour tout nouveau compte. Les tests de la phase A sont mis à jour pour en fournir une.
+
+## Décisions (phase B2)
+
+- **Clés de réception** : chaque appareil a une clé P-256 de réception, celle qu'il a donnée à l'association (téléphone : non extractible dans IndexedDB ; desktop lié : sa clé de l'offre, gardée dans `secrets.json` ; premier desktop : générée à la création du journal). C'est elle que signe l'entrée `add`, et c'est vers elle que part K (TKW2). W ne sert plus qu'à l'enveloppe d'association et n'est plus gardée.
+- **Signature de K** : un TKW2 est signé Ed25519 par le desktop qui l'envoie ; sans cela, un serveur qui connaît la clé publique du téléphone pourrait lui faire adopter une K à lui et lui servir de fausses copies.
+- **Contre-signature** (`vouch`) : un desktop lié ne signe pour les autres qu'après avoir contre-signé celui qui l'a ajouté (preuve qu'il tient sa clé, et liaison dans les deux sens comme demandé).
+- **Journal et rollback** : chaque client garde la dernière tête vue (`seq`, hachage) et refuse un journal plus court ou réécrit, comme pour les versions des copies.
+- **Page du téléphone servie par le serveur** (`TEKCONNECT_SHELL_DIR`) plutôt que par Caddy : une seule origine, la CSP et les en-têtes viennent du code testé, et le serveur refuse de démarrer si un fichier ne correspond pas à `shell.json`. Caddy ne fait que TLS et proxy.
+- **Empreinte de la coquille** : `mobile/shell.lock.json`, réécrit par le build (reproductible) et versionné, est inclus dans le desktop ; « Tester la page servie » compare fichier par fichier. Cela ne protège qu'au moment du test (risque résiduel accepté, voir le modèle de menaces).
+- **Polices** : Archivo (OFL, 88 Ko) pour les titres seulement, polices système pour le reste : la page reste légère (56 Ko de JS).
+- **Healthcheck** : sous-commande `tekconnect-server healthcheck`, l'image distroless n'ayant ni shell ni curl.
 
 ## Journal
 

@@ -166,3 +166,12 @@ function concat65(jwk: { x: string; y: string }): Uint8Array {
   out.set(unb64u(jwk.y), 33);
   return out;
 }
+
+describe("device log shape", () => {
+  it("refuses an operation or a kind outside the list, even an inherited property name", async () => {
+    const e = { ...(v.devlog.entries[1] as LogEntry) };
+    for (const bad of [{ ...e, op: "constructor" }, { ...e, kind: "toString" }, { ...e, op: "delete" }]) {
+      await expect(verifyLog([v.devlog.entries[0] as LogEntry, bad], unhex(v.devlog.accountFp), null)).rejects.toMatchObject({ code: "devlog_invalid" });
+    }
+  });
+});

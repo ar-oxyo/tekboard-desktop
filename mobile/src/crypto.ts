@@ -262,7 +262,7 @@ export async function verifyLog(entries: LogEntry[], accountFp: Uint8Array, last
   const hashes: string[] = [];
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    if (!(e.op in OPS) || !(e.kind in KINDS) || !/^[0-9a-f]{32}$/.test(e.device_id)) throw new CryptoError("devlog_invalid", "Journal des appareils illisible : refusé.");
+    if (!Object.hasOwn(OPS, e.op) || !Object.hasOwn(KINDS, e.kind) || !/^[0-9a-f]{32}$/.test(e.device_id)) throw new CryptoError("devlog_invalid", "Journal des appareils illisible : refusé.");
     const prev = fixed(e.prev, 32)!;
     const encPub = fixed(e.enc_pub, 65);
     const signPub = fixed(e.sign_pub, 32);

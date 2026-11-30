@@ -287,12 +287,13 @@ pub fn verify(entries: &[LogEntry], account_fp: &[u8; 32], last_seen: Option<(u6
 }
 
 /// Who receives the new K at a rotation: every other device of the server's list whose
-/// entry traces back to the root. The rest is ignored (listed by name).
-pub fn plan_rotation<'a>(view: &View, server: &'a [(String, String)], own_id: &str) -> (Vec<(&'a str, [u8; 65])>, Vec<String>) {
+/// entry traces back to the root, except those this computer revoked. The rest is ignored
+/// (listed by name).
+pub fn plan_rotation<'a>(view: &View, server: &'a [(String, String)], own_id: &str, revoked: &[String]) -> (Vec<(&'a str, [u8; 65])>, Vec<String>) {
     let mut wrap = Vec::new();
     let mut ignored = Vec::new();
     for (id, name) in server.iter().filter(|(id, _)| id != own_id) {
-        match view.trusted(id) {
+        match view.trusted(id).filter(|_| !revoked.contains(id)) {
             Some(d) => wrap.push((id.as_str(), d.enc_pub)),
             None => ignored.push(name.clone()),
         }
@@ -383,10 +384,14 @@ pub mod tests {
         assert_eq!(v.rejected.len(), 2, "{:?}", v.rejected);
         // Not in the log at all, only in the server's device list: ignored at rotation.
         let server_list = vec![(hex(&id(1)), "A".into()), (hex(&id(2)), "B".into()), (hex(&id(3)), "P".into()), (hex(&id(7)), "Faux".into()), (hex(&id(5)), "Fantôme".into())];
-        let (wrap, ignored) = plan_rotation(&v, &server_list, &hex(&id(1)));
+        let (wrap, ignored) = plan_rotation(&v, &server_list, &hex(&id(1)), &[]);
         assert_eq!(wrap.iter().map(|(i, _)| i.to_string()).collect::<Vec<_>>(), vec![hex(&id(2)), hex(&id(3))]);
         assert_eq!(ignored, vec!["Faux".to_string(), "Fantôme".to_string()]);
         assert_eq!(wrap[1].1, enc(3), "wrapped to the key in the signed entry, never one the server picks");
+        // Revoked here: out of the rotation even if the log (or the server) still lists it.
+        let (wrap, ignored) = plan_rotation(&v, &server_list, &hex(&id(1)), &[hex(&id(3))]);
+        assert_eq!(wrap.len(), 1);
+        assert!(ignored.contains(&"P".to_string()));
     }
 
     #[test]

@@ -947,7 +947,7 @@ impl Cloud {
     /// linked it otherwise; then sends the entries the server did not take yet.
     pub fn ensure_log(&self) -> Result<View> {
         let mut view = self.log_view()?;
-        let mut st = self.state();
+        let st = self.state();
         let key = self.store.device_key()?;
         let me = key.verifying_key().to_bytes();
         let own = st.device_id.clone().ok_or_else(not_signed_in)?;
@@ -968,9 +968,10 @@ impl Cloud {
                 }
             }
         }
-        if !st.pending_log.is_empty() && view.signers.contains(&me) {
+        let pending = st.pending_to_send();
+        if !pending.is_empty() && view.signers.contains(&me) {
             let mut left = Vec::new();
-            for a in std::mem::take(&mut st.pending_log) {
+            for a in pending {
                 if self.append_add(&mut view, &a).is_err() {
                     left.push(a);
                 }
@@ -981,7 +982,7 @@ impl Cloud {
         }
         // What the user sees: log entries and devices of the server without a valid chain.
         let server: Vec<(String, String)> = self.devices()?.into_iter().map(|d| (d.id, d.name)).collect();
-        let (_, ignored) = devlog::plan_rotation(&view, &server, &own);
+        let (_, ignored) = devlog::plan_rotation(&view, &server, &own, &self.state().revoked);
         let mut st = self.state();
         st.untrusted = view.rejected.iter().map(|r| format!("entrée {r}")).chain(ignored).collect();
         self.store.save(&st)?;
@@ -1032,11 +1033,15 @@ impl Cloud {
         let mut report = RevokeReport::default();
         {
             let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-            let st = self.state();
+            let mut st = self.state();
             let own = st.device_id.clone().ok_or_else(not_signed_in)?;
             if own == device_id {
                 return Err(AppError::new("cloud_conflict", "C'est cet ordinateur : utilise « Quitter TekConnect ».".to_string()));
             }
+            // Remembered first: whatever happens next (a server that refuses the log entry,
+            // a network cut), this device never gets K from this computer again.
+            st.mark_revoked(device_id);
+            self.store.save(&st)?;
             let mut view = self.ensure_log()?;
             self.with_session(|c| c.ok("DELETE", &format!("/v1/devices/{device_id}"), Body::None))?;
             if let Some(dev) = view.trusted(device_id).cloned() {
@@ -1047,7 +1052,7 @@ impl Cloud {
             let k = DataKey::generate()?;
             let epoch = st.key_epoch + 1;
             let server: Vec<(String, String)> = self.devices()?.into_iter().map(|d| (d.id, d.name)).collect();
-            let (wrap, ignored) = devlog::plan_rotation(&view, &server, &own);
+            let (wrap, ignored) = devlog::plan_rotation(&view, &server, &own, &st.revoked);
             for (id, enc) in wrap {
                 let raw = devlog::unhex16(id).ok_or_else(not_signed_in)?;
                 let wrapped = crypto::wrap_for_device(&enc, &raw, epoch, &k, &key)?;

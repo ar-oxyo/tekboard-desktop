@@ -232,7 +232,7 @@ async fn open(t: &Target) -> std::result::Result<Box<dyn Stream>, String> {
     let tcp = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect((t.host.as_str(), t.port)))
         .await
         .map_err(|_| "Serveur injoignable (délai dépassé).".to_string())?
-        .map_err(|_| "Hors ligne ou serveur injoignable.".to_string())?;
+        .map_err(|_| "Réseau absent ou serveur injoignable.".to_string())?;
     if !t.tls {
         return Ok(Box::new(tcp));
     }

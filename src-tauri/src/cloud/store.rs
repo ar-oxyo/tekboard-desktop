@@ -67,6 +67,9 @@ pub struct CloudState {
     /// Devices of the server's list (or entries of the log) without a valid chain, by name
     /// or position, at the last check. Shown to the user; they never receive K.
     pub untrusted: Vec<String>,
+    /// Devices revoked from this computer: never given K again, whatever the server or the
+    /// log say, and never written back into the log (security review of B2).
+    pub revoked: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -81,6 +84,21 @@ pub struct PendingAdd {
 }
 
 impl CloudState {
+    /// Remembers a revocation before anything else happens: the device leaves the pending
+    /// log entries and the local list, and stays out of every later rotation.
+    pub fn mark_revoked(&mut self, id: &str) {
+        if !self.revoked.iter().any(|r| r == id) {
+            self.revoked.push(id.to_string());
+        }
+        self.pending_log.retain(|p| p.device_id != id);
+        self.devices.retain(|d| d.id != id);
+    }
+
+    /// The log entries still to send, never one of a revoked device.
+    pub fn pending_to_send(&self) -> Vec<PendingAdd> {
+        self.pending_log.iter().filter(|p| !self.revoked.contains(&p.device_id)).cloned().collect()
+    }
+
     pub fn enabled(&self, cat: &str) -> bool {
         self.categories.get(cat).copied().unwrap_or(false)
     }
@@ -224,6 +242,20 @@ mod tests {
         let s = CloudState::default();
         assert!(CATEGORIES.iter().all(|c| !s.enabled(c)));
         assert!(!s.signed_in());
+    }
+
+    #[test]
+    fn a_revoked_device_leaves_the_pending_log_and_never_comes_back() {
+        let add = |id: &str| PendingAdd { device_id: id.into(), kind: "mobile".into(), enc_pub: "k".into(), sign_pub: None };
+        let mut s = CloudState { pending_log: vec![add("lost"), add("kept")], devices: vec![KnownDevice { id: "lost".into(), ..Default::default() }], ..Default::default() };
+        s.mark_revoked("lost");
+        s.mark_revoked("lost");
+        assert_eq!(s.revoked, vec!["lost".to_string()]);
+        assert_eq!(s.pending_to_send().iter().map(|p| p.device_id.as_str()).collect::<Vec<_>>(), vec!["kept"]);
+        assert!(s.devices.is_empty());
+        // Even if an old entry comes back (state written by an older version), it is not sent.
+        s.pending_log.push(add("lost"));
+        assert_eq!(s.pending_to_send().len(), 1);
     }
 
     #[test]
