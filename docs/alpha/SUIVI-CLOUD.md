@@ -75,6 +75,13 @@ Branche `alpha/tekconnect-cloud` (locale, jamais poussée, tirée de `feature/te
 - **Polices** : Archivo (OFL, 88 Ko) pour les titres seulement, polices système pour le reste : la page reste légère (56 Ko de JS).
 - **Healthcheck** : sous-commande `tekconnect-server healthcheck`, l'image distroless n'ayant ni shell ni curl.
 
+## Décisions (orchestrateur, 30/11/2026, points ouverts de B2)
+
+1. **Sauvegardes** : 14 jours de rétention par défaut, réglable dans `.env`. L'adresse de contact pour les demandes de suppression reste un champ à remplir par l'utilisateur dans `.env` (`CONTACT_EMAIL`). Aucune adresse réelle n'est versionnée.
+2. **Application installée plutôt qu'une page web** : c'est la piste suivante, notée dans THREAT-MODEL.md comme la seule vraie parade au risque de page piégée. On ne la fait pas dans l'alpha.
+3. **Présence des amis dans Connect** : oui, à faire quand l'alpha reprendra. Ce sera une ligne discrète « En ligne via TekConnect » dans la liste des contacts de Connect, en plus des deux chiffres déjà affichés dans Réglages.
+4. **Archivo sur la page du téléphone** : on la garde, pour garder le même caractère que le desktop. À réduire à un sous-ensemble latin quand l'alpha reprendra.
+
 ## Journal
 
 - 2026-11-28 : modèle de menaces et architecture ; serveur complet de la phase A et ses tests (42 verts) ; démarrage local réel testé (`/healthz`, en-têtes, journaux expurgés, base 0600 dans un dossier 0700, arrêt propre). Clippy non installé sur la machine : non lancé.
