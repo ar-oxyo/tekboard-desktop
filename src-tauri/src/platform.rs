@@ -31,17 +31,11 @@ pub fn home_dir() -> Option<PathBuf> {
 }
 
 /// The home folder in the form `std::fs::canonicalize` gives, for "is this inside the home
-/// folder?" checks on canonical paths. Unix: `$HOME` as it is (unchanged behaviour). Windows:
-/// canonicalized too, since a canonical path there starts with `\\?\`.
+/// folder?" checks on canonical paths: a `$HOME` reached through a link (`/home` moved
+/// elsewhere) is resolved like the paths it is compared with; on Windows a canonical path
+/// starts with `\\?\`. A home that cannot be resolved is kept as it is.
 pub fn home_canonical() -> Option<PathBuf> {
-    #[cfg(unix)]
-    {
-        home_dir()
-    }
-    #[cfg(windows)]
-    {
-        home_dir().and_then(|h| std::fs::canonicalize(h).ok())
-    }
+    home_dir().map(|h| std::fs::canonicalize(&h).unwrap_or(h))
 }
 
 /// Whether `p` itself is a symbolic link (writing to it would land elsewhere).
@@ -63,7 +57,6 @@ pub fn is_path_like(name: &str) -> bool {
 
 // ───────────────────────────── permissions ─────────────────────────────
 
-/// Sets the permission bits of `p` (Unix). Windows has no such bits: nothing is done.
 /// A path part Windows would not write as a plain file of that name: a device (`CON`, `NUL`,
 /// `COM1`…, with any extension), an alternate data stream (`a:b`), or a trailing dot or space
 /// (dropped by Windows, so two names could land on one file). Pure, so tested on any system.
@@ -74,6 +67,7 @@ pub fn windows_unsafe_name(part: &str) -> bool {
     device || part.contains(':') || part.ends_with('.') || part.ends_with(' ')
 }
 
+/// Sets the permission bits of `p` (Unix). Windows has no such bits: nothing is done.
 pub fn set_mode(p: &Path, mode: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {

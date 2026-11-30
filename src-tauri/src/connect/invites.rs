@@ -65,7 +65,8 @@ impl SpaceInvite {
 pub fn queue(conn: &Connection, inv: &SpaceInvite, now: i64) -> Result<()> {
     purge(conn, now)?;
     let here: i64 = conn.query_row("SELECT COUNT(*) FROM space_invites WHERE space = ?1 AND to_fp != ?2", params![inv.space, inv.to], |r| r.get(0))?;
-    let all: i64 = conn.query_row("SELECT COUNT(*) FROM space_invites", [], |r| r.get(0))?;
+    // The one this replaces is not counted.
+    let all: i64 = conn.query_row("SELECT COUNT(*) FROM space_invites WHERE NOT (to_fp = ?1 AND space = ?2)", params![inv.to, inv.space], |r| r.get(0))?;
     if here >= PER_SPACE || all >= TOTAL {
         return Err(AppError::new("too_many", "Trop d'invitations en attente"));
     }

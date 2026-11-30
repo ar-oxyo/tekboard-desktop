@@ -253,8 +253,8 @@ pub fn from_markdown(md: &str) -> Vec<u8> {
         }
     }
     if lay.truncated {
-        lay.truncated = false;
-        lay.line("…", MARGIN, 10.5, Font::Italic, true, None);
+        // The last page is full: the cut is marked in its bottom margin.
+        lay.page.push_str(&format!("BT 0.35 g /{} 10.5 Tf {MARGIN:.1} {:.1} Td {} Tj ET\n", Font::Italic.name(), MARGIN - 24.0, pdf_string("[…]")));
     }
     lay.pages.push(std::mem::take(&mut lay.page));
     write(&lay.pages)
@@ -337,6 +337,7 @@ mod tests {
         let huge = "ligne\n".repeat(20_000);
         let pdf = text(&from_markdown(&huge));
         assert!(pdf.contains(&format!("/Count {MAX_PAGES}")));
+        assert!(pdf.contains("([\\205])"), "the cut is said");
         assert!(text(&from_markdown("")).contains("/Count 1"), "an empty dossier is still one page");
     }
 }
