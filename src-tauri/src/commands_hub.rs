@@ -223,9 +223,8 @@ pub fn hub_repo(state: State<'_, AppState>, id: i64) -> Result<Option<RepoView>>
 #[tauri::command(async)]
 pub fn hub_export(path: String, markdown: String) -> Result<String> {
     let p = PathBuf::from(&path);
-    let home = crate::platform::home_canonical().unwrap_or_default();
-    let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| d.starts_with(&home));
-    if !p.is_absolute() || ext_of(&p) != "md" || !parent_ok || markdown.len() > 2 * 1024 * 1024 {
+    let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| crate::platform::in_home(&d));
+    if !p.is_absolute() || ext_of(&p) != "md" || !parent_ok || crate::platform::is_link(&p) || markdown.len() > 2 * 1024 * 1024 {
         return Err(AppError::new("invalid_path", "Choisis un fichier .md dans ton dossier personnel"));
     }
     std::fs::write(&p, markdown)?;
@@ -236,9 +235,8 @@ pub fn hub_export(path: String, markdown: String) -> Result<String> {
 #[tauri::command(async)]
 pub fn hub_export_pdf(path: String, markdown: String) -> Result<String> {
     let p = PathBuf::from(&path);
-    let home = crate::platform::home_canonical().unwrap_or_default();
-    let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| d.starts_with(&home));
-    if !p.is_absolute() || ext_of(&p) != "pdf" || !parent_ok || markdown.len() > 2 * 1024 * 1024 {
+    let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| crate::platform::in_home(&d));
+    if !p.is_absolute() || ext_of(&p) != "pdf" || !parent_ok || crate::platform::is_link(&p) || markdown.len() > 2 * 1024 * 1024 {
         return Err(AppError::new("invalid_path", "Choisis un fichier .pdf dans ton dossier personnel"));
     }
     std::fs::write(&p, crate::textpdf::from_markdown(&markdown))?;
