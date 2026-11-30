@@ -4,6 +4,7 @@ The optional server behind TekConnect (account, presence, friends, invitation li
 Mobile Sync (end-to-end encrypted copies for the phone). TekBoard works fully without it.
 It is a separate crate: it is not part of the desktop app's dependency graph.
 
+Install on a VPS: [`INSTALL.md`](INSTALL.md) (French, one page); details in [`docs/server/TECHNICAL.md`](../docs/server/TECHNICAL.md).
 Design and limits: [`docs/alpha/TEKCONNECT.md`](../docs/alpha/TEKCONNECT.md).
 Threat model: [`docs/alpha/THREAT-MODEL.md`](../docs/alpha/THREAT-MODEL.md).
 
