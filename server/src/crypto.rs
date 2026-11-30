@@ -1,0 +1,172 @@
+//! Randomness, ids, tokens and signatures. Only proven crates: `getrandom`, `sha2`,
+//! `subtle`, `ed25519-dalek`. Nothing here invents a primitive.
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use ed25519_dalek::{Signature, VerifyingKey};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+/// Prefix of every session token, so secret scanners and `log::redact` recognise it.
+pub const TOKEN_PREFIX: &str = "tkc_";
+/// Domain separation for the login signature.
+pub const AUTH_DOMAIN: &[u8] = b"TekConnect auth v1\0";
+
+/// Bytes from the OS generator. A failure is fatal: never a zero or weak token.
+pub fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut b = [0u8; N];
+    getrandom::fill(&mut b).expect("OS randomness unavailable");
+    b
+}
+
+/// A random 128-bit id, 32 lowercase hex characters.
+pub fn new_id() -> String {
+    hex::encode(random_bytes::<16>())
+}
+
+pub fn is_id(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    Sha256::digest(data).into()
+}
+
+/// A new session token and the hash that is stored. The token itself is never stored.
+pub fn new_token() -> (String, [u8; 32]) {
+    let token = format!("{TOKEN_PREFIX}{}", b64(&random_bytes::<32>()));
+    let hash = sha256(token.as_bytes());
+    (token, hash)
+}
+
+/// Shape check before hashing: `tkc_` + 43 base64url characters.
+pub fn is_token(s: &str) -> bool {
+    s.strip_prefix(TOKEN_PREFIX).is_some_and(|rest| {
+        rest.len() == 43 && rest.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    })
+}
+
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.ct_eq(b).into()
+}
+
+pub fn b64(data: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(data)
+}
+
+pub fn unb64(s: &str) -> Option<Vec<u8>> {
+    URL_SAFE_NO_PAD.decode(s.as_bytes()).ok()
+}
+
+/// Public fingerprint of an account key: hex SHA-256.
+pub fn fingerprint(pubkey: &[u8]) -> String {
+    hex::encode(sha256(pubkey))
+}
+
+/// An Ed25519 public key, refusing malformed and weak (small-order) keys.
+pub fn parse_pubkey(bytes: &[u8]) -> Option<VerifyingKey> {
+    let arr: [u8; 32] = bytes.try_into().ok()?;
+    let key = VerifyingKey::from_bytes(&arr).ok()?;
+    (!key.is_weak()).then_some(key)
+}
+
+/// The exact bytes a client signs to log in. The server origin is bound in, so a
+/// signature collected by another server is useless here.
+pub fn auth_message(origin: &str, challenge_id: &[u8; 16], nonce: &[u8; 32], pubkey: &[u8; 32]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(AUTH_DOMAIN.len() + origin.len() + 1 + 16 + 32 + 32);
+    m.extend_from_slice(AUTH_DOMAIN);
+    m.extend_from_slice(origin.as_bytes());
+    m.push(0);
+    m.extend_from_slice(challenge_id);
+    m.extend_from_slice(nonce);
+    m.extend_from_slice(pubkey);
+    m
+}
+
+/// Domain separation for the recovery signature.
+pub const RECOVER_DOMAIN: &[u8] = b"TekConnect recover v1\0";
+
+/// The exact bytes signed by both the recovery key and the new device key to replace a
+/// lost desktop key. The new key is bound in, so the recovery signature cannot be
+/// replayed for another key, and the device signature proves the new key is held.
+pub fn recover_message(origin: &str, challenge_id: &[u8; 16], nonce: &[u8; 32], recovery: &[u8; 32], new_key: &[u8; 32]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(RECOVER_DOMAIN.len() + origin.len() + 1 + 16 + 32 + 64);
+    m.extend_from_slice(RECOVER_DOMAIN);
+    m.extend_from_slice(origin.as_bytes());
+    m.push(0);
+    m.extend_from_slice(challenge_id);
+    m.extend_from_slice(nonce);
+    m.extend_from_slice(recovery);
+    m.extend_from_slice(new_key);
+    m
+}
+
+/// Strict verification (no malleable signatures, no weak keys).
+pub fn verify(key: &VerifyingKey, msg: &[u8], sig: &[u8]) -> bool {
+    match Signature::from_slice(sig) {
+        Ok(sig) => key.verify_strict(msg, &sig).is_ok(),
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn tokens_are_random_and_hashed() {
+        let (a, ha) = new_token();
+        let (b, hb) = new_token();
+        assert_ne!(a, b);
+        assert_ne!(ha, hb);
+        assert!(is_token(&a));
+        assert_eq!(sha256(a.as_bytes()), ha);
+        assert!(!is_token("tkc_short"));
+        assert!(!is_token(&a.replace("tkc_", "xyz_")));
+    }
+
+    #[test]
+    fn ids_are_128_bit_hex() {
+        let id = new_id();
+        assert!(is_id(&id));
+        assert!(!is_id("0123"));
+        assert!(!is_id(&id.to_uppercase()));
+    }
+
+    #[test]
+    fn signature_round_trip_and_origin_binding() {
+        let sk = SigningKey::from_bytes(&random_bytes::<32>());
+        let pk = sk.verifying_key();
+        let (cid, nonce) = (random_bytes::<16>(), random_bytes::<32>());
+        let msg = auth_message("https://a.example", &cid, &nonce, pk.as_bytes());
+        let sig = sk.sign(&msg).to_bytes();
+        assert!(verify(&pk, &msg, &sig));
+        let other = auth_message("https://b.example", &cid, &nonce, pk.as_bytes());
+        assert!(!verify(&pk, &other, &sig));
+        assert!(!verify(&pk, &msg, &sig[..63]));
+    }
+
+    #[test]
+    fn recovery_signature_is_bound_to_the_new_key_and_separated_from_login() {
+        let rec = SigningKey::from_bytes(&random_bytes::<32>());
+        let (cid, nonce) = (random_bytes::<16>(), random_bytes::<32>());
+        let (k1, k2) = (random_bytes::<32>(), random_bytes::<32>());
+        let msg = recover_message("https://a.example", &cid, &nonce, rec.verifying_key().as_bytes(), &k1);
+        let sig = rec.sign(&msg).to_bytes();
+        assert!(verify(&rec.verifying_key(), &msg, &sig));
+        let other = recover_message("https://a.example", &cid, &nonce, rec.verifying_key().as_bytes(), &k2);
+        assert!(!verify(&rec.verifying_key(), &other, &sig));
+        let login = auth_message("https://a.example", &cid, &nonce, rec.verifying_key().as_bytes());
+        assert!(!verify(&rec.verifying_key(), &login, &sig));
+    }
+
+    #[test]
+    fn weak_keys_are_refused() {
+        // The identity point (small order).
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        assert!(parse_pubkey(&identity).is_none());
+        assert!(parse_pubkey(&[0u8; 31]).is_none());
+    }
+}

@@ -2437,5 +2437,170 @@ export const api = {
   desktopStatus: () => invoke<DesktopStatus>("desktop_status"),
   desktopApply: () => invoke<DesktopStatus>("desktop_apply"),
 
+  // TekConnect Cloud (alpha, `--features cloud` builds only; see lib/cloud.ts).
+  cloudStatus: () => invoke<CloudStatus>("cloud_status"),
+  cloudCreate: (server: string, displayName: string) => invoke<CloudCreated>("cloud_create", { server, displayName }),
+  cloudRecover: (server: string, code: string) => invoke<CloudStatus>("cloud_recover", { server, code }),
+  cloudJoinStart: (link: string) => invoke<CloudJoining>("cloud_join_start", { link }),
+  cloudJoinPoll: () => invoke<CloudStatus | null>("cloud_join_poll"),
+  cloudSetCategory: (category: string, enabled: boolean, deleteRemote: boolean) => invoke<CloudStatus>("cloud_set_category", { category, enabled, deleteRemote }),
+  cloudSyncNow: () => invoke<CloudSyncReport>("cloud_sync_now"),
+  cloudDeleteRemote: (category: string | null) => invoke<CloudStatus>("cloud_delete_remote", { category }),
+  cloudPairStart: (kind: "mobile" | "desktop") => invoke<CloudPairStart>("cloud_pair_start", { kind }),
+  cloudPairPoll: (pairId: string) => invoke<CloudPairPoll>("cloud_pair_poll", { pairId }),
+  cloudPairConfirm: (pairId: string, deviceName: string) => invoke<CloudKnownDevice>("cloud_pair_confirm", { pairId, deviceName }),
+  cloudPairCancel: (pairId: string) => invoke<void>("cloud_pair_cancel", { pairId }),
+  cloudDevices: () => invoke<CloudDevice[]>("cloud_devices"),
+  cloudPresence: () => invoke<CloudLive>("cloud_presence"),
+  cloudShellCheck: () => invoke<CloudShellCheck>("cloud_shell_check"),
+  cloudRevoke: (deviceId: string) => invoke<CloudRevokeReport>("cloud_revoke", { deviceId }),
+  cloudInviteCreate: (invite: CloudNewInvite) => invoke<CloudInviteCard>("cloud_invite_create", { invite }),
+  cloudInvites: () => invoke<CloudInviteCard[]>("cloud_invites"),
+  cloudInviteRevoke: (id: string) => invoke<void>("cloud_invite_revoke", { id }),
+  cloudInviteOpen: (link: string) => invoke<CloudInviteView>("cloud_invite_open", { link }),
+  cloudInviteAccept: (link: string) => invoke<CloudAccepted>("cloud_invite_accept", { link }),
+  cloudLeave: () => invoke<void>("cloud_leave"),
+  cloudDeleteAccount: () => invoke<void>("cloud_delete_account"),
+
   startup: () => invoke<{ page: string | null; sheet: string | null; theme: string | null; repo: string | null; pick: string | null; tool: string | null; run: string | null; report: number | null; anchor: string | null }>("startup"),
 };
+
+// ---- TekConnect Cloud (mirrors of cloud::service, camelCase) ----
+
+export interface CloudCategory {
+  id: "agenda" | "projects" | "tasks" | "stats" | "presence";
+  enabled: boolean;
+  version: number;
+  lastSync: number | null;
+  /** Fields the egress guard masked at the last upload. */
+  masked: number;
+}
+
+export interface CloudKnownDevice {
+  id: string;
+  name: string;
+  kind: "mobile" | "desktop";
+  pairedAt: number;
+}
+
+export interface CloudStatus {
+  signedIn: boolean;
+  server: string | null;
+  displayName: string;
+  deviceId: string | null;
+  safetyCode: string | null;
+  hasRecovery: boolean;
+  categories: CloudCategory[];
+  devices: CloudKnownDevice[];
+  keyEpoch: number;
+  shell: { version: string; sha256: string } | null;
+  /** Devices or log entries without a valid chain of signatures: never given the key. */
+  untrusted: string[];
+}
+
+export interface CloudCreated {
+  status: CloudStatus;
+  recoveryCode: string;
+}
+
+export interface CloudJoining {
+  code: string;
+  server: string;
+}
+
+export interface CloudPairStart {
+  pairId: string;
+  kind: "mobile" | "desktop";
+  link: string;
+  qr: { size: number; path: string };
+  expiresAt: number;
+}
+
+export interface CloudPairPoll {
+  state: "open" | "offered" | "confirmed" | "consumed";
+  code: string | null;
+}
+
+export interface CloudDevice {
+  id: string;
+  kind: "mobile" | "desktop";
+  name: string;
+  createdAt: number;
+  lastSeenAt: number | null;
+  current: boolean;
+  presenceRead: boolean;
+}
+
+export interface CloudSyncReport {
+  sent: string[];
+  masked: number;
+  failed: string[];
+}
+
+export interface CloudLive {
+  state: "off" | "connecting" | "online" | "offline";
+  retryIn: number | null;
+  friends: Array<{ accountId: string; status: string }>;
+  reason: string | null;
+}
+
+export interface CloudShellCheck {
+  published: boolean;
+  matches: boolean;
+  servedVersion: string | null;
+  servedSha256: string | null;
+  differing: string[];
+}
+
+export interface CloudRevokeReport {
+  rewrapped: number;
+  ignored: string[];
+  resent: string[];
+}
+
+export interface CloudNewInvite {
+  kind: "friend" | "space" | "hub";
+  permissions?: string[];
+  ttlDays?: number;
+  maxUses?: number;
+  target?: string;
+  title?: string;
+  message?: string;
+  showName?: boolean;
+}
+
+export interface CloudInviteCard {
+  id: string;
+  kind: string;
+  permissions: string[];
+  title: string | null;
+  message: string | null;
+  showName: boolean;
+  maxUses: number;
+  uses: number;
+  expiresAt: number;
+  revoked: boolean;
+  url: string;
+  deepLink: string;
+  safetyCode: string;
+}
+
+export interface CloudInviteView {
+  id: string;
+  kind: string;
+  permissions: string[];
+  inviterName: string | null;
+  title: string | null;
+  message: string | null;
+  expiresAt: number;
+  usesLeft: number;
+  safetyCode: string;
+  verified: boolean;
+}
+
+export interface CloudAccepted {
+  kind: string;
+  permissions: string[];
+  target: string | null;
+  inviterAccountId: string;
+}

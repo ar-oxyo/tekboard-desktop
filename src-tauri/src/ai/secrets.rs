@@ -52,6 +52,11 @@ pub fn get(name: &str) -> Option<String> {
     get_with_source(name).map(|(k, _)| k)
 }
 
+/// A value of another secrets file with the same rules (the cloud client's own file).
+pub fn get_in(path: &Path, name: &str) -> Option<String> {
+    read_all(path).get(name).and_then(Value::as_str).map(str::to_string).filter(|v| !v.is_empty())
+}
+
 /// Saves (`Some`) or removes (`None`) a key. The file is replaced in one step.
 pub fn set(name: &str, value: Option<&str>) -> Result<()> {
     let path = file().ok_or_else(|| crate::error::AppError::new("not_ready", "TekBoard démarre encore"))?;

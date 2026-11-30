@@ -1,0 +1,147 @@
+//! TekConnect Cloud server (alpha). See `docs/alpha/TEKCONNECT.md` and
+//! `docs/alpha/THREAT-MODEL.md`.
+
+pub mod api;
+pub mod clock;
+pub mod config;
+pub mod crypto;
+pub mod db;
+pub mod devlog;
+pub mod error;
+pub mod extract;
+pub mod guard;
+pub mod log;
+pub mod presence;
+pub mod purge;
+pub mod ratelimit;
+pub mod routes;
+pub mod shell;
+pub mod social;
+
+use std::sync::Arc;
+
+use axum::extract::DefaultBodyLimit;
+use axum::handler::Handler as _;
+use axum::middleware::from_fn_with_state;
+use axum::routing::{delete, get, post, put};
+use axum::Router;
+
+use crate::clock::Clock;
+use crate::config::Config;
+use crate::db::Db;
+use crate::log::Logger;
+use crate::presence::Presence;
+use crate::ratelimit::{Limiters, RateLimiter};
+use crate::routes::{account, auth, devlog as devlog_routes, invites, pair, relations, sync, ws};
+
+/// Largest JSON body accepted anywhere.
+pub const JSON_LIMIT: usize = 16 * 1024;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Db,
+    pub cfg: Arc<Config>,
+    pub clock: Arc<dyn Clock>,
+    pub log: Logger,
+    pub presence: Arc<Presence>,
+    pub limits: Arc<Limiters>,
+    /// The phone's page under `/m/`, when `TEKCONNECT_SHELL_DIR` is set and checks out.
+    pub shell: Arc<Option<shell::Shell>>,
+}
+
+impl AppState {
+    pub fn new(cfg: Config, db: Db, clock: Arc<dyn Clock>, log: Logger) -> Self {
+        let limits = Limiters {
+            global: RateLimiter::new(&cfg.rate_global, clock.clone()),
+            public: RateLimiter::new(&cfg.rate_public, clock.clone()),
+            write: RateLimiter::new(&cfg.rate_write, clock.clone()),
+        };
+        Self {
+            db,
+            cfg: Arc::new(cfg),
+            clock,
+            log,
+            presence: Arc::new(Presence::default()),
+            limits: Arc::new(limits),
+            shell: Arc::new(None),
+        }
+    }
+
+    pub fn with_shell(mut self, s: shell::Shell) -> Self {
+        self.shell = Arc::new(Some(s));
+        self
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    // Unauthenticated routes that deserve a tighter limit per address.
+    let public = Router::new()
+        .route("/v1/auth/challenge", post(auth::challenge))
+        .route("/v1/auth/login", post(auth::login))
+        .route("/v1/auth/recover", post(auth::recover))
+        .route("/v1/pair/{id}/offer", post(pair::offer))
+        .route("/v1/pair/{id}/claim", post(pair::claim))
+        .route("/i/{id}", get(invites::preview_page))
+        .route_layer(from_fn_with_state(state.clone(), ratelimit::public));
+
+    let api = Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/m", get(shell::root))
+        .route("/m/", get(shell::index))
+        .route("/m/{*path}", get(shell::file))
+        .route("/v1/auth/logout", post(auth::logout))
+        .route("/v1/me", get(account::me).patch(account::patch_me))
+        .route("/v1/account", delete(account::delete_account))
+        .route("/v1/devices", get(account::devices))
+        .route("/v1/devices/{id}", delete(account::revoke_device).patch(account::patch_device))
+        .route("/v1/devices/log", get(devlog_routes::list).post(devlog_routes::append))
+        .route("/v1/devices/{id}/wrapped-key", put(account::put_wrapped_key))
+        .route("/v1/friends", get(relations::friends))
+        .route("/v1/friends/requests", post(relations::request))
+        .route("/v1/friends/requests/{id}", delete(relations::cancel_request))
+        .route("/v1/friends/requests/{id}/accept", post(relations::accept_request))
+        .route("/v1/friends/requests/{id}/decline", post(relations::decline_request))
+        .route("/v1/friends/{account}", delete(relations::remove_friend))
+        .route("/v1/blocks", get(relations::blocks).post(relations::block))
+        .route("/v1/blocks/{account}", delete(relations::unblock))
+        .route("/v1/notifications", get(relations::notifications).delete(relations::clear_notifications))
+        .route("/v1/notifications/read", post(relations::read_notifications))
+        .route("/v1/presence", get(relations::presence))
+        .route("/v1/ws", get(ws::upgrade))
+        .route("/v1/invites", get(invites::list).post(invites::create))
+        .route("/v1/invites/{id}", get(invites::details).delete(invites::revoke))
+        .route("/v1/invites/{id}/accept", post(invites::accept))
+        .route("/v1/pair", post(pair::create))
+        .route("/v1/pair/{id}", get(pair::state).delete(pair::cancel))
+        .route("/v1/pair/{id}/confirm", post(pair::confirm))
+        .route("/v1/sync", get(sync::list).delete(sync::delete_all))
+        .route("/v1/sync/key", get(sync::key))
+        .route(
+            "/v1/sync/{cat}",
+            put(sync::put.layer(DefaultBodyLimit::max(sync::MAX_BLOB)))
+                .get(sync::get)
+                .delete(sync::delete),
+        );
+
+    Router::new()
+        .merge(public)
+        .merge(api)
+        .fallback(|| async { error::ApiError::NotFound })
+        .layer(DefaultBodyLimit::max(JSON_LIMIT))
+        .layer(axum::middleware::from_fn(security_headers))
+        .layer(from_fn_with_state(state.clone(), ratelimit::global))
+        .layer(from_fn_with_state(state.clone(), log::access_log))
+        .with_state(state)
+}
+
+/// Defaults for every response: no sniffing, no caching, no framing, no referrer.
+async fn security_headers(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::http::{header, HeaderValue};
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.entry(header::X_CONTENT_TYPE_OPTIONS).or_insert(HeaderValue::from_static("nosniff"));
+    h.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
+    h.entry(header::REFERRER_POLICY).or_insert(HeaderValue::from_static("no-referrer"));
+    h.entry(header::X_FRAME_OPTIONS).or_insert(HeaderValue::from_static("DENY"));
+    res
+}

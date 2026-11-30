@@ -1,0 +1,28 @@
+# TekConnect Cloud behind Caddy: TLS (Let's Encrypt, or `tls internal` for a local try),
+# HTTP/2 and 3, security headers, and the backend reached on the internal network only.
+# No access log: Caddy would write client addresses and paths (invitation ids). The
+# server's own log is redacted (route templates, no IP).
+(tls-auto) {
+}
+
+(tls-internal) {
+	tls internal
+}
+
+{$TEKCONNECT_DOMAIN} {
+	import tls-{$TEKCONNECT_TLS_MODE}
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy tekconnect:8787 {
+		# The client address, for rate limits only (never logged by the server).
+		header_up X-Forwarded-For {remote_host}
+	}
+}
