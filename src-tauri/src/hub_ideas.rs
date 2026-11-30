@@ -225,8 +225,10 @@ pub fn restore(conn: &Connection, r: &Removed) -> Result<Idea> {
         Some(g) if group_exists(conn, g)? => Some(g),
         _ => None,
     };
+    // Project and idea ids may be taken again by newer ones (no AUTOINCREMENT): a node born
+    // after what pointed to it is someone else.
     let project = match i.project_id {
-        Some(p) if hub::get(conn, p).is_ok() => Some(p),
+        Some(p) if born(conn, &Node::new("project", p))?.is_some_and(|b| b <= i.updated_at) => Some(p),
         _ => None,
     };
     // Ideas have no AUTOINCREMENT: a newer idea may have taken the id meanwhile.
@@ -240,7 +242,7 @@ pub fn restore(conn: &Connection, r: &Removed) -> Result<Idea> {
     let (old, new) = (Node::new("idea", i.id), Node::new("idea", id));
     for l in r.links.iter().filter(|l| ORIGINS.contains(&l.origin.as_str())) {
         let other = if l.a == old { &l.b } else if l.b == old { &l.a } else { continue };
-        if other == &old || !exists(&tx, other)? {
+        if other == &old || !exists(&tx, other)? || born(&tx, other)?.is_some_and(|b| b > l.created_at) {
             continue;
         }
         let (a, b) = ordered(new.clone(), other.clone());
@@ -308,6 +310,17 @@ fn numeric(id: &str) -> Option<i64> {
 }
 
 /// A node that a link may name: an existing idea, project or capture, or a skill id.
+/// When an idea or a project was created (`None` for other kinds or a missing one).
+fn born(conn: &Connection, n: &Node) -> Result<Option<i64>> {
+    let sql = match n.kind.as_str() {
+        "idea" => "SELECT created_at FROM hub_ideas WHERE id = ?1",
+        "project" => "SELECT created_at FROM hub_projects WHERE id = ?1",
+        _ => return Ok(None),
+    };
+    let Some(id) = numeric(&n.id) else { return Ok(None) };
+    Ok(conn.query_row(sql, [id], |r| r.get(0)).optional()?)
+}
+
 pub fn exists(conn: &Connection, n: &Node) -> Result<bool> {
     let one = |sql: &str, id: i64| -> Result<bool> { Ok(conn.query_row(sql, [id], |_| Ok(())).optional()?.is_some()) };
     Ok(match (n.kind.as_str(), numeric(&n.id)) {
@@ -785,6 +798,20 @@ mod tests {
         assert_eq!(get(&conn, a.id).unwrap().title, "Covoiturage");
         delete_group(&conn, g.id).unwrap();
         assert_eq!(get(&conn, a.id).unwrap().group_id, None, "the ideas of a deleted group stay");
+    }
+
+    #[test]
+    fn undo_never_ties_an_idea_to_a_newer_project_that_took_the_id() {
+        let conn = db::open_in_memory().unwrap();
+        let a = idea(&conn, "Robot");
+        let p = promote(&conn, a.id, None, NOW).unwrap();
+        let removed = delete(&conn, a.id).unwrap();
+        hub::delete(&conn, p.id).unwrap();
+        let other = hub::save(&conn, &Project { name: "Autre".into(), ..Default::default() }, NOW + 60).unwrap();
+        assert_eq!(other.id, p.id, "SQLite gave the id again");
+        let back = restore(&conn, &removed).unwrap();
+        assert_eq!(back.project_id, None);
+        assert!(links(&conn).unwrap().is_empty(), "no link to the newer project");
     }
 
     #[test]
