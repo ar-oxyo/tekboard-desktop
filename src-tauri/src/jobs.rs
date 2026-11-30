@@ -819,9 +819,16 @@ mod tests {
             assert_eq!(o.code, Some(3));
             assert_eq!(o.stdout, "out:bonjour\n");
             assert_eq!(o.stderr, "err\n");
-            // A command that ends at once is not rounded up to the 80 ms polling step.
-            let quick = job.run(&["true".to_string()], &dir, Duration::from_secs(5), &[])?;
-            assert!(quick.duration_ms < 60, "{} ms", quick.duration_ms);
+            // A command that ends at once is not rounded up to the 80 ms polling step. Best of
+            // three: one slow spawn on a loaded machine (full suite, CI) is not what this checks.
+            let mut quick = u64::MAX;
+            for _ in 0..3 {
+                quick = quick.min(job.run(&["true".to_string()], &dir, Duration::from_secs(5), &[])?.duration_ms);
+                if quick < 60 {
+                    break;
+                }
+            }
+            assert!(quick < 60, "{quick} ms");
             assert!(lines.contains(&"out:bonjour".to_string()) && lines.contains(&"err".to_string()), "{lines:?}");
             let merged = job.run(&sh("echo a; echo b >&2"), &dir, Duration::from_secs(5), &[])?;
             assert!(merged.output.contains('a') && merged.output.contains('b') && merged.stdout.is_empty());
