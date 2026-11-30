@@ -1,0 +1,346 @@
+#!/usr/bin/env bash
+# Administration de TekBoard Server (installé par server/install.sh).
+# shellcheck disable=SC1091,SC2034
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+
+KEY_DIR=${TEKBOARD_KEY_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tekboard-server}
+
+usage() {
+  cat << 'EOF'
+Usage : tekboard-server [--yes] <commande> [options]
+
+  status                  état des services, version, dernière sauvegarde
+  logs [-f] [service]     journaux (suivre avec -f)
+  restart                 redémarre les services et attend la santé
+  update [--prebuilt F] [--no-backup]
+                          code (git pull), reconstruction, relance ; retour automatique en cas d'échec
+  backup                  sauvegarde chiffrée (age) tout de suite
+  restore FICHIER [--key CLE_PRIVEE]
+                          restaure une sauvegarde (demande confirmation)
+  rollback                revient à la version précédente
+  uninstall [--purge]     retire conteneurs et images, GARDE les données ;
+                          --purge supprime aussi les volumes (il faut taper le domaine)
+  doctor                  diagnostic : DNS, certificat, santé, disque, sauvegarde
+EOF
+}
+
+require_install() {
+  [ -f "$ENV_FILE" ] || die "Pas d'installation ici (deploy/.env absent) : lance d'abord server/install.sh."
+  command -v docker > /dev/null 2>&1 || die "Docker est absent."
+  load_release
+}
+
+image_exists() { docker image inspect "tekconnect-server:$1" > /dev/null 2>&1; }
+
+# Starts a backup now (the backup service makes one as it starts) and waits for the file.
+backup_now() {
+  local marker dir waited=0
+  marker=$(mktemp)
+  dir=$(backup_dir)
+  dc restart backup > /dev/null
+  while [ "$waited" -lt 90 ]; do
+    if [ -n "$(find "$dir" -maxdepth 1 -name 'tekconnect-*.db.age' -newer "$marker" -type f 2> /dev/null | head -n 1)" ]; then
+      rm -f "$marker"
+      return 0
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+  rm -f "$marker"
+  return 1
+}
+
+cmd_status() {
+  require_install
+  local h
+  info "Domaine   : $(env_get TEKCONNECT_DOMAIN) ($(env_get TEKBOARD_MODE))"
+  info "Version   : $(release_get TAG) (précédente : $(release_get PREVIOUS))"
+  dc ps
+  h=$(last_backup_hours)
+  if [ -n "$h" ]; then info "Sauvegarde : il y a $h h (dossier $(backup_dir))"; else info "Sauvegarde : aucune pour l'instant"; fi
+}
+
+cmd_logs() {
+  require_install
+  local follow=() svc=()
+  for a in "$@"; do
+    case $a in -f | --follow) follow=(-f) ;; *) svc+=("$a") ;; esac
+  done
+  dc logs --tail 200 ${follow[@]+"${follow[@]}"} ${svc[@]+"${svc[@]}"}
+}
+
+cmd_restart() {
+  require_install
+  dc restart
+  wait_healthy 120 || die "Le serveur n'est pas healthy : tekboard-server logs"
+  ok "Redémarré, le serveur est healthy."
+}
+
+cmd_backup() {
+  require_install
+  info "Sauvegarde en cours (copie SQLite cohérente, chiffrée avec age)..."
+  if backup_now; then
+    ok "Sauvegarde écrite dans $(backup_dir) (chiffrée : seule ta clé privée age la relit)."
+  else
+    die "Pas de nouvelle sauvegarde après 90 s : tekboard-server logs backup (le dossier est-il à 65532 ?)"
+  fi
+}
+
+cmd_update() {
+  local prebuilt='' do_backup=1 old prev tag source
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --prebuilt) prebuilt=${2:-}; shift 2 ;;
+      --no-backup) do_backup=0; shift ;;
+      *) die "Option inconnue : $1" ;;
+    esac
+  done
+  require_install
+  old=$(release_get TAG)
+  prev=$(release_get PREVIOUS)
+
+  if [ "$(git -C "$ROOT" rev-parse --show-toplevel 2> /dev/null || true)" = "$ROOT" ]; then
+    info "Récupération du code (git pull --ff-only)..."
+    git -C "$ROOT" pull --ff-only || die "git pull a échoué : règle-le à la main, rien n'a été changé."
+  else
+    info "Ce dossier n'est pas un clone git : remplace toi-même les fichiers avant, puis relance."
+  fi
+
+  source=build
+  if [ -n "$prebuilt" ]; then
+    [ -f "$prebuilt" ] || die "--prebuilt : $prebuilt introuvable."
+    [ "$(head -c 4 "$prebuilt" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || die "$prebuilt n'est pas un exécutable Linux (ELF)."
+    mkdir -p "$PREBUILT_DIR"
+    install -m 0755 "$prebuilt" "$PREBUILT_DIR/tekconnect-server"
+  fi
+  if [ -f "$PREBUILT_DIR/tekconnect-server" ]; then
+    source=prebuilt
+    tag=$(compute_tag "$PREBUILT_DIR/tekconnect-server")
+  else
+    tag=$(compute_tag)
+  fi
+  if [ "$tag" = "$old" ] && image_exists "$tag"; then
+    ok "Déjà à jour ($tag)."
+    return 0
+  fi
+
+  if [ "$do_backup" = 1 ]; then
+    info "Sauvegarde avant la mise à jour (les migrations de la base ne se défont pas)..."
+    if backup_now; then ok "Sauvegarde faite."; else warn "Sauvegarde impossible : on continue (--no-backup l'évite)."; fi
+  fi
+
+  export TEKCONNECT_TAG=$tag TEKCONNECT_SERVER_SOURCE=$source
+  info "Construction de $tag ($source)..."
+  dc build || die "La construction a échoué : rien n'a changé, la version $old tourne toujours."
+  release_set "$tag" "$old"
+  dc up -d
+  if wait_healthy 120; then
+    ok "Version $tag en service (précédente gardée : ${old:-aucune})."
+    [ "$(https_get /healthz)" = ok ] || warn "https://$(env_get TEKCONNECT_DOMAIN)/healthz ne répond pas encore : tekboard-server doctor"
+    return 0
+  fi
+  warn "La nouvelle version n'est pas healthy."
+  if [ -z "$old" ] || ! image_exists "$old"; then
+    die "Pas de version précédente à remettre : tekboard-server logs"
+  fi
+  warn "Retour automatique à $old."
+  release_set "$old" "$prev"
+  export TEKCONNECT_TAG=$old
+  if [ -f "$PREBUILT_DIR/tekconnect-server" ]; then export TEKCONNECT_SERVER_SOURCE=prebuilt; fi
+  dc up -d
+  if wait_healthy 120; then
+    die "Mise à jour annulée : $old tourne de nouveau. Cause probable : tekboard-server logs"
+  fi
+  die "Retour à $old lancé mais pas healthy : tekboard-server logs ; au pire, restore d'une sauvegarde."
+}
+
+cmd_rollback() {
+  require_install
+  local cur prev
+  cur=$(release_get TAG)
+  prev=$(release_get PREVIOUS)
+  [ -n "$prev" ] || die "Pas de version précédente enregistrée."
+  image_exists "$prev" || die "L'image de la version précédente ($prev) n'existe plus (supprimée ?)."
+  info "Version actuelle $cur, retour à $prev."
+  info "Attention : si la nouvelle version a migré la base, l'ancienne peut la refuser ; dans ce cas, restore."
+  confirm "Revenir à $prev ?" || die "Annulé."
+  release_set "$prev" "$cur"
+  export TEKCONNECT_TAG=$prev
+  dc up -d
+  wait_healthy 120 || die "Pas healthy après le retour : tekboard-server logs"
+  ok "$prev est en service."
+}
+
+cmd_restore() {
+  local file='' key='' tmpdir out tag
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --key) key=${2:-}; shift 2 ;;
+      *) file=$1; shift ;;
+    esac
+  done
+  [ -n "$file" ] || die "Usage : tekboard-server restore FICHIER.db.age [--key CLE_PRIVEE]"
+  [ -f "$file" ] || die "$file introuvable."
+  require_install
+  key=${key:-$KEY_DIR/backup-age.key}
+  [ -f "$key" ] || die "Clé privée age introuvable ($key). Donne-la avec --key (elle n'est pas censée rester sur le serveur : copie-la ici le temps de la restauration, puis retire-la)."
+  command -v age > /dev/null 2>&1 || die "age est absent."
+  tag=$(release_get TAG)
+  image_exists "$tag" || die "Image tekconnect-server:$tag absente : lance install.sh ou update."
+
+  warn "La restauration REMPLACE la base actuelle par $file. Les données plus récentes que cette sauvegarde sont perdues."
+  confirm "Restaurer maintenant ?" || die "Annulé."
+
+  tmpdir=$(mktemp -d)
+  chmod 700 "$tmpdir"
+  # shellcheck disable=SC2064 # tmpdir is fixed now
+  trap "shred -u '$tmpdir/tekconnect.db' 2>/dev/null || rm -f '$tmpdir/tekconnect.db'; rmdir '$tmpdir' 2>/dev/null || true" EXIT
+  out=$tmpdir/tekconnect.db
+  info "Déchiffrement..."
+  if [ -r "$file" ]; then
+    age -d -i "$key" -o "$out" "$file" || die "Déchiffrement impossible (mauvaise clé ?)."
+  else
+    sudo cat "$file" | age -d -i "$key" -o "$out" || die "Déchiffrement impossible (mauvaise clé ?)."
+  fi
+
+  info "Arrêt du serveur et des sauvegardes..."
+  dc stop tekconnect backup
+  info "Contrôle d'intégrité puis remplacement de la base..."
+  docker run --rm --network none --user 0 --entrypoint sh \
+    -v tekconnect_data:/data -v "$tmpdir":/in:ro "tekconnect-backup:$tag" -c \
+    'set -e
+     [ "$(sqlite3 /in/tekconnect.db "PRAGMA integrity_check")" = ok ]
+     rm -f /data/tekconnect.db-wal /data/tekconnect.db-shm
+     cp /in/tekconnect.db /data/tekconnect.db
+     chown 65532:65532 /data/tekconnect.db
+     chmod 600 /data/tekconnect.db' || {
+    dc up -d || true
+    die "Restauration refusée (sauvegarde corrompue ?) : la base d'avant est intacte, services relancés."
+  }
+  dc up -d
+  if wait_healthy 120; then
+    ok "Base restaurée, le serveur est healthy."
+    info "Les téléphones refusent une copie Mobile Sync plus ancienne que la dernière vue : relance une synchronisation depuis l'ordinateur."
+  else
+    die "Restauration faite mais le serveur n'est pas healthy : tekboard-server logs"
+  fi
+}
+
+# A confirmation that --yes never answers: the user must type it.
+typed() { # typed "text to type"
+  local answer=''
+  printf 'Tape « %s » pour confirmer : ' "$1" >&2
+  read -r answer || answer=''
+  [ "$answer" = "$1" ]
+}
+
+cmd_uninstall() {
+  local purge=0 domain img
+  for a in "$@"; do
+    case $a in --purge) purge=1 ;; *) die "Option inconnue : $a" ;; esac
+  done
+  require_install
+  domain=$(env_get TEKCONNECT_DOMAIN)
+  if [ "$purge" = 1 ]; then
+    warn "PURGE : tous les comptes, amitiés, invitations et copies Mobile Sync de $domain seront supprimés, ainsi que les certificats. Impossible à annuler."
+    warn "Les sauvegardes chiffrées (dossier $(backup_dir)), deploy/.env et ta clé age ne sont PAS supprimées."
+    typed "$domain" || die "Domaine non confirmé : rien n'a été supprimé."
+    typed "supprimer les données" || die "Deuxième confirmation refusée : rien n'a été supprimé."
+    dc down -v --remove-orphans
+    ok "Conteneurs et volumes supprimés."
+  else
+    info "Les conteneurs et les images seront retirés ; les données (volumes) sont gardées."
+    confirm "Désinstaller ?" || die "Annulé."
+    dc down --remove-orphans
+  fi
+  while IFS= read -r img; do
+    [ -z "$img" ] || docker rmi "$img" > /dev/null 2>&1 || true
+  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^tekconnect-(server|backup):' || true)
+  rm -f "$RELEASE_FILE"
+  ok "Images tekconnect retirées."
+  if [ "$purge" = 0 ]; then
+    info "Données gardées : relance server/install.sh pour retrouver ton serveur tel quel. (--purge pour tout effacer.)"
+  fi
+}
+
+cmd_doctor() {
+  require_install
+  local domain problems=0 state svc h end days interval ws fp free_mb
+  domain=$(env_get TEKCONNECT_DOMAIN)
+  bad() { warn "$*"; problems=$((problems + 1)); }
+
+  step "Services"
+  for svc in tekconnect caddy backup; do
+    state=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$(dc ps -q "$svc" 2> /dev/null | head -n 1)" 2> /dev/null || true)
+    if [ "$state" = healthy ] || [ "$state" = running ]; then ok "$svc : $state"; else bad "$svc : ${state:-arrêté}"; fi
+  done
+
+  step "DNS"
+  dns_report "$domain"
+
+  step "Certificat et HTTPS"
+  if [ "$(env_get TEKCONNECT_TLS_MODE)" = internal ]; then
+    info "  Mode internal : certificat de l'autorité locale de Caddy, pas de contrôle de date."
+  elif command -v openssl > /dev/null 2>&1; then
+    end=$(echo | openssl s_client -connect "$domain:443" -servername "$domain" 2> /dev/null | openssl x509 -noout -enddate 2> /dev/null | sed 's/^notAfter=//' || true)
+    if [ -z "$end" ]; then
+      bad "Aucun certificat lu sur $domain:443 (DNS, pare-feu, ou Caddy n'a pas encore obtenu le certificat)."
+    else
+      days=$((($(date -d "$end" +%s) - $(date +%s)) / 86400))
+      if [ "$days" -ge 15 ]; then ok "Certificat valable encore $days jours"; else bad "Certificat expire dans $days jours : tekboard-server logs caddy"; fi
+    fi
+  fi
+  if [ "$(https_get /healthz)" = ok ]; then ok "https://$domain/healthz : ok"; else bad "https://$domain/healthz ne répond pas."; fi
+  ws=$(ws_code)
+  if [ "$ws" = 101 ]; then ok "WebSocket /v1/ws : 101"; else bad "WebSocket /v1/ws : code $ws (101 attendu)"; fi
+  fp=$(shell_fingerprint)
+  if [ -n "$fp" ]; then ok "Page du téléphone : empreinte $fp"; else bad "/m/shell.json ne répond pas (page du téléphone absente)."; fi
+
+  step "Disque"
+  free_mb=$(df -Pk "$DEPLOY" | awk 'NR == 2 {print int($4 / 1024)}')
+  if [ "$free_mb" -ge 2000 ]; then ok "$free_mb Mo libres"; else bad "Seulement $free_mb Mo libres (docker image prune -f peut aider)."; fi
+
+  step "Sauvegarde"
+  h=$(last_backup_hours)
+  interval=$(env_get BACKUP_INTERVAL_HOURS)
+  interval=${interval:-24}
+  if [ -z "$h" ]; then
+    bad "Aucune sauvegarde dans $(backup_dir) : tekboard-server backup"
+  elif [ "$h" -le $((interval * 2)) ]; then
+    ok "Dernière sauvegarde il y a $h h"
+  else
+    bad "Dernière sauvegarde il y a $h h (une toutes les $interval h) : tekboard-server logs backup"
+  fi
+  info "  Pense à copier $(backup_dir) hors du serveur (une sauvegarde sur la même machine ne protège pas de sa perte)."
+
+  if [ "$problems" -eq 0 ]; then ok "Tout est en ordre."; else warn "$problems point(s) à regarder."; return 1; fi
+}
+
+# --- main ------------------------------------------------------------------------------
+while [ $# -gt 0 ]; do
+  case $1 in
+    --yes | -y) YES=1; shift ;;
+    --help | -h) usage; exit 0 ;;
+    *) break ;;
+  esac
+done
+[ $# -gt 0 ] || { usage >&2; exit 2; }
+COMMAND=$1
+shift
+case $COMMAND in
+  status) cmd_status "$@" ;;
+  logs) cmd_logs "$@" ;;
+  restart) cmd_restart "$@" ;;
+  update) cmd_update "$@" ;;
+  backup) cmd_backup "$@" ;;
+  restore) cmd_restore "$@" ;;
+  rollback) cmd_rollback "$@" ;;
+  uninstall) cmd_uninstall "$@" ;;
+  doctor) cmd_doctor "$@" ;;
+  help) usage ;;
+  *) usage >&2; die "Commande inconnue : $COMMAND" ;;
+esac

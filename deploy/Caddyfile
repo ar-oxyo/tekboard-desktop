@@ -2,6 +2,11 @@
 # HTTP/2 and 3, security headers, and the backend reached on the internal network only.
 # No access log: Caddy would write client addresses and paths (invitation ids). The
 # server's own log is redacted (route templates, no IP).
+{
+	# Contact address for the certificate authority (expiry notices).
+	email {$TEKCONNECT_CONTACT}
+}
+
 (tls-auto) {
 }
 
@@ -21,6 +26,8 @@
 	request_body {
 		max_size 1MB
 	}
+	# The WebSocket (/v1/ws, presence) goes through here too: reverse_proxy forwards the
+	# Upgrade handshake by itself. The server cuts idle sockets (no heartbeat after 60 s).
 	reverse_proxy tekconnect:8787 {
 		# The client address, for rate limits only (never logged by the server).
 		header_up X-Forwarded-For {remote_host}

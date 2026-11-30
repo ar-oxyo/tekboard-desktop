@@ -17,6 +17,7 @@ while :; do
     if sqlite3 "$DB" ".backup '$tmp'" && age -r "$AGE_RECIPIENT" -o "$OUT/tekconnect-$stamp.db.age.part" "$tmp"; then
       mv "$OUT/tekconnect-$stamp.db.age.part" "$OUT/tekconnect-$stamp.db.age"
       echo "sauvegarde $stamp chiffrée"
+      touch /tmp/backup-ok
     else
       echo "sauvegarde $stamp échouée" >&2
       rm -f "$OUT/tekconnect-$stamp.db.age.part"
@@ -24,6 +25,8 @@ while :; do
     rm -f "$tmp"
     # Rotation: older than KEEP days goes (a deleted account leaves the backups by then).
     find "$OUT" -name 'tekconnect-*.db.age' -type f -mtime +"$KEEP" -exec rm -f {} +
+  else
+    touch /tmp/backup-ok   # nothing to back up yet
   fi
   sleep "$EVERY"
 done
