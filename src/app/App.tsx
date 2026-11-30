@@ -1,7 +1,8 @@
 import { useStaleMyPrompt } from "../features/myepitech/freshness";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useChannel } from "../lib/channel";
 import { PageBarSlot, PageHeader, Spinner } from "../components/ui";
 import { Toaster } from "../components/Toaster";
 import { Tooltips } from "../components/Tooltips";
@@ -67,6 +68,7 @@ const PlaygroundPage = lazyPage("playground");
 const ArenaPage = lazyPage("arena");
 const BoardsPage = lazyPage("boards");
 const SpacePage = lazyPage("space");
+const PhonePage = lazyPage("phone");
 const HubPage = lazyPage("hub");
 // HUB's ideas and constellation load the first time HUB is opened (or hovered).
 const IdeasPage = lazyPage("ideas");
@@ -119,6 +121,10 @@ export function App() {
   const page = useUi((s) => s.page);
   const setPage = useUi((s) => s.setPage);
   useEffect(() => remember(page), [page]);
+  // Ctrl+0 (Phone) only where the cloud feature is compiled in; the key handler reads it from here.
+  const compiled = useChannel().data?.features;
+  const features = useRef<readonly string[]>([]);
+  features.current = compiled ?? [];
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);
   const openLauncher = useUi((s) => s.openLauncher);
   const launch = useUi((s) => s.launch);
@@ -329,9 +335,9 @@ export function App() {
       } else if (key === "n" && !e.shiftKey) {
         e.preventDefault();
         openLauncher({ mode: "new" });
-      } else if (/^[1-9,]$/.test(key)) {
+      } else if (/^[0-9,]$/.test(key)) {
         const section = sectionForKey(key);
-        if (!section) return;
+        if (!section || (section.feature && !features.current.includes(section.feature))) return;
         e.preventDefault();
         openPage(entryOf(section));
       }
@@ -497,6 +503,11 @@ export function App() {
               <PageHeader title="TekLive" subtitle={t("Coder à plusieurs sur un projet, en direct")} />
               <LivePage />
             </>
+          )}
+          {page === "phone" && (
+            <Suspense fallback={<Spinner />}>
+              <PhonePage />
+            </Suspense>
           )}
           {page === "space" && (
             <Suspense fallback={<Spinner />}>

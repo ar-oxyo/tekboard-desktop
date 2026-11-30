@@ -3,10 +3,12 @@ import { Modal } from "../components/Modal";
 import { Kbd } from "../components/ui";
 import { useUi } from "../lib/store";
 import { t } from "../lib/i18n";
-import { SECTIONS, sectionKey } from "./sections";
+import { useChannel } from "../lib/channel";
+import { sectionAvailable, SECTIONS, sectionKey } from "./sections";
 
 export function ShortcutsDialog() {
   const open = useUi((s) => s.shortcutsOpen);
+  const features = useChannel().data?.features ?? [];
   const close = () => useUi.setState({ shortcutsOpen: false });
   const groups: Array<{ title: string; rows: Array<[string, string]> }> = [
     {
@@ -23,7 +25,7 @@ export function ShortcutsDialog() {
         ["Échap", t("Fermer la fenêtre ouverte")],
       ],
     },
-    { title: t("Aller à"), rows: SECTIONS.flatMap((s) => (sectionKey(s) ? [[`Ctrl ${sectionKey(s)}`, s.label] as [string, string]] : [])) },
+    { title: t("Aller à"), rows: SECTIONS.filter((s) => sectionAvailable(s, features)).flatMap((s) => (sectionKey(s) ? [[`Ctrl ${sectionKey(s)}`, s.label] as [string, string]] : [])) },
     {
       title: t("Capture et éditeurs"),
       rows: [

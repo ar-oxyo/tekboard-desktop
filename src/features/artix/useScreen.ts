@@ -31,6 +31,7 @@ export const SCREEN_OF: Record<Page, string> = {
   connect: "connect",
   live: "connect",
   space: "connect",
+  phone: "phone",
 };
 
 const TAB_OF: Partial<Record<Page, string>> = { git: "git", testing: "checks", library: "libraries" };

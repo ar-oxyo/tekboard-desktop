@@ -3,14 +3,17 @@
 // shows them as tabs in the page bar (`tabs`).
 import type { Page } from "../lib/store";
 import { t } from "../lib/i18n";
+import type { Feature } from "../lib/channel";
 
 export interface Section {
-  id: "today" | "projects" | "hub" | "planning" | "school" | "stats" | "lab" | "connect" | "resources" | "settings";
+  id: "today" | "projects" | "hub" | "planning" | "school" | "stats" | "lab" | "connect" | "phone" | "resources" | "settings";
   label: string;
   /** `dev`: shown only in developer mode (Settings → About). */
   pages: Array<{ page: Page; label: string; dev?: boolean }>;
   /** Its screens are tabs in the page bar instead of sidebar entries. */
   tabs?: boolean;
+  /** Exists only in a build with this optional part compiled in (TekBoard Dev). */
+  feature?: Feature;
 }
 
 export const SECTIONS: Section[] = [
@@ -24,6 +27,8 @@ export const SECTIONS: Section[] = [
   { id: "stats", label: "Stats", pages: [{ page: "analytics", label: "Stats" }] },
   { id: "lab", label: t("Labo"), pages: [{ page: "playground", label: "Playground" }, { page: "arena", label: "Arena" }, { page: "boards", label: t("Tableaux") }], tabs: true },
   { id: "connect", label: "Connect", pages: [{ page: "connect", label: t("Personnes") }, { page: "live", label: "TekLive" }, { page: "space", label: "TekSpace" }], tabs: true },
+  // Phone: the mobile companion. Only where the `cloud` feature is compiled (TekBoard Dev).
+  { id: "phone", label: "Phone", pages: [{ page: "phone", label: "Phone" }], feature: "cloud" },
   { id: "resources", label: t("Modèles"), pages: [{ page: "templates", label: t("Modèles") }] },
   { id: "settings", label: t("Réglages"), pages: [{ page: "settings", label: t("Réglages") }, { page: "prompts", label: "Prompts" }, { page: "cozy", label: "Cozy Fox", dev: true }], tabs: true },
 ];
@@ -43,10 +48,16 @@ export function remember(page: Page) {
 }
 export const entryOf = (s: Section): Page => last.get(s.id) ?? s.pages[0].page;
 
-/** The key that opens a section with Ctrl: 1 to 9 for the first nine, the comma for Settings. */
+/** Whether a section exists in this build: those tied to a feature need it compiled in. */
+export const sectionAvailable = (s: Section, features: readonly Feature[]): boolean => !s.feature || features.includes(s.feature);
+
+/** The key that opens a section with Ctrl: 1 to 9 for the first nine, the comma for Settings,
+ *  0 for the one tied to a feature (Phone). Numbers skip those, so a release build and TekBoard
+ *  Dev keep the same keys for the same sections. */
 export function sectionKey(s: Section): string | null {
   if (s.id === "settings") return ",";
-  const i = SECTIONS.filter((x) => x.id !== "settings").indexOf(s);
+  if (s.feature) return SECTIONS.filter((x) => x.feature).indexOf(s) === 0 ? "0" : null;
+  const i = SECTIONS.filter((x) => x.id !== "settings" && !x.feature).indexOf(s);
   return i >= 0 && i < 9 ? String(i + 1) : null;
 }
 

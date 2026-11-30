@@ -14,7 +14,7 @@ import { PAGE_ICON } from "./pageIcons";
 import { preloadPages } from "./lazyPages";
 import { entryOf, pageLabel, sectionKey, SECTIONS, sectionOf, visiblePages } from "./sections";
 import { t } from "../lib/i18n";
-import { useIsDev } from "../lib/channel";
+import { useFeature, useIsDev } from "../lib/channel";
 
 /** Dots along the progress arc of the Dev logo (as scripts/theme-icons.mjs draws its icon). */
 const RING_DOTS = [...Array(14).fill("0 50"), "0 242.48"].join(" ");
@@ -64,6 +64,7 @@ export function Sidebar() {
   const repos = useRepos();
   const pinned = (repos.data ?? []).filter((r) => r.meta.favorite && r.meta.visibility === null).slice(0, 5);
   const current = sectionOf(page);
+  const hasPhone = useFeature("cloud");
   useEffect(() => {
     const on = () => setRail(!rail);
     window.addEventListener("tekboard:toggle-rail", on);
@@ -137,6 +138,7 @@ export function Sidebar() {
           {item("analytics")}
           {item("playground")}
           {item("connect")}
+          {hasPhone && item("phone")}
         </div>
 
         {pinned.length > 0 && <Pinned rail={rail} repos={pinned} />}

@@ -19,7 +19,7 @@ export const CATEGORY_INFO: Record<CloudCategoryId, { label: string; sends: stri
     never: t("Jamais leur dossier, leur dépôt ni leurs fichiers."),
   },
   tasks: {
-    label: t("Tâches"),
+    label: t("Organisation"),
     sends: t("Titre, priorité, échéance et état des tâches ouvertes, et de celles faites cette semaine."),
     never: t("Jamais les notes des tâches, ni tes idées."),
   },

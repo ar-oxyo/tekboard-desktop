@@ -2,21 +2,21 @@
 // part never reaches the server), then the same 6-digit code on both screens, then a
 // confirmation here. Joining from a second computer is the mirror image: paste the link,
 // compare the code, confirm on the first computer.
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Laptop, Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CopyButton } from "../../components/CopyButton";
 import { Modal } from "../../components/Modal";
-import { Button, ErrorNote, Field, Input, Spinner } from "../../components/ui";
+import { Button, cn, ErrorNote, Field, Input, Spinner } from "../../components/ui";
 import { api, asAppError, type CloudPairStart } from "../../lib/api";
 import { expiresIn, groupCode, looksLikePairLink } from "../../lib/cloud";
 import { t } from "../../lib/i18n";
 import { useUi } from "../../lib/store";
 
 /** Always dark modules on a light ground, in both modes: phone cameras read inverted codes badly. */
-function Qr({ qr }: { qr: CloudPairStart["qr"] }) {
+export function Qr({ qr, className = "size-52" }: { qr: CloudPairStart["qr"]; className?: string }) {
   return (
-    <svg viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label={t("QR code d'association")} className="size-52 rounded-md bg-fg text-bg in-data-[mode=light]:bg-surface in-data-[mode=light]:text-fg" shapeRendering="crispEdges">
+    <svg viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label={t("QR code d'association")} className={cn("rounded-md bg-fg text-bg in-data-[mode=light]:bg-surface in-data-[mode=light]:text-fg", className)} shapeRendering="crispEdges">
       <path d={qr.path} fill="currentColor" />
     </svg>
   );
@@ -27,11 +27,14 @@ export function PairCode({ code }: { code: string }) {
   return <p className="display text-3xl tracking-wide text-fg tabular-nums">{groupCode(code)}</p>;
 }
 
-export function PairDialog({ kind, onClose }: { kind: "mobile" | "desktop"; onClose: () => void }) {
+/** The pairing itself (start, wait for the phone's code, confirm, cancel), shared by the dialog
+ *  and the Phone screen. `round` starts a fresh code when it changes (a new QR after expiry). */
+export function usePairing(kind: "mobile" | "desktop", onDone: () => void, round = 0) {
   const toast = useUi((s) => s.toast);
+  const qc = useQueryClient();
   const [name, setName] = useState(kind === "mobile" ? t("Mon téléphone") : t("Mon autre ordinateur"));
   const [done, setDone] = useState(false);
-  const start = useQuery({ queryKey: ["cloud", "pair", kind], queryFn: () => api.cloudPairStart(kind), retry: false, staleTime: Infinity, gcTime: 0 });
+  const start = useQuery({ queryKey: ["cloud", "pair", kind, round], queryFn: () => api.cloudPairStart(kind), retry: false, staleTime: Infinity, gcTime: 0 });
   const pairId = start.data?.pairId;
   const poll = useQuery({
     queryKey: ["cloud", "pair-poll", pairId],
@@ -45,15 +48,23 @@ export function PairDialog({ kind, onClose }: { kind: "mobile" | "desktop"; onCl
     onSuccess: (d) => {
       setDone(true);
       toast({ kind: "ok", title: kind === "mobile" ? t("Téléphone associé") : t("Ordinateur lié"), detail: t("« {name} » reçoit maintenant les copies que tu as activées.", { name: d.name }) });
-      onClose();
+      void qc.invalidateQueries({ queryKey: ["cloud"] });
+      onDone();
     },
   });
-  const close = () => {
+  /** Gives up the current pairing on the server (no-op once confirmed). */
+  const cancel = () => {
     if (pairId && !done) void api.cloudPairCancel(pairId).catch(() => undefined);
+  };
+  return { start, poll, confirm, name, setName, cancel, code: poll.data?.code ?? null, error: start.error ?? poll.error ?? confirm.error };
+}
+
+export function PairDialog({ kind, onClose }: { kind: "mobile" | "desktop"; onClose: () => void }) {
+  const { start, confirm, name, setName, cancel, code, error } = usePairing(kind, onClose);
+  const close = () => {
+    cancel();
     onClose();
   };
-  const code = poll.data?.code;
-  const error = start.error ?? poll.error ?? confirm.error;
   const Icon = kind === "mobile" ? Smartphone : Laptop;
 
   return (

@@ -2462,6 +2462,8 @@ export const api = {
   cloudInviteAccept: (link: string) => invoke<CloudAccepted>("cloud_invite_accept", { link }),
   cloudLeave: () => invoke<void>("cloud_leave"),
   cloudDeleteAccount: () => invoke<void>("cloud_delete_account"),
+  /** Tests a server address (no account needed). Rust command to write: see the Phone report. */
+  cloudServerCheck: (server: string) => invoke<CloudServerCheck>("cloud_server_check", { server }),
 
   startup: () => invoke<{ page: string | null; sheet: string | null; theme: string | null; repo: string | null; pick: string | null; tool: string | null; run: string | null; report: number | null; anchor: string | null }>("startup"),
 };
@@ -2543,6 +2545,17 @@ export interface CloudLive {
   retryIn: number | null;
   friends: Array<{ accountId: string; status: string }>;
   reason: string | null;
+}
+
+/** The result of testing a TekConnect server address before creating an account. */
+export interface CloudServerCheck {
+  kind: "ok" | "dns" | "refused" | "timeout" | "tls" | "not_tekconnect" | "http";
+  httpStatus: number | null;
+  /** The server's version, when it says. */
+  version: string | null;
+  /** Whether it publishes the phone's page (`/m/shell.json`). */
+  mobilePage: boolean;
+  latencyMs: number | null;
 }
 
 export interface CloudShellCheck {
