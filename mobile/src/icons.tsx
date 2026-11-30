@@ -66,3 +66,30 @@ export function Mark({ class: cls }: { class?: string }) {
     </svg>
   );
 }
+
+export const Pin = I(
+  <>
+    <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" />
+    <circle cx="12" cy="10" r="2.3" />
+  </>,
+);
+export const Down = I(<path d="M5 9l7 7 7-7" />);
+export const CloudOff = I(
+  <>
+    <path d="M3.5 3.5l17 17" />
+    <path d="M8.2 5.9A6 6 0 0 1 18 9.5a4 4 0 0 1 2.7 6.3M5.5 18.5A4.5 4.5 0 0 1 4.8 9.7" />
+    <path d="M7 18.5h9" />
+  </>,
+);
+export const Clock = I(
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 2" />
+  </>,
+);
+export const Slash = I(
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M6 6l12 12" />
+  </>,
+);
