@@ -235,5 +235,5 @@ pub fn brain_open_link(state: State<'_, AppState>, id: i64, url: String) -> Resu
     if !ok {
         return Err(AppError::new("url_refused", "Ce lien n'est pas dans la capture."));
     }
-    crate::workspace::spawn_detached(&["xdg-open".to_string(), url], &std::env::temp_dir()).map_err(|e| AppError::new("no_browser", format!("Le navigateur par défaut n'a pas pu démarrer : {e}")))
+    crate::platform::open_url(&url, &std::env::temp_dir()).map_err(|e| AppError::new("no_browser", format!("Le navigateur par défaut n'a pas pu démarrer : {e}")))
 }

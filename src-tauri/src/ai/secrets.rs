@@ -1,4 +1,5 @@
-//! API keys of AI providers (OpenRouter).
+//! API keys of AI providers (OpenRouter), and the calendar subscription links (`calfeed`):
+//! a link is a credential too (whoever holds it reads the agenda).
 //!
 //! They live in their own file, `secrets.json` in the data folder, readable by the user only
 //! (0600, in a 0700 folder), and never in the settings: those are sent to the window as they
@@ -10,7 +11,6 @@
 use crate::error::Result;
 use serde_json::{Map, Value};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -67,12 +67,12 @@ pub fn set_in(path: &Path, name: &str, value: Option<&str>) -> Result<()> {
     };
     let tmp = path.with_extension("json.tmp");
     {
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        let mut f = crate::platform::private(std::fs::OpenOptions::new().write(true).create(true).truncate(true)).open(&tmp)?;
         f.write_all(Value::Object(all).to_string().as_bytes())?;
         f.sync_all()?;
     }
     std::fs::rename(&tmp, path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    crate::platform::restrict_file(path)?;
     Ok(())
 }
 
@@ -86,11 +86,20 @@ pub fn hint(key: &str) -> String {
     }
 }
 
-/// Removes every saved key from `text` (error messages, logs, reports).
+/// Removes every saved key and calendar link from `text` (error messages, logs, reports).
 pub fn scrub(text: &str) -> String {
+    let links: Vec<String> = crate::calfeed::ACCOUNTS.iter().filter_map(|a| get(&crate::calfeed::secret_key(a))).collect();
+    scrub_with(text, get(OPENROUTER).as_deref(), &links)
+}
+
+/// `scrub` with the secrets given (testable without the data folder).
+pub fn scrub_with(text: &str, key: Option<&str>, links: &[String]) -> String {
     let mut out = text.to_string();
-    if let Some(k) = get(OPENROUTER).filter(|k| k.len() >= 8) {
-        out = out.replace(&k, "<clé masquée>");
+    if let Some(k) = key.filter(|k| k.len() >= 8) {
+        out = out.replace(k, "<clé masquée>");
+    }
+    for link in links {
+        out = crate::calfeed::scrub_link(&out, link);
     }
     out
 }
@@ -104,13 +113,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("secrets.json");
         set_in(&p, OPENROUTER, Some("  sk-or-v1-abcdef123456  ")).unwrap();
-        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        if cfg!(unix) {
+            assert_eq!(crate::platform::mode_of(&std::fs::metadata(&p).unwrap()), Some(0o600));
+        }
         assert_eq!(read_all(&p)[OPENROUTER], "sk-or-v1-abcdef123456");
         set_in(&p, "other", Some("x")).unwrap();
         set_in(&p, OPENROUTER, None).unwrap();
         let all = read_all(&p);
         assert!(!all.contains_key(OPENROUTER) && all.contains_key("other"));
+    }
+
+    #[test]
+    fn scrubbing_hides_keys_and_calendar_links() {
+        let link = crate::calfeed::tests::LINK.to_string();
+        let text = format!("key sk-or-v1-abcdef123456 failed; GET {link}: refused; token FAKE0token0for0tests0only42");
+        let clean = scrub_with(&text, Some("sk-or-v1-abcdef123456"), &[link]);
+        assert!(!clean.contains("abcdef123456") && !clean.contains("FAKE0token"), "{clean}");
+        assert!(clean.contains("<clé masquée>") && clean.contains("<lien masqué>"));
+        // Saved in `secrets.json`, a link is found and scrubbed like a key.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("secrets.json");
+        set_in(&p, &crate::calfeed::secret_key("student"), Some(crate::calfeed::tests::LINK)).unwrap();
+        assert_eq!(read_all(&p)[&crate::calfeed::secret_key("student")], crate::calfeed::tests::LINK);
     }
 
     #[test]

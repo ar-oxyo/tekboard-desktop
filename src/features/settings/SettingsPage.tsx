@@ -3,7 +3,7 @@ import { SpotifyCard } from "../space/spotify";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Check, ChevronRight, FolderPlus, RotateCcw, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Select } from "../../components/Select";
 import { Button, Card, CardTitle, cn, Code, ErrorNote, Field, IconButton, Input, PageHeader, Spinner } from "../../components/ui";
 import { COLOR_MODES, crossFade, designHasLight, type ColorMode } from "../../lib/appearance";
@@ -20,6 +20,7 @@ import { DoctorCard } from "./DoctorCard";
 import { CaptureCard } from "./CaptureCard";
 import { AboutPanel } from "./AboutPanel";
 import { AerAccount } from "./AerAccount";
+import { AgendaFeeds } from "./AgendaFeeds";
 import { DeveloperPanel } from "./DeveloperPanel";
 import { DisplaySettings } from "./DisplaySettings";
 import { resolveTab, visibleTabs, type SettingsTab } from "./tabs";
@@ -38,12 +39,10 @@ export function SettingsPage() {
   const [dev] = useDevMode();
   // `--run claude-check` opens the Tools tab. (Hooks stay above the early return below.)
   const [forceTools] = useState(() => useUi.getState().claudeAutoCheck);
-  // A toast's "Voir la mise à jour" opens one tab, once.
-  const [forced] = useState(() => {
-    const tab = useUi.getState().settingsTab;
-    if (tab) useUi.setState({ settingsTab: null });
-    return tab;
-  });
+  // A toast's "Voir la mise à jour" opens one tab, once (read here, cleared by the effect below:
+  // a store update during render would re-render other components mid-render).
+  const [forced] = useState(() => useUi.getState().settingsTab);
+  const opening = useRef(forced);
 
   useEffect(() => {
     if (settings.data && draft === null) setDraft(settings.data);
@@ -52,11 +51,15 @@ export function SettingsPage() {
   const wanted = useUi((u) => u.settingsTab);
   const [pending, setPending] = useState<string | null>(forced);
   useEffect(() => {
-    if (wanted) {
-      setTab(wanted);
-      setPending(null);
-      useUi.setState({ settingsTab: null });
+    if (!wanted) return;
+    useUi.setState({ settingsTab: null });
+    // The tab asked for at opening is shown once, not saved as the usual tab.
+    if (wanted === opening.current) {
+      opening.current = null;
+      return;
     }
+    setTab(wanted);
+    setPending(null);
   }, [wanted, setTab]);
 
   const save = useMutation({
@@ -313,6 +316,7 @@ export function SettingsPage() {
                 </span>
               </label>
             </div>
+            <AgendaFeeds minutes={draft.calSyncMinutes} onMinutes={(calSyncMinutes) => set({ calSyncMinutes })} />
             <AerAccount />
           </Card>
           <div className="flex flex-col gap-4">

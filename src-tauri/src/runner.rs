@@ -4,6 +4,10 @@
 //! else the executable found at the root of the repository. It is started through the
 //! terminal command from Settings, as an argument array: the program path and its
 //! arguments are never pasted into a shell command line.
+//!
+//! Unix: a fixed `sh -c` script (`HOLD`) runs the program and keeps the window open. Windows:
+//! the program is passed straight to the terminal command (never through `cmd /C`), so the
+//! window closes or stays as that terminal decides.
 
 use crate::error::{AppError, Result};
 use crate::jobs::split_command;
@@ -67,6 +71,7 @@ pub fn info(repo: &Path, configured: Option<&str>, args: Option<&str>, terminal_
 
 /// Runs the program, then says how it ended and waits for Enter so the window can be read.
 /// `$0` is a label; the program and its arguments arrive as `"$@"` and are run as they are.
+#[cfg_attr(windows, allow(dead_code))]
 const HOLD: &str = r#""$@"; code=$?; printf '\n[%s exited with code %s] Press Enter to close this window. ' "$1" "$code"; read -r _"#;
 
 /// The argument array that opens a terminal on `repo` running `bin` with `args`.
@@ -91,7 +96,10 @@ pub fn launch_argv(terminal_cmd: &str, repo: &Path, bin: &str, args: Option<&str
         Some(a) => split_command(&format!("x {a}"))?.split_off(1),
         None => vec![],
     };
+    #[cfg(unix)]
     argv.extend(["sh".to_string(), "-c".to_string(), HOLD.to_string(), "tekboard-run".to_string(), format!("./{}", rel.display())]);
+    #[cfg(windows)]
+    argv.push(program.to_string_lossy().into_owned());
     argv.extend(extra);
     Ok(argv)
 }
@@ -102,7 +110,7 @@ pub fn launch(terminal_cmd: &str, repo: &Path, bin: &str, args: Option<&str>) ->
     Ok(repo.join(bin))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

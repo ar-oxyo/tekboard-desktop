@@ -12,7 +12,6 @@ use crate::commands::AppState;
 use crate::error::{AppError, Result};
 use crate::github::GhStatus;
 use serde::Serialize;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -94,6 +93,9 @@ pub struct Facts {
 
 /// Package to install a tool with, on the distribution TekBoard runs on.
 fn install_cmd(tool: &str) -> String {
+    if crate::platform::linux_only() {
+        return windows_install(tool);
+    }
     let (apt, dnf, pacman) = match tool {
         "ssh" => ("openssh-client", "openssh-clients", "openssh"),
         "pdftotext" => ("poppler-utils", "poppler-utils", "poppler"),
@@ -113,6 +115,22 @@ fn install_cmd(tool: &str) -> String {
         "./install.sh".into()
     }
 }
+
+/// Windows: `winget` for what has a Windows build, otherwise why it is not there.
+fn windows_install(tool: &str) -> String {
+    match tool {
+        "git" => "winget install --id Git.Git -e".into(),
+        "gh" => "winget install --id GitHub.cli -e".into(),
+        "python3" => "winget install --id Python.Python.3.13 -e".into(),
+        "ssh" => "Paramètres → Système → Fonctionnalités facultatives → Client OpenSSH".into(),
+        "clang" => "winget install --id LLVM.LLVM -e".into(),
+        "pdftotext" => "Poppler pour Windows, avec pdftotext.exe dans le PATH".into(),
+        t => crate::platform::needs_linux(t),
+    }
+}
+
+/// Tools that only exist on Linux: on Windows their check says so instead of "absent".
+const LINUX_TOOLS: &[&str] = &["valgrind", "gdb", "gcovr", "make", "gcc", "perf"];
 
 /// Tools: name, what for, what depends on it, required.
 const TOOLS: &[(&str, &str, &str, bool)] = &[
@@ -141,6 +159,7 @@ fn tools(out: &mut Vec<Check>) {
         let c = match version_of(bin) {
             Some(v) => check(format!("tool.{bin}"), "Outils", *bin, Status::Ok, v),
             None if crate::settings::which(bin).is_some() => check(format!("tool.{bin}"), "Outils", *bin, Status::Warn, format!("{what} : installé mais ne répond pas à --version.")),
+            None if crate::platform::linux_only() && LINUX_TOOLS.contains(bin) => check(format!("tool.{bin}"), "Outils", *bin, Status::Unconfigured, format!("{what} : {}", crate::platform::needs_linux(bin))),
             None => check(format!("tool.{bin}"), "Outils", *bin, if *required { Status::Error } else { Status::Unconfigured }, format!("{what} : absent.")).command(install_cmd(bin)),
         };
         out.push(c.affects(affects));
@@ -167,8 +186,8 @@ fn github(out: &mut Vec<Check>) {
         GhStatus::Error { message } => check("github", "GitHub", "GitHub CLI", Status::Warn, format!("La vérification a échoué : {message}")),
     };
     out.push(c.affects("liste de tes dépôts GitHub, clonage depuis TekBoard"));
-    let agent = std::env::var_os("SSH_AUTH_SOCK").map(|s| Path::new(&s).exists()).unwrap_or(false);
-    out.push(if agent { check("ssh.agent", "GitHub", "Agent SSH", Status::Ok, "Disponible : tes clés SSH servent sans mot de passe.") } else { check("ssh.agent", "GitHub", "Agent SSH", Status::Warn, "Aucun agent SSH : un clonage SSH peut demander la phrase de passe de ta clé, ou échouer.").command("eval \"$(ssh-agent -s)\" && ssh-add").affects("clonage et push en SSH") });
+    let agent = std::env::var_os("SSH_AUTH_SOCK").map(|s| Path::new(&s).exists()).unwrap_or(false) || (crate::platform::linux_only() && Path::new(r"\\.\pipe\openssh-ssh-agent").exists());
+    out.push(if agent { check("ssh.agent", "GitHub", "Agent SSH", Status::Ok, "Disponible : tes clés SSH servent sans mot de passe.") } else { check("ssh.agent", "GitHub", "Agent SSH", Status::Warn, "Aucun agent SSH : un clonage SSH peut demander la phrase de passe de ta clé, ou échouer.").command(if crate::platform::linux_only() { "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent; ssh-add" } else { "eval \"$(ssh-agent -s)\" && ssh-add" }).affects("clonage et push en SSH") });
 }
 
 fn my_epitech(out: &mut Vec<Check>, f: &Facts, now: i64) {
@@ -208,6 +227,7 @@ fn ai(out: &mut Vec<Check>, deep: bool) {
         let bwrap = crate::ai::sandbox::check();
         out.push(match bwrap {
             Ok(()) => check("ai.sandbox", "IA", "Bac à sable des agents (bubblewrap)", Status::Ok, "Fonctionne."),
+            Err(e) if !crate::ai::sandbox::SUPPORTED => check("ai.sandbox", "IA", "Bac à sable des agents (bubblewrap)", Status::Unconfigured, e),
             Err(e) => check("ai.sandbox", "IA", "Bac à sable des agents (bubblewrap)", Status::Warn, e).command(install_cmd("bwrap")),
         }.affects("moulinette d'Artix, génération de tests"));
     }
@@ -264,6 +284,10 @@ fn teklive(out: &mut Vec<Check>) {
 /// Code Playground and Algorithm Arena: compilers, measuring tools, sandbox limits.
 fn lab(out: &mut Vec<Check>) {
     let cat = "Labo";
+    if !crate::ai::sandbox::SUPPORTED {
+        out.push(check("lab.sandbox", cat, "Bac à sable (bubblewrap)", Status::Unconfigured, crate::ai::sandbox::UNSUPPORTED).affects("Playground, Arena"));
+        return;
+    }
     out.push(match crate::ai::sandbox::check() {
         Ok(()) => check("lab.sandbox", cat, "Bac à sable (bubblewrap)", Status::Ok, "Les programmes du Playground et des benchmarks tournent isolés."),
         Err(e) => check("lab.sandbox", cat, "Bac à sable (bubblewrap)", Status::Error, format!("{e} Sans lui, rien n'est exécuté.")).command(install_cmd("bwrap")),
@@ -300,6 +324,10 @@ fn lab(out: &mut Vec<Check>) {
 }
 
 fn epitech_tools(out: &mut Vec<Check>) {
+    if crate::platform::linux_only() {
+        out.push(check("epiclang", "Epitech", "epiclang et Banana", Status::Unconfigured, crate::platform::needs_linux("epiclang (et donc Banana)")).affects("vérification Banana (style et fichiers du rendu)"));
+        return;
+    }
     let c = crate::checker::detect();
     let ppa = "sudo add-apt-repository ppa:epitech/ppa && sudo apt install epiclang banana-coding-style-checker";
     let item = match (&c.epiclang, c.plugin, &c.repo_checker) {
@@ -312,7 +340,7 @@ fn epitech_tools(out: &mut Vec<Check>) {
 }
 
 fn mode(p: &Path) -> Option<u32> {
-    std::fs::metadata(p).ok().map(|m| m.permissions().mode() & 0o777)
+    std::fs::metadata(p).ok().and_then(|m| crate::platform::mode_of(&m))
 }
 
 fn data(out: &mut Vec<Check>, state: &AppState) {
@@ -339,6 +367,10 @@ fn data(out: &mut Vec<Check>, state: &AppState) {
         if mode(&sec).is_some_and(|m| m & 0o077 != 0) {
             bad.push(format!("{} (lisible par d'autres comptes)", sec.display()));
         }
+    }
+    if crate::platform::linux_only() {
+        out.push(check("perms", "Données", "Permissions", Status::Ok, "Dossiers de TekBoard dans ton profil Windows (%APPDATA%, %LOCALAPPDATA%) : protégés par les droits de ton compte (Windows n'a pas de modes 0700/0600)."));
+        return;
     }
     out.push(if bad.is_empty() { check("perms", "Données", "Permissions", Status::Ok, "Dossiers de TekBoard et clé API lisibles par toi seul.") } else { check("perms", "Données", "Permissions", Status::Warn, format!("Trop ouverts : {}", bad.join(", "))).action("fix:permissions", "Corriger", None) });
 }
@@ -384,6 +416,9 @@ fn updates(out: &mut Vec<Check>, f: &Facts) {
 }
 
 pub fn system() -> String {
+    if cfg!(windows) {
+        return format!("Windows · {}", std::env::consts::ARCH);
+    }
     let distro = std::fs::read_to_string("/etc/os-release").ok().and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()))).unwrap_or_else(|| "Linux".into());
     format!("{distro} · {}", std::env::consts::ARCH)
 }
@@ -423,10 +458,10 @@ pub fn fix(state: &AppState, id: &str) -> Result<String> {
     match id {
         "permissions" => {
             for d in [&state.data_dir, &state.cache_dir] {
-                std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?;
+                crate::platform::restrict_dir(d)?;
             }
             if let Some(sec) = crate::ai::secrets::file().filter(|p| p.exists()) {
-                std::fs::set_permissions(&sec, std::fs::Permissions::from_mode(0o600))?;
+                crate::platform::restrict_file(&sec)?;
             }
             Ok("Permissions corrigées : dossiers en 0700, clé API en 0600.".into())
         }
@@ -436,7 +471,7 @@ pub fn fix(state: &AppState, id: &str) -> Result<String> {
             let dest = dir.join(format!("tekboard-{}.db", chrono::Local::now().format("%Y%m%d-%H%M%S")));
             let conn = state.conn();
             conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])?;
-            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600))?;
+            crate::platform::restrict_file(&dest)?;
             conn.execute_batch("REINDEX; VACUUM;")?;
             Ok(format!("Sauvegarde faite ({}), puis base compactée.", dest.display()))
         }
@@ -464,8 +499,8 @@ pub fn fix(state: &AppState, id: &str) -> Result<String> {
 
 /// The report as Markdown, without anything that identifies the user.
 pub fn export(state: &AppState, r: &Report) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).unwrap_or_default();
+    let home = crate::platform::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+    let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).or_else(|e| if cfg!(windows) { std::env::var("USERNAME") } else { Err(e) }).unwrap_or_default();
     let mut personal: Vec<(String, String)> = Vec::new();
     if let Ok(s) = state.settings() {
         for (i, root) in s.roots.iter().enumerate() {
@@ -540,9 +575,9 @@ mod tests {
     fn fixes_keep_the_data() {
         let (d, s) = state();
         s.conn().execute("INSERT INTO activity (ts, kind) VALUES (1, 'kept')", []).unwrap();
-        std::fs::set_permissions(&s.data_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&s.data_dir, 0o755).unwrap();
         fix(&s, "permissions").unwrap();
-        assert_eq!(mode(&s.data_dir), Some(0o700));
+        assert_eq!(mode(&s.data_dir), if cfg!(unix) { Some(0o700) } else { None });
         let said = fix(&s, "db_optimize").unwrap();
         assert!(said.contains("Sauvegarde"));
         assert_eq!(std::fs::read_dir(d.path().join("data/backups")).unwrap().count(), 1);

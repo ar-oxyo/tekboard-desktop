@@ -8,9 +8,10 @@ import { Menu, MenuChoice, MenuItem, MenuLabel, MenuSeparator } from "../../comp
 import { Button, cn, Dot, DoneCheck, ErrorNote, IconButton, Spinner, Tag } from "../../components/ui";
 import type { PlanTask } from "../../lib/api";
 import { timeAgo } from "../../lib/format";
-import { keys, useNow, usePref } from "../../lib/hooks";
+import { keys, useCalRefresh, useCalStatus, useNow, usePref } from "../../lib/hooks";
+import { feedLines, freshness } from "../../lib/calfeed";
 import { api } from "../../lib/api";
-import { addDays, DEFAULT_FILTERS, fmtDur, MIN, startOfDay, startOfWeek, unplanned, visible, type CalItem, type Filters, type Load, type PlanProject } from "../../lib/plan";
+import { addDays, DEFAULT_FILTERS, fmtDur, hubProjectOf, MIN, startOfDay, startOfWeek, unplanned, visible, type CalItem, type Filters, type Load, type PlanProject } from "../../lib/plan";
 import { invalidate } from "../../lib/sync";
 import { suggestPlan } from "../artix/suggest";
 import { useUi } from "../../lib/store";
@@ -33,7 +34,7 @@ const L_IDEAS = t("Idées");
 const tr = t;
 
 type View = "day" | "week" | "month";
-const FILTER_LABEL: Array<[keyof Filters, string]> = [["work", t("Sessions de travail et tâches")], ["personal", t("Événements et rappels")], ["handins", t("Rendus")], ["school", t("Tes séances d'école")], ["campus", t("Tout le campus")], ["holidays", t("Vacances")]];
+const FILTER_LABEL: Array<[keyof Filters, string]> = [["work", t("Sessions de travail et tâches")], ["personal", t("Événements et rappels")], ["handins", t("Rendus et jalons HUB")], ["school", t("Tes séances d'école")], ["campus", t("Tout le campus")], ["holidays", t("Vacances")]];
 
 export function PlanningPage() {
   const data = usePlanData();
@@ -83,9 +84,11 @@ export function PlanningPage() {
         : `${new Date(days[0]).toLocaleDateString(locale(), { day: "numeric", month: "short" })} – ${new Date(days[6]).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" })}`;
 
   const open = (i: CalItem) => {
-    if (i.source === "plan") useUi.getState().editEvent(i.event!);
+    const hub = hubProjectOf(i);
+    if (hub) void import("../hub/useHub").then((m) => m.openProject(qc, hub));
+    else if (i.source === "plan") useUi.getState().editEvent(i.event!);
     else if (i.project) useUi.getState().openSheet(i.project);
-    else toast({ kind: "info", title: i.title, detail: [i.module, i.detail, t("Depuis MY Epitech : en lecture seule. Organise ton travail autour.")].filter(Boolean).join(" · ") });
+    else toast({ kind: "info", title: i.title, detail: [i.module, i.detail, ...feedLines(i.agenda), t("Depuis MY Epitech : en lecture seule. Organise ton travail autour.")].filter(Boolean).join(" · ") });
   };
   const move = (i: CalItem, start: number, end: number) => i.event && act.saveEvent.mutate({ ...i.event, start: Math.floor(start / 1000), end: Math.floor(end / 1000) });
   const create = (start: number, end: number) => useUi.getState().editEvent({ kind: "session", start: Math.floor(start / 1000), end: Math.floor(end / 1000) });
@@ -145,6 +148,7 @@ export function PlanningPage() {
         </IconButton>
         <span className="min-w-0 truncate text-sm capitalize">{label}</span>
         {data.fetching && <Spinner />}
+        <FeedLine lite={lite} />
         <div className="ml-auto flex items-center gap-1.5">
           <div role="tablist" aria-label="Vue" className="flex gap-0.5 rounded-(--btn-radius) border border-ink/8 p-0.5">
             {(["day", "week", "month"] as View[]).map((v) => (
@@ -260,6 +264,27 @@ export function PlanningPage() {
       {dialog === "settings" && <PlanSettingsDialog onClose={() => setDialog(null)} />}
       {dialog === "review" && <ReviewDialog onClose={() => setDialog(null)} />}
     </div>
+  );
+}
+
+/** The agenda subscription feeds in the bar: when they were last read, and a refresh. Nothing
+ *  until a feed is set up in Settings › Accounts › MY Epitech. */
+function FeedLine({ lite }: { lite: boolean }) {
+  const cal = useCalStatus();
+  const refresh = useCalRefresh();
+  const line = freshness(cal.data?.feeds);
+  if (!line) return null;
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      {!lite && (
+        <span className={cn("min-w-0 truncate text-xs", line.warn ? "text-warn" : "text-faint")} title={line.detail ?? undefined}>
+          {line.text}
+        </span>
+      )}
+      <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} busy={refresh.isPending} onClick={() => refresh.mutate()} title={t("Relire ton agenda maintenant, sans attendre la prochaine actualisation")}>
+        {t("Actualiser")}
+      </Button>
+    </span>
   );
 }
 

@@ -2,9 +2,10 @@
 // own. Every action changes the same row (a capture turned into a task is that task), and
 // suggestions (local rules, or Artix when asked) are applied only when clicked.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, Bookmark, Check, Code2, FolderGit2, ListTodo, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Send, Sparkles, SquareTerminal, StickyNote, Trash2, ExternalLink, Inbox as InboxIcon } from "lucide-react";
+import { Archive, ArchiveRestore, Bookmark, Lightbulb, Check, Code2, FolderGit2, ListTodo, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Send, Sparkles, SquareTerminal, StickyNote, Trash2, ExternalLink, Inbox as InboxIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, asAppError, type Capture, type CaptureKind, type CaptureSuggestion, type CaptureView } from "../../lib/api";
+import { guessCategory } from "../../lib/hubIdeas";
 import { codeOf, CTYPE_LABEL, isC, KIND_LABEL, linksOf, shareOf, suggestProject } from "../../lib/brain";
 import { useRepos } from "../../lib/hooks";
 import { useJob } from "../../lib/jobs";
@@ -192,6 +193,22 @@ function Detail({ c, onGone }: { c: Capture; onGone: () => void }) {
       toast({ kind: "error", title: t("Artix n'est pas disponible"), detail: asAppError(e).message });
     }
   };
+  // A capture that is an idea goes to HUB: it becomes a HUB idea and leaves the inbox.
+  const toHub = async () => {
+    try {
+      const idea = await api.hubIdeaFromCapture(c.id, guessCategory(c.text || c.title));
+      onGone();
+      toast({
+        kind: "ok",
+        title: t("Envoyée vers HUB"),
+        detail: t("Elle t'attend dans HUB › Idées."),
+        action: { label: t("Annuler"), run: () => void api.hubIdeaDelete(idea.id).then(() => api.brainArchive(c.id, false)).catch((e) => toast({ kind: "error", title: t("Impossible"), detail: asAppError(e).message })) },
+      });
+    } catch (e) {
+      toast({ kind: "error", title: t("Capture non envoyée vers HUB"), detail: asAppError(e).message });
+    }
+  };
+  const canHub = c.kind === "idea" && !c.archivedAt;
   const aiReady = provider.data ? provider.data.provider !== "none" && provider.data.configured : false;
 
   return (
@@ -222,6 +239,11 @@ function Detail({ c, onGone }: { c: Capture; onGone: () => void }) {
           </MenuItem>
           {/* What it becomes: one entry instead of four. */}
           <SubMenu icon={<ListTodo className="size-3.5" />} label={t("Transformer en…")}>
+            {canHub && (
+              <MenuItem icon={<Lightbulb className="size-3.5" />} onSelect={() => void toHub()}>
+                {t("Idée HUB")}
+              </MenuItem>
+            )}
             {c.kind !== "task" && (
               <MenuItem icon={<ListTodo className="size-3.5" />} onSelect={() => void convert("task")}>
                 {t("Tâche")}
@@ -344,6 +366,7 @@ function Detail({ c, onGone }: { c: Capture; onGone: () => void }) {
           projectName={projectName}
           similar={similar.data ?? []}
           onConvert={convert}
+          onHub={canHub ? () => void toHub() : undefined}
           onLink={(p) => void run(api.brainSetProject(c.id, p), t("Associée au projet"))}
         />
       )}
@@ -373,8 +396,9 @@ function Chip({ icon, children, onClick }: { icon?: React.ReactNode; children: R
 }
 
 /** Found locally, never applied by themselves. */
-function Suggestions({ c, suggested, projectName, similar, onConvert, onLink }: { c: Capture; suggested: string | null; projectName: (p: string | null) => string | null; similar: Capture[]; onConvert: (k: CaptureKind) => void; onLink: (p: string) => void }) {
+function Suggestions({ c, suggested, projectName, similar, onConvert, onLink, onHub }: { c: Capture; suggested: string | null; projectName: (p: string | null) => string | null; similar: Capture[]; onConvert: (k: CaptureKind) => void; onLink: (p: string) => void; onHub?: () => void }) {
   const chips: React.ReactNode[] = [];
+  if (onHub && (c.ctype === "idea" || !c.ctype)) chips.push(<Chip key="hub" icon={<Lightbulb className="size-3.5" />} onClick={onHub}>{t("Vers HUB")}</Chip>);
   if (suggested && c.ctype === "task") chips.push(<Chip key="tp" icon={<ListTodo className="size-3.5" />} onClick={() => void api.brainSetProject(c.id, suggested).then(() => onConvert("task"))}>{t("Tâche du projet {p}", { p: projectName(suggested) ?? "" })}</Chip>);
   else if (suggested) chips.push(<Chip key="p" icon={<FolderGit2 className="size-3.5" />} onClick={() => onLink(suggested)}>{t("Lier à {p}", { p: projectName(suggested) ?? "" })}</Chip>);
   if (c.ctype === "task" && !(suggested && c.ctype === "task")) chips.push(<Chip key="t" icon={<ListTodo className="size-3.5" />} onClick={() => onConvert("task")}>{t("Transformer en tâche")}</Chip>);

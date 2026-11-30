@@ -22,6 +22,11 @@ colors:
   warn-light: "#a8450b"
   danger-light: "#b92a37"
   teal-chart: "#00838a"
+  riso-aqua: "#5ec8e5"
+  riso-sun: "#ffb511"
+  riso-pink: "#ff48b0"
+  riso-green: "#00a95c"
+  riso-red: "#f15060"
 typography:
   display:
     fontFamily: "Archivo Variable, Inter Variable, system-ui, sans-serif"
@@ -193,7 +198,7 @@ Sheet background, 6px radius, hairline that turns blue on focus plus a 3px `acce
 - Tooltips (`Tooltips`, mounted once): every `title` attribute becomes a tooltip printed in reverse (paper text on ink). On focus only while navigating with the keyboard.
 
 ### Navigation (`app/Sidebar.tsx`)
-A flat list, no group headings: the everyday places (Today, Projects, Planning, Inbox with count), a small gap, one entry per other section (School, Stats, Lab, Connect), then pinned projects (favourites, dot size = hand-in urgency), and Artix, Templates, Settings and a single health line at the foot. A section with several screens shows them as tabs in the page bar. Active place: blue film + blue icon. Shortcuts: Ctrl+1…9 sections, Ctrl+K palette, Ctrl+B rail, Alt+←/→ history, Ctrl+/ shortcut sheet.
+A flat list, no group headings: the everyday places (Today, Projects, HUB, Planning, Inbox with count), a small gap, one entry per other section (School, Stats, Lab, Connect), then pinned projects (favourites, dot size = hand-in urgency), and Artix, Templates, Settings and a single health line at the foot. A section with several screens shows them as tabs in the page bar. Active place: blue film + blue icon. Shortcuts: Ctrl+1…9 sections (HUB is Ctrl+3), Ctrl+, Settings, Ctrl+K palette, Ctrl+B rail, Alt+←/→ history, Ctrl+/ shortcut sheet.
 
 ### Motion
 120ms (`--dur-fast`) for hovers, 180ms (`--dur-base`) for entrances, `--ease` = `cubic-bezier(0.22, 1, 0.36, 1)`. Pages rise 4px; the blocks of Today arrive 40ms apart (`.stagger`); meters fill on appear (`.meter-fill`); cards you open rise 1px (`.lift`); menus scale from their trigger; mode and design changes cross-fade colours for 200ms; a tab's content fades in (`.anim-fade`); new cards rise (`.anim-rise`); a copy turns its icon into a check for 1.6 s (`CopyButton`); a counted tap gives a little (`.tap-pop`); ticking a task draws the logo's ring then a check (`DoneCheck`, 300ms before the task is marked). Nothing loops except a spinner or a live state. Everything stops under `prefers-reduced-motion` **and** when the user turns animations off (pref `motion`, `html[data-motion="off"]`).
@@ -211,6 +216,33 @@ A flat list, no group headings: the everyday places (Today, Projects, Planning, 
 
 ### Feedback
 Reversible actions confirm with a toast that has **Annuler** (project status, classification, hide/archive, planning deletions, ticking a task). The sidebar health area shows when MY Epitech last synced; a click syncs. The palette lists recent projects first and, when you type a project's name, its actions.
+
+## HUB: l'atelier
+
+HUB (Ideas, Constellation, Projects) is where an idea becomes a project. It keeps the whole Riso sheet and adds **a little more paper**: the same two inks for meaning, a paper tooth, and printed marks.
+
+- **Paper tooth** (`.atelier`): two offset screens of tiny ink dots (`--atelier-grain`, set through the `--texture*` variables), on the quick capture and under the constellation only. Off in light mode (`data-lite`). Never an image, never `feTurbulence`.
+- **Cover inks** (`--riso-teal`, `aqua`, `sun`, `pink`, `green`, `red`, `ink`): Riso inks that exist **only** in generated covers and group envelopes. Never on a control, a text or a state. Blue and orange keep their meaning.
+- **Generated covers** (`lib/cover.ts`, `Cover` / `CoverArt` in `features/hub/marks.tsx`): two inks printed in two passes, the second through a halftone screen and 1.5–3px off register, overprinting (`--overprint`). Pattern (Trame, Anneaux, Vagues, Blocs) and pair of inks come from the project as a seed; the student may pick others (field `cover` = `<pattern>:<inks>`, nothing else is accepted).
+- **Maturity mark (the signature)**: an idea is a circle that fills with ink as it matures: a dot (raw), half (explored), full (solid); a small teal square when it became a project. Other nodes: diamond = technology, dashed circle = research, ring = objective, card = resource, folded sheet = note, hexagon in teal = skill, a cover = HUB project. The same marks in lists (`MiniMark`).
+- **Constellation**: a full-surface SVG under the page bar (no page scroll, so the plain wheel zooms). Threads are `line-strong` hairlines, blue when they touch the selection, **dotted blue + "Suggestion"** for Artix's proposals until accepted. Groups are soft envelopes (a hull with a thick round stroke, 13% of the group ink). Labels keep a constant size at any zoom (`--k`) and thin out when far. Floating controls (filters, zoom, minimap) sit on `surface` with a hairline; only the "new idea" input floats with a shadow.
+- **Plan view**: the same nodes as rows on hairlines, by group then by kind, with what each is linked to. Light mode opens on it; nothing is lost.
+- **Motion**: a new node rises out of the paper once (`.cst-new`, 180ms); the camera glides 420ms with the shared ease. Both stop when animations are off.
+- **Labels on the map** never overlap: they are placed in screen pixels (`placeLabels` in `lib/hubIdeas.ts`), the hovered and chosen nodes first, then projects, then ideas by maturity; a label that fits neither under nor above its mark is left out, cut at 24 characters with the full title as the node's tooltip, and far out only the hovered or chosen node keeps one.
+- **Portfolio** (HUB → Projects): projects are cover cards (16:10 print, name in Inter medium, stage on a small track of eight steps, a position and never a percentage), furthest along first; finished ones sit on their own "Portfolio" shelf; light mode and archives keep rows.
+- **Project space**: the cover sits beside the name (a click opens the picker in place: four patterns, five ink pairs, "Par défaut"); the stage track has the eight working stages and accepts any order. The overview holds one "À préciser" card at a time (optional, "Plus tard" moves on), Artix's proposals one by one (Garder / Laisser), the Project DNA (three short statements at `text-base` once written; Archivo stays for the project's name), the key facts on the side and the **timeline**: a hairline with a mark per event: filled for the stages and milestones reached, a ring for decisions and files, a faint ring for milestones ahead.
+- **Stamp**: reaching a milestone or moving to a later stage prints a small stamp in ink (no blue, no orange), slightly rotated, with a second pass off register; it rises and fades in 1.9 s and is never shown when animations are off.
+- **Pitch Studio**: the 30-second pitch is typed at `text-lg`, counted live (words, spoken seconds at 150 words a minute) with its place on a 0–45 s track (the 20–35 s band is shaded); "Répéter" is the screen's one primary and opens the prompter (timer in mono, text at `text-3xl`, scrolling at the speaking pace, Space to start or pause).
+- Still true here: two meaning inks, no glow, no glass, no card in a card, one ink-black primary per screen ("Noter" on Ideas, "Nouvelle idée" on the map, "Nouveau projet" on Projects, "Répéter" in Pitch Studio).
+
+## TekSpace: le campus
+
+TekSpace is the one screen drawn in pixel art, on a canvas, around the usual Riso panels.
+
+- **Colours**: walls and floor follow light or dark mode, the accent follows the theme; furniture keeps its own pixel colours (the documented exception to semantic tokens, with charts).
+- **Rooms** are recognised by their furniture (whiteboards and fountain in coworking, shelves and reading corner in the library, counter and stools at the café, dimmed lamps in focus, a wall screen in the meeting room) and a small name plate by the door.
+- **People** walk in four frames, breathe one pixel at rest, sit in three frames; a status change pops a small bubble; a click on someone opens the usual `Menu` (Saluer, Proposer un café…).
+- **Cost**: the static campus is cached, at most 30 frames a second while someone moves, one every 300 ms at rest, none with animations off. Light mode drops textures, books, lighting, breathing and music notes, and keeps rooms, furniture and plates.
 
 ## Do's and Don'ts
 

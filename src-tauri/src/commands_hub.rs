@@ -138,9 +138,9 @@ pub fn hub_file_add(state: State<'_, AppState>, project_id: i64, path: String) -
     Ok(it)
 }
 
-fn kept_file(state: &AppState, item: i64) -> Result<(Item, PathBuf)> {
+pub(crate) fn kept_file(state: &AppState, item: i64) -> Result<(Item, PathBuf)> {
     let it = hub::get_item(&state.conn(), item)?;
-    let name = it.path.clone().filter(|n| !n.contains('/') && !n.contains("..")).ok_or_else(|| AppError::new("not_found", "Pas de fichier"))?;
+    let name = it.path.clone().filter(|n| !crate::platform::is_path_like(n) && !n.contains("..")).ok_or_else(|| AppError::new("not_found", "Pas de fichier"))?;
     let path = files_dir(state, it.project_id).join(name);
     if !path.is_file() {
         return Err(AppError::new("not_found", "Le fichier n'est plus là"));
@@ -151,7 +151,7 @@ fn kept_file(state: &AppState, item: i64) -> Result<(Item, PathBuf)> {
 #[tauri::command(async)]
 pub fn hub_file_open(state: State<'_, AppState>, item: i64) -> Result<()> {
     let (_, path) = kept_file(&state, item)?;
-    crate::workspace::spawn_detached(&["xdg-open".to_string(), path.to_string_lossy().into_owned()], &std::env::temp_dir())
+    crate::platform::open_path(&path, &std::env::temp_dir())
 }
 
 /// An image kept with the project, as a `data:` URL for its preview (the window shows no file path).
@@ -175,7 +175,16 @@ pub fn hub_open_link(state: State<'_, AppState>, project_id: i64, item: Option<i
         None => hub::get(&state.conn(), project_id)?.repo_url,
     };
     let url = url.filter(|u| u.starts_with("https://") || u.starts_with("http://")).ok_or_else(|| AppError::new("not_found", "Pas d'adresse web"))?;
-    crate::workspace::spawn_detached(&["xdg-open".to_string(), url], &std::env::temp_dir())
+    crate::platform::open_url(&url, &std::env::temp_dir())
+}
+
+/// Opens the project's page on the Epitech Innovation intranet, the link the student pasted
+/// (checked again: that host only). TekBoard never reads nor sends anything there.
+#[tauri::command(async)]
+pub fn hub_open_innovation(state: State<'_, AppState>, project_id: i64) -> Result<()> {
+    let p = hub::get(&state.conn(), project_id)?;
+    let url = p.fields.get("innovationUrl").and_then(|v| v.as_str()).filter(|u| hub::innovation_url_ok(u)).ok_or_else(|| AppError::new("not_found", "Pas de lien vers l'intranet Innovation"))?;
+    crate::platform::open_url(url, &std::env::temp_dir())
 }
 
 // ───────────────────────────── repository ─────────────────────────────
@@ -214,13 +223,70 @@ pub fn hub_repo(state: State<'_, AppState>, id: i64) -> Result<Option<RepoView>>
 #[tauri::command(async)]
 pub fn hub_export(path: String, markdown: String) -> Result<String> {
     let p = PathBuf::from(&path);
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| d.starts_with(&home));
-    if !p.is_absolute() || ext_of(&p) != "md" || !parent_ok || markdown.len() > 2 * 1024 * 1024 {
+    let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| crate::platform::in_home(&d));
+    if !p.is_absolute() || ext_of(&p) != "md" || !parent_ok || crate::platform::is_link(&p) || markdown.len() > 2 * 1024 * 1024 {
         return Err(AppError::new("invalid_path", "Choisis un fichier .md dans ton dossier personnel"));
     }
     std::fs::write(&p, markdown)?;
     Ok(p.to_string_lossy().into_owned())
+}
+
+/// The same dossier as a PDF (`textpdf`), to a `.pdf` file picked with the save dialog in the home folder.
+#[tauri::command(async)]
+pub fn hub_export_pdf(path: String, markdown: String) -> Result<String> {
+    let p = PathBuf::from(&path);
+    let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| crate::platform::in_home(&d));
+    if !p.is_absolute() || ext_of(&p) != "pdf" || !parent_ok || crate::platform::is_link(&p) || markdown.len() > 2 * 1024 * 1024 {
+        return Err(AppError::new("invalid_path", "Choisis un fichier .pdf dans ton dossier personnel"));
+    }
+    std::fs::write(&p, crate::textpdf::from_markdown(&markdown))?;
+    Ok(p.to_string_lossy().into_owned())
+}
+
+// ───────────────────────────── structuring with Artix ─────────────────────────────
+
+/// Artix proposes texts for the project, field by field, from what is already written
+/// (redacted: no path, address or key), with a JSON schema and no tool. The job's summary
+/// holds `structure: {fields: [{key, value, why}]}`; nothing is saved until the student accepts one.
+#[tauri::command(async)]
+pub fn hub_structure(state: State<'_, AppState>, id: i64) -> Result<u64> {
+    use crate::ai::{provider, runner};
+    provider::require(provider::Feature::Text)?;
+    let (p, items) = {
+        let conn = state.conn();
+        (hub::get(&conn, id)?, hub::items(&conn, id)?)
+    };
+    if p.role == "viewer" {
+        return Err(AppError::new("forbidden", "Ce projet t'est partagé en lecture seule"));
+    }
+    let key = hub::key(id);
+    if let Some(job) = state.jobs.active("hub-structure", Some(&key)) {
+        return Ok(job);
+    }
+    let Some(prompt) = hub::structure_prompt(&p, &items) else {
+        return Err(AppError::new("invalid_hub", "Écris d'abord quelques lignes (problème, idée, jalons) : Artix part de ce que tu as noté"));
+    };
+    let model = crate::ai::chat::AiSettings::load(&state.conn()).chat_model;
+    let dir = state.cache_dir.join("assistant");
+    std::fs::create_dir_all(&dir)?;
+    Ok(state.jobs.start(state.db.clone(), "hub-structure", Some(key), "Artix structure le projet".into(), &[("read", "Artix lit ce que tu as écrit")], move |job| {
+        job.start("read");
+        let mut req = runner::Request::new(prompt, runner::Tools::None, std::time::Duration::from_secs(150));
+        req.json_schema = Some(hub::STRUCTURE_SCHEMA.into());
+        req.model = Some(model).filter(|m| !m.is_empty());
+        let (_o, answer) = runner::run(job, &dir, &req, &mut |_| {})?;
+        runner::end_step(job, "read", &answer, |_| "Propositions prêtes".into());
+        match answer.ok().and_then(|a| a.structured) {
+            Some(s) => {
+                job.set("structure", serde_json::json!({ "fields": hub::parse_structure(&s) }));
+                Ok("done")
+            }
+            None => {
+                job.set("error", "La réponse n'était pas celle attendue.");
+                Ok("failed")
+            }
+        }
+    }))
 }
 
 // ───────────────────────────── sharing (through Connect) ─────────────────────────────

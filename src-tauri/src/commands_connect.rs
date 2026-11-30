@@ -243,6 +243,36 @@ pub fn session_broadcast(fps: Vec<String>, msg: serde_json::Value) -> Result<usi
     Ok(fps.iter().filter(|fp| s.send(fp, msg.clone()).is_ok()).count())
 }
 
+/// Invites a paired contact into a TekSpace space: now when connected, otherwise kept until
+/// their device comes back (see `connect::invites`). Returns `sent` or `queued`.
+#[tauri::command(async)]
+pub fn space_invite(invite: connect::invites::SpaceInvite) -> Result<&'static str> {
+    svc()?.invite_space(&invite)
+}
+
+/// Contacts whose invitation to this space is still waiting.
+#[tauri::command(async)]
+pub fn space_invites_pending(space: String) -> Result<Vec<String>> {
+    let s = svc()?;
+    let conn = s.db();
+    connect::invites::pending(&conn, &space, chrono::Utc::now().timestamp())
+}
+
+#[tauri::command(async)]
+pub fn space_invite_cancel(to: String, space: String) -> Result<()> {
+    let s = svc()?;
+    let conn = s.db();
+    connect::invites::cancel(&conn, &to, &space)
+}
+
+/// We left the space: the invitations still waiting end with it.
+#[tauri::command(async)]
+pub fn space_invites_clear(space: String) -> Result<()> {
+    let s = svc()?;
+    let conn = s.db();
+    connect::invites::clear(&conn, &space)
+}
+
 /// A Spotify Jam invitation link, and nothing else: https://open.spotify.com/socialsession/… or https://spotify.link/….
 pub fn valid_jam(url: &str) -> bool {
     let id_ok = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
@@ -278,7 +308,7 @@ pub fn spotify_status() -> crate::music::SpotifyStatus {
 #[tauri::command(async)]
 pub fn spotify_login(client_id: String) -> Result<String> {
     let (url, wait) = crate::music::login(client_id.trim())?;
-    crate::workspace::spawn_detached(&["xdg-open".to_string(), url.clone()], &std::env::temp_dir()).map_err(|e| AppError::new("no_browser", format!("Le navigateur n'a pas pu démarrer : {e}")))?;
+    crate::platform::open_url(&url, &std::env::temp_dir()).map_err(|e| AppError::new("no_browser", format!("Le navigateur n'a pas pu démarrer : {e}")))?;
     std::thread::spawn(move || {
         let outcome = wait.join().unwrap_or_else(|_| Err(AppError::new("failed", "Connexion interrompue")));
         crate::notify::emit("spotify-linked", serde_json::json!({ "ok": outcome.is_ok(), "error": outcome.err().map(|e| e.to_string()) }));
@@ -297,7 +327,7 @@ pub fn space_open_jam(url: String) -> Result<()> {
     if !valid_jam(&url) {
         return Err(AppError::new("url_refused", "Seuls les liens d'invitation Spotify Jam s'ouvrent ici."));
     }
-    crate::workspace::spawn_detached(&["xdg-open".to_string(), url], &std::env::temp_dir()).map_err(|e| AppError::new("no_browser", format!("Le navigateur n'a pas pu démarrer : {e}")))
+    crate::platform::open_url(&url, &std::env::temp_dir()).map_err(|e| AppError::new("no_browser", format!("Le navigateur n'a pas pu démarrer : {e}")))
 }
 
 #[cfg(test)]

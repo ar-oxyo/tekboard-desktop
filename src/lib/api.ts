@@ -37,6 +37,8 @@ export interface Settings {
   terminalRunCmd: string;
   mySyncMinutes: number;
   myAutoReconnect: boolean;
+  /** Minutes between two reads of the agenda subscription feeds (0 = only when asked). */
+  calSyncMinutes: number;
   /** Interface language. */
   language: "fr" | "en";
   /** Only Epitech projects in lists, planning and Artix. */
@@ -72,7 +74,7 @@ export interface BackupManifest {
 }
 export interface UpdateInfo {
   version: string;
-  install: "appimage" | "deb" | "manual";
+  install: "appimage" | "deb" | "nsis" | "manual";
   canInstall: boolean;
   needsPassword: boolean;
   releasesUrl: string;
@@ -122,7 +124,8 @@ export interface Commit {
   date: string;
 }
 
-export type Progress = "todo" | "in_progress" | "done";
+/** The student's own status of a project (TekBoard only): never a hand-in, a validation or a grade. */
+export type Progress = "todo" | "in_progress" | "paused" | "review" | "done";
 export type DeadlineState = "upcoming" | "today" | "overdue" | "closed" | "unknown";
 export type RepoKind = "epitech" | "personal";
 export interface RepoMeta {
@@ -141,6 +144,8 @@ export interface RepoMeta {
   runArgs: string | null;
   /** `hidden` (a copy, a zombie) or `archived`; null = shown. The folder is never touched. */
   visibility: "hidden" | "archived" | null;
+  /** Progress the student estimated, 0 to 100; null when not given (never guessed). */
+  progressPct: number | null;
 }
 /** What MY Epitech says about the project behind a repository. */
 export interface MyLink {
@@ -849,6 +854,16 @@ export interface ConnectConfig {
   interface: string;
   space: boolean;
 }
+/** A TekSpace invitation: names and the host's public fingerprint, never a secret. */
+export interface SpaceInvite {
+  to: string;
+  space: string;
+  name: string;
+  hostNick: string;
+  host: string;
+  v: number;
+}
+
 export interface PeerView {
   fp: string;
   short: string;
@@ -962,7 +977,9 @@ export type ShareResource =
   | { kind: "patch"; repo: string }
   | { kind: "note"; title: string; text: string }
   | { kind: "board"; id: string }
-  | { kind: "config" };
+  | { kind: "config" }
+  /** A file kept with a HUB project, found by its item on the Rust side. */
+  | { kind: "hubFile"; item: number };
 export interface ShareCheck {
   kind: string;
   title: string;
@@ -1415,7 +1432,7 @@ export interface MyOverview {
   exams: Array<{ label: string; best: number | null; required: number | null; max: number | null }>;
 }
 export interface AgendaItem {
-  kind: "deadline" | "start" | "activity" | "event" | "holiday";
+  kind: "deadline" | "start" | "activity" | "event" | "holiday" | "milestone";
   title: string;
   day: string;
   start: string | null;
@@ -1435,10 +1452,47 @@ export interface AgendaItem {
   projectKey: string | null;
   /** Whose agenda: the student account, the AER one, or the same session in both. */
   account: "student" | "aer" | "both";
+  /** Room, from the agenda subscription feed. */
+  room: string | null;
+  /** Cancelled in the feed, or gone from it while still ahead. */
+  cancelled: boolean;
+  /** What the feed changed lately. */
+  changed: "new" | "moved" | "room" | "cancelled" | null;
+  /** Read from the subscription feed, or confirmed by it. */
+  feed: boolean;
+}
+// ── Agenda subscription (src-tauri/src/calfeed.rs, commands_cal.rs)
+export type CalAccount = "student" | "aer";
+/** One account's feed. The link itself never reaches the window: its host and a masked end only. */
+export interface CalFeedStatus {
+  account: CalAccount;
+  configured: boolean;
+  host: string | null;
+  tail: string | null;
+  fetchedAt: number | null;
+  okAt: number | null;
+  error: string | null;
+  failures: number;
+  /** Sessions ahead read from the feed. */
+  events: number;
+  /** A MY Epitech session of this account is in memory: the link can be fetched from it. */
+  canFetch: boolean;
+  /** Offered: always for the student account, once added for the AER one. */
+  available: boolean;
+}
+export interface CalStatus {
+  minutes: number;
+  feeds: CalFeedStatus[];
+}
+export interface CalRefresh {
+  changes: number;
+  failed: number;
+  feeds: CalFeedStatus[];
 }
 // ── Projet HUB (src-tauri/src/hub.rs)
-export type HubStage = "idea" | "prep" | "dev" | "testing" | "pitch" | "done" | "archived";
-export type HubItemKind = "milestone" | "link" | "file" | "log" | "decision" | "member";
+export type HubStage = "idea" | "concept" | "prototype" | "mvp" | "dev" | "final" | "pitch" | "done" | "archived";
+/** `stage` is written by the backend when the maturity changes (the timeline), never by the window. */
+export type HubItemKind = "milestone" | "link" | "file" | "log" | "decision" | "member" | "stage";
 export interface HubProject {
   id: number;
   name: string;
@@ -1473,6 +1527,14 @@ export interface HubItem {
   role: "editor" | "viewer" | null;
   author: string | null;
   createdAt: number;
+  /** When a milestone was reached (absent for older ones). */
+  doneAt?: number | null;
+}
+/** A text Artix proposes for a project (job `hub-structure`), applied only once accepted. */
+export interface HubFieldProposal {
+  key: string;
+  value: string;
+  why: string;
 }
 export interface HubFacts {
   milestones: number;
@@ -1496,6 +1558,71 @@ export interface HubRepoView {
   commits: Array<{ hash: string; subject: string; author: string; date: string }>;
   week: number;
   remote: string | null;
+}
+
+// ── HUB ideas (src-tauri/src/hub_ideas.rs)
+export type IdeaCategory = "idea" | "phrase" | "problem" | "technology" | "inspiration" | "concept" | "improvement" | "reflection";
+/** Free nodes kept with the ideas. */
+export type IdeaKind = "idea" | "technology" | "research" | "objective" | "resource";
+export type IdeaMaturity = "raw" | "explored" | "solid";
+/** What a link joins. */
+export type NodeKind = "idea" | "project" | "note" | "skill";
+export type GroupInk = "teal" | "aqua" | "sun" | "pink" | "green" | "red" | "ink";
+export interface Idea {
+  id: number;
+  kind: IdeaKind;
+  title: string;
+  body: string;
+  category: IdeaCategory;
+  maturity: IdeaMaturity;
+  x: number | null;
+  y: number | null;
+  groupId: number | null;
+  projectId: number | null;
+  source: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface IdeaGroup {
+  id: number;
+  name: string;
+  color: GroupInk;
+}
+export interface NodeRef {
+  kind: NodeKind;
+  id: string;
+}
+export interface IdeaLink {
+  id: number;
+  a: NodeRef;
+  b: NodeRef;
+  origin: "user" | "suggested";
+  reason: string;
+  createdAt: number;
+}
+export interface NodePlace {
+  kind: NodeKind;
+  id: string;
+  x: number;
+  y: number;
+}
+export interface HubGraph {
+  ideas: Idea[];
+  groups: IdeaGroup[];
+  links: IdeaLink[];
+  places: NodePlace[];
+  projects: Array<{ id: number; name: string; stage: HubStage; pitch: string | null; cover: string | null }>;
+  notes: Array<{ id: number; title: string; ctype: string }>;
+}
+/** A link Artix proposes (job value `suggestion.links`). Nothing is stored before it is accepted. */
+export interface LinkSuggestion {
+  a: NodeRef;
+  b: NodeRef;
+  reason: string;
+}
+export interface RemovedIdea {
+  idea: Idea;
+  links: IdeaLink[];
 }
 
 /** The AER account, connected beside the student one (Settings → Accounts). */
@@ -1524,7 +1651,7 @@ export interface Academic {
   units: Array<{ title: string; grade: string | null; credits: number | null; validated: number; total: number; countsInGpa: boolean | null; alert: string | null; outcomes: Array<{ title: string; validated: boolean; mandatory: boolean; points: number | null; total: number | null }> }>;
   competencies: Array<{ name: string; available: number | null; secure: number | null; reachable: number | null; alert: string | null }>;
   exams: Array<{ label: string; best: number | null; required: number | null; max: number | null }>;
-  marks: Array<{ date: string | null; title: string; mark: number | null; evaluator: string | null; comment: string | null }>;
+  marks: Array<{ date: string | null; title: string; mark: number | null; evaluator: string | null; comment: string | null; event: string | null }>;
   logtime: Array<{ date: string; mine: number; promo: number | null }>;
   tests: Array<{ project: string; module: string; date: string | null; passed: number; total: number; runs: number; styleMajor: number; styleMinor: number }>;
   graph: Array<[string, string, number]>;
@@ -1624,6 +1751,12 @@ export interface PlanState {
   events: PlanEvent[];
   projects: ProjectPlan[];
   log: WorkLog[];
+  /** `taskId` waits for `dependsOn` (absent from older answers). */
+  deps?: TaskDep[];
+}
+export interface TaskDep {
+  taskId: number;
+  dependsOn: number;
 }
 /** One change of a proposed plan; local times `YYYY-MM-DDTHH:MM`. Applied only after review. */
 export type ScheduleAction =
@@ -1916,6 +2049,8 @@ export const api = {
   myFreeSlots: (eventId: number) => invoke<Array<{ start: string; end: string }>>("my_free_slots", { eventId }),
   planTaskSave: (task: Partial<PlanTask> & { title: string }) => invoke<PlanTask>("plan_task_save", { task }),
   planTaskDelete: (id: number) => invoke<void>("plan_task_delete", { id }),
+  planTaskDepAdd: (task: number, on: number) => invoke<TaskDep[]>("plan_task_dep_add", { task, on }),
+  planTaskDepRemove: (task: number, on: number) => invoke<TaskDep[]>("plan_task_dep_remove", { task, on }),
   planEventSave: (event: Partial<PlanEvent> & { title: string; kind: PlanEventKind; start: number; end: number }) => invoke<PlanEvent>("plan_event_save", { event }),
   planEventDelete: (id: number) => invoke<void>("plan_event_delete", { id }),
   planProjectSet: (key: string, patch: { priority?: number; estimateMin?: number | null; color?: string | null }) => invoke<ProjectPlan>("plan_project_set", { key, patch }),
@@ -1980,6 +2115,7 @@ export const api = {
   projectGet: (path: string) => invoke<ProjectSheet>("project_get", { path }),
   projectSave: (path: string, sheet: SheetInput) => invoke<ProjectSheet>("project_save", { path, sheet }),
   projectSetStatus: (path: string, status: Progress) => invoke<void>("project_set_status", { path, status }),
+  projectSetProgress: (path: string, pct: number | null) => invoke<void>("project_set_progress", { path, pct }),
   projectSetKind: (path: string, kind: RepoKind | null) => invoke<void>("project_set_kind", { path, kind }),
   projectSetMy: (path: string, projectId: number | null) => invoke<void>("project_set_my", { path, projectId }),
   projectDeadlineFromMy: (path: string) => invoke<void>("project_deadline_from_my", { path }),
@@ -2088,6 +2224,13 @@ export const api = {
   liveDecline: (id: string) => invoke<void>("live_decline", { id }),
   sessionSend: (fp: string, msg: Record<string, unknown>) => tauriInvoke<void>("session_send", { fp, msg }),
   sessionBroadcast: (fps: string[], msg: Record<string, unknown>) => tauriInvoke<number>("session_broadcast", { fps, msg }),
+  /** TekSpace invitation to a paired contact: sent now, or kept (SQLite) until they reconnect. */
+  spaceInvite: (invite: SpaceInvite) => tauriInvoke<"sent" | "queued">("space_invite", { invite }),
+  /** Contacts whose invitation to this space waits for them to come back. */
+  spaceInvitesPending: (space: string) => tauriInvoke<string[]>("space_invites_pending", { space }),
+  spaceInviteCancel: (to: string, space: string) => tauriInvoke<void>("space_invite_cancel", { to, space }),
+  /** We left the space: the invitations still waiting are dropped. */
+  spaceInvitesClear: (space: string) => tauriInvoke<void>("space_invites_clear", { space }),
   musicNow: (source: "mpris" | "spotify") => invoke<NowPlaying | null>("music_now", { source }),
   spotifyStatus: () => invoke<{ clientId: string | null; connected: boolean; redirectUri: string }>("spotify_status"),
   spotifyLogin: (clientId: string) => invoke<string>("spotify_login", { clientId }),
@@ -2164,6 +2307,11 @@ export const api = {
   myImportSubjects: () => invoke<{ imported: number; problems: string[] }>("my_import_subjects"),
   myAgenda: () => invoke<Agenda>("my_agenda"),
   myAerStatus: () => invoke<AerStatus>("my_aer_status"),
+  calStatus: () => invoke<CalStatus>("cal_status"),
+  calSetLink: (account: CalAccount, link: string) => invoke<CalFeedStatus>("cal_set_link", { account, link }),
+  calFetchLink: (account: CalAccount) => invoke<CalFeedStatus>("cal_fetch_link", { account }),
+  calRemove: (account: CalAccount) => invoke<void>("cal_remove", { account }),
+  calRefresh: () => invoke<CalRefresh>("cal_refresh"),
   hubList: () => invoke<Array<{ project: HubProject; facts: HubFacts }>>("hub_list"),
   hubGet: (id: number) => invoke<{ project: HubProject; items: HubItem[]; facts: HubFacts }>("hub_get", { id }),
   hubSave: (project: Partial<HubProject> & { name: string }) => invoke<HubProject>("hub_save", { project }),
@@ -2176,9 +2324,28 @@ export const api = {
   hubOpenLink: (projectId: number, item: number | null) => invoke<void>("hub_open_link", { projectId, item }),
   hubRepo: (id: number) => invoke<HubRepoView | null>("hub_repo", { id }),
   hubExport: (path: string, markdown: string) => invoke<string>("hub_export", { path, markdown }),
+  hubExportPdf: (path: string, markdown: string) => invoke<string>("hub_export_pdf", { path, markdown }),
+  hubOpenInnovation: (projectId: number) => invoke<void>("hub_open_innovation", { projectId }),
+  hubStructure: (id: number) => invoke<number>("hub_structure", { id }),
   hubSnapshot: (id: number) => invoke<Record<string, unknown>>("hub_snapshot", { id }),
   hubMemberRole: (id: number, fp: string) => invoke<"editor" | "viewer" | null>("hub_member_role", { id, fp }),
   hubImport: (owner: string, ownerNick: string, remoteId: number, role: string, snapshot: Record<string, unknown>) => invoke<HubProject>("hub_import", { owner, ownerNick, remoteId, role, snapshot }),
+  hubGraph: () => invoke<HubGraph>("hub_graph"),
+  hubIdeaSave: (idea: Partial<Idea> & { title: string }) => invoke<Idea>("hub_idea_save", { idea }),
+  hubIdeaDelete: (id: number) => invoke<RemovedIdea>("hub_idea_delete", { id }),
+  hubIdeaRestore: (removed: RemovedIdea) => invoke<Idea>("hub_idea_restore", { removed }),
+  /** A Brain Dump capture of the inbox becomes a HUB idea (and leaves the inbox). */
+  hubIdeaFromCapture: (capture: number, category: IdeaCategory) => invoke<Idea>("hub_idea_from_capture", { capture, category }),
+  hubIdeaPromote: (id: number, name: string | null) => invoke<HubProject>("hub_idea_promote", { id, name }),
+  hubIdeasMerge: (ids: number[], name: string) => invoke<HubProject>("hub_ideas_merge", { ids, name }),
+  hubIdeasGroup: (ids: number[], group: number | null) => invoke<void>("hub_ideas_group", { ids, group }),
+  hubGroupSave: (group: Partial<IdeaGroup> & { name: string }) => invoke<IdeaGroup>("hub_group_save", { group }),
+  hubGroupDelete: (id: number) => invoke<void>("hub_group_delete", { id }),
+  hubLink: (a: NodeRef, b: NodeRef, origin: "user" | "suggested" = "user", reason = "") => invoke<IdeaLink>("hub_link", { a, b, origin, reason }),
+  hubUnlink: (id: number) => invoke<IdeaLink>("hub_unlink", { id }),
+  hubPlace: (places: NodePlace[]) => invoke<number>("hub_place", { places }),
+  /** Starts Artix's link suggestions (a job; its `suggestion` value holds them). */
+  hubLinksSuggest: () => invoke<number>("hub_links_suggest"),
   /** Adds or syncs the AER account (sign-in window when needed). */
   myAerSync: () => invoke<MySyncReport>("my_aer_sync"),
   myAerForget: () => invoke<void>("my_aer_forget"),

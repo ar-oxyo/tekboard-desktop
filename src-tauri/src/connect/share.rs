@@ -53,6 +53,8 @@ pub enum Resource {
     Note { title: String, text: String },
     Board { id: String },
     Config {},
+    /// A file kept with a HUB project: its path is found here, never taken from the window.
+    HubFile { item: i64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -136,15 +138,25 @@ fn text_bundle(kind: &str, title: &str, name: &str, text: &str, meta: Value) -> 
 }
 
 pub fn build(state: &AppState, r: &Resource) -> Result<Built> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let real = |p: &str| -> Result<PathBuf> {
         let c = std::fs::canonicalize(p).map_err(|_| AppError::new("not_found", format!("{p} n'existe plus")))?;
-        if !c.starts_with(&home) {
+        if !crate::platform::in_home(&c) {
             return Err(AppError::new("outside_home", "TekShare n'envoie que des fichiers de ton dossier personnel"));
         }
         Ok(c)
     };
+    // A HUB file is sent like any other file, with the same checks, from the path the HUB keeps.
+    let hub_file;
+    let r = match r {
+        Resource::HubFile { item } => {
+            let (_, path) = crate::commands_hub::kept_file(state, *item)?;
+            hub_file = Resource::File { path: path.to_string_lossy().into_owned() };
+            &hub_file
+        }
+        _ => r,
+    };
     let mut b = match r {
+        Resource::HubFile { .. } => return Err(AppError::new("not_found", "Pas de fichier")),
         Resource::File { path } => {
             let p = real(path)?;
             let meta = std::fs::metadata(&p)?;
@@ -323,6 +335,8 @@ pub fn safe_rel(name: &str) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for c in p.components() {
         match c {
+            // On Windows a device name or a stream would not be the plain file it claims to be.
+            Component::Normal(s) if cfg!(windows) && crate::platform::windows_unsafe_name(&s.to_string_lossy()) => return None,
             Component::Normal(s) => out.push(s),
             _ => return None,
         }
@@ -386,8 +400,7 @@ pub fn extract(files: &[(PathBuf, Vec<u8>)], dest: &Path) -> Result<()> {
         }
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
         f.write_all(data)?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        crate::platform::set_mode(&path, 0o644)?;
     }
     Ok(())
 }
@@ -493,9 +506,7 @@ fn new_id() -> String {
 
 fn rand_bytes() -> [u8; 16] {
     let mut b = [0u8; 16];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        let _ = f.read_exact(&mut b);
-    }
+    crate::platform::fill_random(&mut b);
     b
 }
 
@@ -856,6 +867,31 @@ mod tests {
         until("limit", || status(&a, &last) == "declined").await;
         a.svc.stop().await;
         b.svc.stop().await;
+    }
+
+    #[test]
+    fn a_hub_file_is_found_by_its_item_and_checked_like_any_file() {
+        let a = node("A");
+        {
+            let conn = a.state.conn();
+            conn.execute("INSERT INTO hub_projects (id, name, created_at, updated_at) VALUES (1, 'p', 0, 0)", []).unwrap();
+            conn.execute("INSERT INTO hub_items (id, project_id, kind, title, path, created_at) VALUES (5, 1, 'file', 'Plan', 'plan.pdf', 0), (6, 1, 'file', 'Ruse', '../secret', 0)", []).unwrap();
+        }
+        let dir = a.state.data_dir.join("hub").join("1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plan.pdf"), b"%PDF").unwrap();
+        // Unknown item, or a stored name that leaves the folder: nothing is read.
+        assert_eq!(build(&a.state, &Resource::HubFile { item: 99 }).err().map(|e| e.code()), Some("not_found"));
+        assert_eq!(build(&a.state, &Resource::HubFile { item: 6 }).err().map(|e| e.code()), Some("not_found"));
+        // The kept file goes through the checks of a chosen file: here the test folder is
+        // outside the home folder, so it is refused like any file from there would be.
+        let home_ok = crate::platform::home_canonical().zip(std::fs::canonicalize(&dir).ok()).is_some_and(|(h, d)| d.starts_with(h));
+        let r = build(&a.state, &Resource::HubFile { item: 5 });
+        if home_ok {
+            assert_eq!(r.unwrap().manifest.kind, "file");
+        } else {
+            assert_eq!(r.err().map(|e| e.code()), Some("outside_home"));
+        }
     }
 
     #[test]

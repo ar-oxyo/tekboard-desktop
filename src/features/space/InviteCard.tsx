@@ -35,7 +35,8 @@ export function InviteCard({ invite, busy, onJoin, onDismiss, disabledReason }: 
         <p className="text-xs text-muted">{t("{n} t'invite", { n: invite.hostNick || t("Quelqu'un") })}</p>
         <p className="truncate text-base font-medium text-fg">{invite.name || "TekSpace"}</p>
         <p className="text-xs text-faint">
-          {plural(invite.count, "{n} personne", "{n} personnes")} · {timeAgo(Math.floor(invite.at / 1000))}
+          {invite.count > 0 && <>{plural(invite.count, "{n} personne", "{n} personnes")} · </>}
+          {timeAgo(Math.floor(invite.at / 1000))}
         </p>
       </div>
       <Button variant="primary" busy={busy} disabled={!!disabledReason} disabledReason={disabledReason ?? null} onClick={onJoin}>

@@ -42,6 +42,17 @@ if-addrs = "0.15.0"
 futures-util = "0.3.34"
 tauri-plugin-single-instance = "2"
 tauri-plugin-global-shortcut = "2"
+icalendar = { version = "0.17.17", default-features = false, features = ["parser"] }
+rrule = "0.14.0"
+chrono-tz = "0.10.4"
+
+# Windows only (see `platform.rs` and docs/WINDOWS.md): nothing of this is built on Linux.
+[target.'cfg(windows)'.dependencies]
+dirs = "7"
+interprocess = "2.4"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+getrandom = "0.3"
+widestring = "1"
 
 [features]
 default = []

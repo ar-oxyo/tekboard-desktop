@@ -69,12 +69,11 @@ const EXPORT_EXT: &[&str] = &["png", "svg", "pdf", "tekboard-board", "jpg"];
 /// A path picked in the save dialog: absolute, in the home folder, with an export extension.
 fn export_path(path: &str) -> Result<PathBuf> {
     let p = PathBuf::from(path);
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let ok_ext = EXPORT_EXT.contains(&ext.as_str()) || name.ends_with(".tekboard-board");
-    let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| d.starts_with(&home));
-    if !p.is_absolute() || !ok_ext || !parent_ok {
+    let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| crate::platform::in_home(&d));
+    if !p.is_absolute() || !ok_ext || !parent_ok || crate::platform::is_link(&p) {
         return Err(AppError::new("invalid_path", "Choisis un fichier .png, .svg, .pdf ou .tekboard-board dans ton dossier personnel"));
     }
     Ok(p)

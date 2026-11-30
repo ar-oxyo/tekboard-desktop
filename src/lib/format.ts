@@ -6,16 +6,16 @@ export function timeAgo(when: string | number, now: Date = new Date()): string {
   const sec = Math.max(0, Math.round((now.getTime() - t) / 1000));
   if (sec < 60) return tr("à l'instant");
   const min = Math.floor(sec / 60);
-  if (min < 60) return `il y a ${min} min`;
+  if (min < 60) return tr("il y a {n} min", { n: min });
   const h = Math.floor(min / 60);
-  if (h < 24) return `il y a ${h} h`;
+  if (h < 24) return tr("il y a {n} h", { n: h });
   const d = Math.floor(h / 24);
-  if (d === 1) return "hier";
-  if (d < 31) return `il y a ${d} jours`;
+  if (d === 1) return tr("hier");
+  if (d < 31) return tr("il y a {n} jours", { n: d });
   const mo = Math.floor(d / 30.44);
-  if (mo < 12) return `il y a ${mo} mois`;
+  if (mo < 12) return tr("il y a {n} mois", { n: mo });
   const y = Math.floor(d / 365.25);
-  return `il y a ${y} an${y > 1 ? "s" : ""}`;
+  return y > 1 ? tr("il y a {n} ans", { n: y }) : tr("il y a {n} an", { n: y });
 }
 
 /** Shortens the home prefix to `~` for display. */

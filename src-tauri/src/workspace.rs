@@ -129,9 +129,7 @@ pub fn run_argv_captured(argv: &[String], cwd: &Path, timeout: std::time::Durati
 /// A file that is already unlinked: it disappears when closed.
 fn tempfile_in_tmp() -> Result<std::fs::File> {
     let path = std::env::temp_dir().join(format!("tekboard-run-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
-    let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
-    let _ = std::fs::remove_file(&path);
-    Ok(file)
+    Ok(crate::platform::scratch_file(&path)?)
 }
 
 pub fn reveal(dir: &Path) -> Result<()> {
@@ -139,7 +137,7 @@ pub fn reveal(dir: &Path) -> Result<()> {
         return Err(AppError::new("invalid_target", format!("{} no longer exists", dir.display())));
     }
     let cwd = if dir.is_dir() { dir } else { dir.parent().unwrap_or(Path::new("/")) };
-    spawn_detached(&["xdg-open".to_string(), dir.to_string_lossy().into_owned()], cwd)
+    crate::platform::open_path(dir, cwd)
 }
 
 #[cfg(test)]

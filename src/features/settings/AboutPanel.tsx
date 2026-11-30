@@ -12,7 +12,7 @@ import { plural, t } from "../../lib/i18n";
 import { useUi } from "../../lib/store";
 import { UpdatesCard } from "./UpdatesCard";
 
-const KIND: Record<string, string> = { appimage: "AppImage", deb: t("Paquet .deb"), manual: t("Compilé à la main") };
+const KIND: Record<string, string> = { appimage: "AppImage", deb: t("Paquet .deb"), nsis: t("Installateur Windows"), manual: t("Compilé à la main") };
 
 export function AboutPanel({ settings }: { settings: Settings }) {
   const info = useQuery({ queryKey: ["update-info"], queryFn: api.updateInfo, staleTime: Infinity });

@@ -155,6 +155,34 @@ export function setMuted(m: boolean) {
   if (master) master.gain.value = muted ? 0 : volume;
 }
 
+/**
+ * A soft two-note chime when the table's focus timer changes phase (rising into a break,
+ * falling back into work). Follows the TekSpace volume and mute.
+ */
+export function chime(phase: "work" | "break") {
+  if (muted) return;
+  try {
+    const a = audio();
+    void a.resume();
+    const notes = phase === "break" ? [660, 880] : [880, 660];
+    notes.forEach((f, i) => {
+      const o = a.createOscillator();
+      const g = a.createGain();
+      o.type = "sine";
+      o.frequency.value = f;
+      const t0 = a.currentTime + i * 0.18;
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(0.25, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.6);
+      o.connect(g).connect(master!);
+      o.start(t0);
+      o.stop(t0 + 0.65);
+    });
+  } catch {
+    // No audio device: the phase still shows on screen.
+  }
+}
+
 /** Stops everything and frees the audio device (leaving TekSpace). */
 export function shutdown() {
   current?.stop();

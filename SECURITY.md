@@ -12,8 +12,11 @@ N'ouvre pas de ticket public. Utilise **Security → Report a vulnerability** su
 | Session du site MY Epitech (cookies du navigateur intégré) | `~/.local/share/dev.tekboard.app/my-session/` | jamais exportée, effacée par « Effacer la session » |
 | Jeton d'accès MY Epitech | mémoire uniquement | jamais écrit sur le disque ni dans les journaux |
 | Fichiers temporaires | `~/.cache/dev.tekboard.app/` | vidable à tout moment |
+| Clés d'API, lien d'abonnement à ton agenda (ICS), jeton Spotify | `~/.local/share/dev.tekboard.app/secrets.json` | lisible par toi seul (600), jamais dans les réglages, les sauvegardes ni les journaux |
 | Identité TekBoard Connect (clé Ed25519, certificat) | `~/.local/share/dev.tekboard.app/connect/` | clé lisible par toi seul (600), jamais envoyée |
 | Ressources reçues par TekShare | quarantaine dans `~/.cache/dev.tekboard.app/`, puis la destination que tu choisis | empreinte SHA-256 vérifiée, jamais exécutées |
+
+Sous Windows (aperçu), les mêmes fichiers sont dans `%APPDATA%\dev.tekboard.app` et `%LOCALAPPDATA%\dev.tekboard.app`, protégés par les droits de ton profil.
 
 Tekboard n'enregistre aucun mot de passe : la connexion Microsoft se fait sur le vrai site, l'accès GitHub passe par `gh` et SSH par ton agent.
 

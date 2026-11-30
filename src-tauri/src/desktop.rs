@@ -193,8 +193,12 @@ fn tray_active() -> bool {
 }
 
 /// The notification area needs the AppIndicator library, loaded when the icon is created:
-/// without it, the icon is not offered (rather than failing at that moment).
+/// without it, the icon is not offered (rather than failing at that moment). Windows always
+/// has a notification area.
 pub fn tray_available() -> bool {
+    if cfg!(windows) {
+        return true;
+    }
     const NAMES: &[&str] = &["libayatana-appindicator3.so.1", "libappindicator3.so.1"];
     const DIRS: &[&str] = &["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/lib/x86_64-linux-gnu", "/usr/local/lib"];
     let appdir = std::env::var("APPDIR").ok();

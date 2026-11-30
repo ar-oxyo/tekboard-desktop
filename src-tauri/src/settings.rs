@@ -39,6 +39,8 @@ pub struct Settings {
     pub my_sync_minutes: u32,
     /// Reopen the stored MY Epitech session (in a hidden window) when TekBoard starts.
     pub my_auto_reconnect: bool,
+    /// Minutes between two reads of the calendar subscription feeds (`calfeed`). 0 = only when asked.
+    pub cal_sync_minutes: u32,
     /// Interface language: `fr` or `en`.
     pub language: String,
     /// Only Epitech projects in lists, planning and Artix. Personal ones stay one switch away.
@@ -59,7 +61,7 @@ pub const SYNC_INTERVALS: &[u32] = &[0, 15, 30, 60, 180];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { roots: vec![], clone_dir: None, ide_cmd: String::new(), terminal_cmd: String::new(), default_template: None, glass_effects: true, theme: THEMES[0].to_string(), fox_signals: true, onboarded: false, epitech_dirs: vec![], claude_path: None, terminal_run_cmd: String::new(), my_sync_minutes: 0, my_auto_reconnect: false, language: "fr".into(), epitech_only: true, onboarding_step: String::new(), update_check: true, capture_shortcut: crate::desktop::DEFAULT_SHORTCUT.into(), tray_icon: false }
+        Settings { roots: vec![], clone_dir: None, ide_cmd: String::new(), terminal_cmd: String::new(), default_template: None, glass_effects: true, theme: THEMES[0].to_string(), fox_signals: true, onboarded: false, epitech_dirs: vec![], claude_path: None, terminal_run_cmd: String::new(), my_sync_minutes: 0, my_auto_reconnect: false, cal_sync_minutes: 30, language: "fr".into(), epitech_only: true, onboarding_step: String::new(), update_check: true, capture_shortcut: crate::desktop::DEFAULT_SHORTCUT.into(), tray_icon: false }
     }
 }
 
@@ -176,6 +178,9 @@ pub fn save(conn: &Connection, settings: &Settings) -> Result<Settings> {
     }
     if !SYNC_INTERVALS.contains(&s.my_sync_minutes) {
         return Err(AppError::new("invalid_interval", "Intervalle de synchronisation inconnu"));
+    }
+    if !SYNC_INTERVALS.contains(&s.cal_sync_minutes) {
+        return Err(AppError::new("invalid_interval", "Intervalle d'actualisation de l'agenda inconnu"));
     }
     s.capture_shortcut = s.capture_shortcut.trim().to_string();
     if !s.capture_shortcut.is_empty() && (s.capture_shortcut.len() > 60 || s.capture_shortcut.parse::<tauri_plugin_global_shortcut::Shortcut>().is_err()) {
@@ -426,8 +431,14 @@ mod tests {
         s.my_sync_minutes = 7;
         assert_eq!(save(&conn, &s).unwrap_err().code(), "invalid_interval");
         s.my_sync_minutes = 0;
+        // 1.3: the agenda feed has its own interval.
+        s.cal_sync_minutes = 45;
+        assert_eq!(save(&conn, &s).unwrap_err().code(), "invalid_interval");
+        s.cal_sync_minutes = 60;
+        assert_eq!(save(&conn, &s).unwrap().cal_sync_minutes, 60);
         // Settings written by an older version have no theme: the default applies.
         db::set_setting(&conn, "app", r#"{"roots":[],"ideCmd":"code"}"#).unwrap();
         assert_eq!(load(&conn).unwrap().theme, "aurora");
+        assert_eq!(load(&conn).unwrap().cal_sync_minutes, 30, "30 minutes when never chosen");
     }
 }

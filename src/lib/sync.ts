@@ -5,7 +5,7 @@
 import { listen } from "@tauri-apps/api/event";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 
-export type Domain = "hub" | "plan" | "repos" | "focus" | "memory" | "insights" | "runs" | "subjects" | "my" | "libraries" | "settings" | "prompts" | "templates" | "ai" | "activity" | "playground" | "arena" | "boards" | "brain";
+export type Domain = "hub" | "plan" | "repos" | "focus" | "memory" | "insights" | "runs" | "subjects" | "my" | "libraries" | "settings" | "prompts" | "templates" | "ai" | "activity" | "playground" | "arena" | "boards" | "brain" | "agenda";
 
 /** Query key prefixes fed by each domain. */
 export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
@@ -17,7 +17,7 @@ export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
   insights: [["insights"], ["today"]],
   runs: [["runs"], ["job-active"], ["today"]],
   subjects: [["subjects"], ["briefs"], ["subject-briefs"]],
-  my: [["my-status"], ["my-data"], ["my-logtime"], ["my-overview"], ["my-academic"], ["repos"], ["plan"], ["subjects"]],
+  my: [["my-status"], ["cal-status"], ["my-data"], ["my-logtime"], ["my-overview"], ["my-academic"], ["repos"], ["plan"], ["subjects"]],
   libraries: [["libraries"], ["lib-status"], ["lib-catalog"], ["lib-presets"], ["lib-suggestions"]],
   settings: [["settings"], ["ui-prefs"], ["claude-info"]],
   prompts: [["prompts"]],
@@ -28,7 +28,10 @@ export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
   arena: [["arena"]],
   boards: [["boards"]],
   brain: [["brain"], ["brain-count"]],
-  hub: [["hub"]],
+  // HUB milestones are drawn in the planning's calendar (the agenda).
+  hub: [["hub"], ["repos", "agenda"]],
+  // The agenda subscription feeds (calfeed), read on their own schedule.
+  agenda: [["repos", "agenda"], ["cal-status"], ["today"]],
 };
 
 /** What each writing command changes. Read-only commands are absent. */
@@ -64,6 +67,7 @@ export const COMMAND_DOMAINS: Record<string, Domain[]> = {
   commit_staged: ["repos", "activity"],
   project_save: ["repos", "plan"],
   project_set_status: ["repos", "plan", "insights"],
+  project_set_progress: ["repos"],
   project_set_kind: ["repos"],
   project_set_my: ["repos", "plan"],
   project_deadline_from_my: ["repos", "plan"],
@@ -77,6 +81,8 @@ export const COMMAND_DOMAINS: Record<string, Domain[]> = {
   git_switch_branch: ["repos"],
   plan_task_save: ["plan", "insights", "brain"],
   plan_task_delete: ["plan", "brain"],
+  plan_task_dep_add: ["plan"],
+  plan_task_dep_remove: ["plan"],
   brain_save: ["brain", "plan"],
   brain_edit: ["brain", "plan"],
   brain_convert: ["brain", "plan"],
@@ -98,6 +104,17 @@ export const COMMAND_DOMAINS: Record<string, Domain[]> = {
   hub_item_delete: ["hub"],
   hub_file_add: ["hub"],
   hub_import: ["hub"],
+  hub_idea_save: ["hub"],
+  hub_idea_delete: ["hub"],
+  hub_idea_restore: ["hub"],
+  hub_idea_from_capture: ["hub", "brain"],
+  hub_idea_promote: ["hub"],
+  hub_ideas_merge: ["hub"],
+  hub_ideas_group: ["hub"],
+  hub_group_save: ["hub"],
+  hub_group_delete: ["hub"],
+  hub_link: ["hub"],
+  hub_unlink: ["hub"],
   my_aer_sync: ["my", "plan"],
   my_aer_forget: ["my", "plan"],
   plan_tasks_patch: ["plan", "brain"],
@@ -121,6 +138,10 @@ export const COMMAND_DOMAINS: Record<string, Domain[]> = {
   plan_category_delete: ["plan"],
   my_apply_deadlines: ["repos", "plan"],
   my_forget: ["my"],
+  cal_set_link: ["agenda"],
+  cal_fetch_link: ["agenda"],
+  cal_remove: ["agenda"],
+  cal_refresh: ["agenda"],
   project_config_set: ["repos"],
   quick_forget: ["runs"],
   testrepo_env_delete: ["runs"],

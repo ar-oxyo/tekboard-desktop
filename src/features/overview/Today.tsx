@@ -1,12 +1,12 @@
 // Blocks of the Today screen: what to do now, today's timeline, the coming load, quick actions.
-import { CalendarDays, CalendarPlus, ClipboardCheck, Flag, Inbox, Lock, PenLine, Play, Plus, Sparkles, Sun, TriangleAlert, Wand2 } from "lucide-react";
+import { CalendarDays, CalendarPlus, ClipboardCheck, Flag, Inbox, Lock, Milestone, PenLine, Play, Plus, Sparkles, Sun, TriangleAlert, Wand2 } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { api, asAppError } from "../../lib/api";
 import { Button, cn, Kbd, Notice, Section, Spinner, Tag } from "../../components/ui";
 import { useNow } from "../../lib/hooks";
-import { addDays, fmtDur, hhmm, MIN, nextUp, startOfDay, toRegister, workload, type CalItem } from "../../lib/plan";
+import { addDays, fmtDur, hhmm, hubProjectOf, MIN, nextUp, startOfDay, toRegister, workload, type CalItem } from "../../lib/plan";
 import { due } from "../../lib/repos";
 import { useUi } from "../../lib/store";
 import { ReviewDialog } from "../planning/Dialogs";
@@ -24,7 +24,7 @@ export function NowBlock() {
   const loads = useLoads(data, now);
   const ui = useUi.getState;
   const day = startOfDay(now);
-  const today = useMemo(() => data.items.filter((i) => i.start < addDays(day, 1) && i.end > day && i.kind !== "campus" && !(i.allDay && i.kind !== "deadline" && i.kind !== "holiday")), [data.items, day]);
+  const today = useMemo(() => data.items.filter((i) => i.start < addDays(day, 1) && i.end > day && i.kind !== "campus" && !(i.allDay && i.kind !== "deadline" && i.kind !== "milestone" && i.kind !== "holiday")), [data.items, day]);
   const next = nextUp(data.items, data.projects, loads, now);
   const register = toRegister(data.items, now);
   const peerTodo = data.agenda?.peerTodo ?? [];
@@ -146,7 +146,7 @@ export function ScheduleBlock() {
   const data = usePlanData();
   const now = useNow(30_000).getTime();
   const day = startOfDay(now);
-  const today = useMemo(() => data.items.filter((i) => i.start < addDays(day, 1) && i.end > day && i.kind !== "campus" && !(i.allDay && i.kind !== "deadline" && i.kind !== "holiday")), [data.items, day]);
+  const today = useMemo(() => data.items.filter((i) => i.start < addDays(day, 1) && i.end > day && i.kind !== "campus" && !(i.allDay && i.kind !== "deadline" && i.kind !== "milestone" && i.kind !== "holiday")), [data.items, day]);
   return (
     <Section
       title={t("Au programme")}
@@ -171,17 +171,20 @@ export function ScheduleBlock() {
 }
 
 function TodayRow({ i, now }: { i: CalItem; now: number }) {
+  const qc = useQueryClient();
   const past = i.end < now && i.kind !== "deadline";
   const current = i.start <= now && i.end > now;
   const ui = useUi.getState;
+  const hub = hubProjectOf(i);
   return (
     <li className="border-b border-line last:border-b-0">
-      <button type="button" onClick={() => (i.event ? ui().editEvent(i.event) : i.project ? ui().openSheet(i.project) : ui().openPlanning(now))} className={cn("ink-row flex min-h-9 w-full items-center gap-3 px-1 text-left text-sm", past && "text-faint")}>
+      <button type="button" onClick={() => (hub ? void import("../hub/useHub").then((m) => m.openProject(qc, hub)) : i.event ? ui().editEvent(i.event) : i.project ? ui().openSheet(i.project) : ui().openPlanning(now))} className={cn("ink-row flex min-h-9 w-full items-center gap-3 px-1 text-left text-sm", past && "text-faint")}>
         <span className={cn("w-[104px] shrink-0 font-mono text-xs whitespace-nowrap", current ? "text-accent-strong" : "text-muted")}>{i.allDay ? t("journée") : i.kind === "deadline" ? hhmm(i.end) : `${hhmm(i.start)} – ${hhmm(i.end)}`}</span>
         <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: i.color } as CSSProperties} />
         <span className={cn("min-w-0 flex-1 truncate", i.done && "line-through", current && "font-medium text-fg")}>{i.title}</span>
         {i.kind === "deadline" && <Flag className="size-3.5 shrink-0 text-accent-2" aria-label={t("Rendu")} />}
-        {i.source === "my" && i.kind !== "deadline" && <Lock className="size-3 shrink-0 text-faint" aria-label={t("Depuis MY Epitech")} />}
+        {i.kind === "milestone" && <Milestone className="size-3.5 shrink-0 text-muted" aria-label={t("Jalon HUB")} />}
+        {i.source === "my" && i.kind !== "deadline" && i.kind !== "milestone" && <Lock className="size-3 shrink-0 text-faint" aria-label={t("Depuis MY Epitech")} />}
         {current && <span className="shrink-0 text-xs font-medium text-accent-strong">{t("maintenant")}</span>}
       </button>
     </li>

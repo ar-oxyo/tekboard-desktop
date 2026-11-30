@@ -1,10 +1,10 @@
 import { create } from "zustand";
 import type { PlanEvent, PlanTask } from "./api";
 
-export type Page = "overview" | "projects" | "hub" | "git" | "library" | "testing" | "subjects" | "analytics" | "templates" | "myepitech" | "logtime" | "cozy" | "settings" | "prompts" | "agenda" | "skilltree" | "credits" | "playground" | "arena" | "boards" | "connect" | "live" | "space";
+export type Page = "overview" | "projects" | "ideas" | "constellation" | "hub" | "git" | "library" | "testing" | "subjects" | "analytics" | "templates" | "myepitech" | "logtime" | "cozy" | "settings" | "prompts" | "agenda" | "skilltree" | "credits" | "playground" | "arena" | "boards" | "connect" | "live" | "space";
 
 /** Sidebar order. Ctrl+1 to Ctrl+9 open the first nine. */
-export const PAGES: Page[] = ["overview", "projects", "hub", "agenda", "git", "testing", "library", "templates", "myepitech", "skilltree", "credits", "logtime", "subjects", "analytics", "cozy", "settings", "prompts", "playground", "arena", "boards", "connect", "live", "space"];
+export const PAGES: Page[] = ["overview", "projects", "ideas", "constellation", "hub", "agenda", "git", "testing", "library", "templates", "myepitech", "skilltree", "credits", "logtime", "subjects", "analytics", "cozy", "settings", "prompts", "playground", "arena", "boards", "connect", "live", "space"];
 
 export interface Toast {
   id: number;
@@ -82,6 +82,12 @@ interface UiState {
   /** People preselected in the share dialog (a TekSpace table). */
   shareTo: string[];
   openShare: (r: import("./api").ShareResource | null, to?: string[]) => void;
+  /** The share sheet is open on its own picker (no resource yet): `note` starts on the note editor. */
+  sharePicking: "pick" | "note" | null;
+  openSharePicker: (start?: "pick" | "note", to?: string[]) => void;
+  /** A received TekShare transfer shown in its "Reçu" card. */
+  received: string | null;
+  openReceived: (id: string | null) => void;
   closeAssistant: () => void;
   /** Conversation shown in Artix's panel, and the turn being answered. */
   artixThread: number | null;
@@ -153,7 +159,11 @@ export const useUi = create<UiState>((set, get) => ({
   },
   share: null,
   shareTo: [],
-  openShare: (share, to) => set({ share, shareTo: to ?? [], paletteOpen: false }),
+  openShare: (share, to) => set({ share, sharePicking: null, shareTo: to ?? [], paletteOpen: false }),
+  sharePicking: null,
+  openSharePicker: (start = "pick", to) => set({ share: null, sharePicking: start, shareTo: to ?? [], paletteOpen: false }),
+  received: null,
+  openReceived: (received) => set({ received }),
   closeAssistant: () => set({ assistantOpen: false, assistantAsk: null }),
   artixThread: (() => {
     // `tekboard.tikaThread`: the same conversation, saved before the assistant was renamed.

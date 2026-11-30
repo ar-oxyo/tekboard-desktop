@@ -92,7 +92,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "wait_job", label: "Attente d'une tâche", risk: Risk::Read, description: "Attend qu'une tâche (moulinette, tests) se termine, au plus 240 s, et renvoie son résultat : vérifications, verdict, rapport. Rappelle-le si elle tourne encore.", schema: || obj(json!({"id": n("Id de la tâche"), "seconds": n("Attente maximale, 10 à 240")}), &["id"]) },
     Spec { name: "analyze_subject", label: "Lecture du sujet", risk: Risk::Read, description: "Lit le sujet PDF lié à un projet une fois pour toutes et en garde un résumé structuré (exigences, binaire, fonctions autorisées, fonctionnalités estimées, idées de tests). À faire avant de décomposer un projet dont le sujet n'a pas de résumé. Renvoie un id de tâche à attendre avec wait_job.", schema: || obj(json!({"project": s("Clé du projet")}), &["project"]) },
     Spec { name: "sync_my_epitech", label: "Synchronisation MY Epitech", risk: Risk::Read, description: "Relit MY Epitech (projets, rendus, agenda, logtime), télécharge les nouveaux sujets PDF et les associe aux dépôts. Si la session a expiré, la fenêtre MY Epitech s'ouvre pour que l'utilisateur se connecte.", schema: none },
-    Spec { name: "navigate", label: "Navigation", risk: Risk::Read, description: "Ouvre un écran de TekBoard pour l'utilisateur : today, projects, planning, school, stats, resources, settings ; avec un projet, ouvre sa page (onglet : overview, plan, checks, git, libraries, notes).", schema: || obj(json!({"page": s("Écran"), "project": s("Clé du projet"), "tab": s("Onglet de la page projet")}), &["page"]) },
+    Spec { name: "navigate", label: "Navigation", risk: Risk::Read, description: "Ouvre un écran de TekBoard pour l'utilisateur : today, projects, hub, planning, school, stats, resources, settings ; avec un projet, ouvre sa page (onglet : overview, plan, checks, git, libraries, notes).", schema: || obj(json!({"page": s("Écran"), "project": s("Clé du projet"), "tab": s("Onglet de la page projet")}), &["page"]) },
     Spec { name: "list_runs", label: "Historique des vérifications", risk: Risk::Read, description: "Dernières exécutions (tests, Banana, TestRepo, moulinette, analyses) avec leur statut et leur résumé.", schema: || obj(json!({"project": s("Clé du projet"), "kind": s("Type d'exécution"), "limit": n("1 à 20")}), &[]) },
     Spec { name: "get_report", label: "Lecture d'un rapport", risk: Risk::Read, description: "Le rapport complet d'une exécution (id donné par list_runs), avec la fin de son journal.", schema: || obj(json!({"id": n("Id de l'exécution")}), &["id"]) },
     Spec { name: "list_libraries", label: "Liste des bibliothèques", risk: Risk::Read, description: "Les bibliothèques enregistrées dans TekBoard et leur dossier.", schema: none },
@@ -227,7 +227,7 @@ fn calendar_items(w: &World, from: i64, to: i64) -> Vec<Value> {
         let day = crate::planner::parse_local(&format!("{}T00:00", a.day)).unwrap_or(0);
         let t = start.unwrap_or(day);
         if t >= from && t < to && (a.mine || a.kind == "deadline" || a.kind == "holiday" || a.kind == "start") {
-            items.push((t, json!({"kind": format!("école:{}", a.kind), "title": a.title, "start": start.map(schedule::local_iso).unwrap_or_else(|| a.day.clone()), "end": a.end.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| schedule::local_iso(d.timestamp())), "module": a.module, "project": a.repo_path, "registered": a.status.as_deref() != Some("not_registered"), "exam": a.exam})));
+            items.push((t, json!({"kind": if a.kind == "milestone" { "hub:jalon".to_string() } else { format!("école:{}", a.kind) }, "title": a.title, "start": start.map(schedule::local_iso).unwrap_or_else(|| a.day.clone()), "end": a.end.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| schedule::local_iso(d.timestamp())), "module": a.module, "project": a.repo_path, "registered": a.status.as_deref() != Some("not_registered"), "exam": a.exam, "room": a.room, "cancelled": a.cancelled})));
         }
     }
     items.sort_by_key(|(t, _)| *t);
@@ -594,7 +594,7 @@ fn run(state: &AppState, caller: &Caller, name: &str, a: &Value) -> Result<Out> 
         }
         "navigate" => {
             let page = need(a, "page")?;
-            if !["today", "projects", "planning", "school", "stats", "resources", "settings"].contains(&page) {
+            if !["today", "projects", "hub", "planning", "school", "stats", "resources", "settings"].contains(&page) {
                 return Err(AppError::new("invalid_args", "Écran inconnu."));
             }
             crate::notify::emit("ui-navigate", json!({"page": page, "project": arg(a, "project"), "tab": arg(a, "tab")}));

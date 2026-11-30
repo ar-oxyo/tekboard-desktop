@@ -1,5 +1,5 @@
 // Small presentational primitives shared by every screen.
-import { createContext, useContext, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { LoaderCircle } from "lucide-react";
 import { useLite } from "./lite";
@@ -222,6 +222,25 @@ export function Meter({ value, max, tone = "accent", label, className }: { value
   return (
     <span role="meter" aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} aria-label={label} className={cn("block h-1.5 overflow-hidden rounded-full bg-ink/8", className)}>
       <span className={cn("meter-fill block h-full rounded-full transition-[width] duration-(--dur-base) ease-(--ease)", meterInk[tone])} style={{ width: `${pct}%` }} />
+    </span>
+  );
+}
+
+/**
+ * A count that moves when it changes (not when it first appears): the new figure slides in from
+ * the side it comes from, so finishing a project is felt. Still under reduced motion.
+ */
+export function Count({ value, className }: { value: number; className?: string }) {
+  const prev = useRef(value);
+  const [dir, setDir] = useState<"up" | "down" | null>(null);
+  useEffect(() => {
+    if (prev.current === value) return;
+    setDir(value < prev.current ? "down" : "up");
+    prev.current = value;
+  }, [value]);
+  return (
+    <span key={value} className={cn("inline-block tabular-nums", dir === "down" && "count-down", dir === "up" && "count-up", className)}>
+      {value}
     </span>
   );
 }

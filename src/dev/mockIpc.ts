@@ -48,7 +48,7 @@ export function installMock() {
   const prefs: Record<string, unknown> = { ...((typeof seeded === "function" ? seeded({}, params) : seeded) as object), ...(mode ? { colorMode: mode } : {}), ...(params.has("lite") ? { lite: params.get("lite") !== "0" } : {}), ...(params.has("dev") ? { devMode: true } : {}) };
   if (params.has("lite")) localStorage.setItem("tekboard.lite", params.get("lite") !== "0" ? "on" : "off");
 
-  // ?open=artix|inbox|palette|shortcuts|capture opens an overlay once the app has started.
+  // ?open=artix|inbox|palette|shortcuts|capture|share|share-note|received opens an overlay once the app has started.
   const open = params.get("open");
   const stab = params.get("stab");
   // ?space=demo: seated at a lively TekSpace table (panel, chat, music, focus).
@@ -62,6 +62,10 @@ export function installMock() {
       else if (open === "palette") ui.setPaletteOpen(true);
       else if (open === "shortcuts") useUi.setState({ shortcutsOpen: true });
       else if (open === "capture") ui.setCaptureOpen(true);
+      // TekShare: the share sheet (picker or note editor), or the "Reçu" card of a received item.
+      else if (open === "share") ui.openSharePicker();
+      else if (open === "share-note") ui.openSharePicker("note", ["f00dbabe00112233"]);
+      else if (open === "received") ui.openReceived("t1");
     }, 600);
 
   mockWindows(params.get("window") === "capture" ? "capture" : "main");

@@ -3,7 +3,7 @@ import { Modal } from "../components/Modal";
 import { Kbd } from "../components/ui";
 import { useUi } from "../lib/store";
 import { t } from "../lib/i18n";
-import { SECTIONS } from "./sections";
+import { SECTIONS, sectionKey } from "./sections";
 
 export function ShortcutsDialog() {
   const open = useUi((s) => s.shortcutsOpen);
@@ -23,13 +23,26 @@ export function ShortcutsDialog() {
         ["Échap", t("Fermer la fenêtre ouverte")],
       ],
     },
-    { title: t("Aller à"), rows: SECTIONS.slice(0, 9).map((s, i) => [`Ctrl ${i + 1}`, s.label] as [string, string]) },
+    { title: t("Aller à"), rows: SECTIONS.flatMap((s) => (sectionKey(s) ? [[`Ctrl ${sectionKey(s)}`, s.label] as [string, string]] : [])) },
     {
       title: t("Capture et éditeurs"),
       rows: [
         ["Entrée", t("Enregistrer la capture")],
         ["Maj Entrée", t("Nouvelle ligne")],
         ["Ctrl Entrée", t("Enregistrer et garder la capture ouverte ; lancer le Playground")],
+      ],
+    },
+    {
+      title: t("Constellation (HUB)"),
+      rows: [
+        [t("Molette"), t("Zoomer autour du pointeur")],
+        [t("Glisser le fond"), t("Déplacer la vue")],
+        [t("Maj glisser"), t("Sélectionner dans un rectangle")],
+        ["← → ↑ ↓", t("Aller au nœud voisin")],
+        ["L", t("Relier le nœud choisi à un autre")],
+        ["0 / F", t("Recentrer")],
+        ["+ / -", t("Zoomer, dézoomer")],
+        ["N", t("Nouvelle idée au centre")],
       ],
     },
   ];

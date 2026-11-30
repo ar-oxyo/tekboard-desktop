@@ -8,6 +8,23 @@ import { t } from "./i18n";
 import { applyMode, crossFade, MODE_KEY, storedMode, type ColorMode } from "./appearance";
 import { ACCENT_KEY, applyAccent } from "./color";
 import { useLiteStore } from "../components/lite";
+import { STATUS_LABEL } from "./progress";
+import { changesTitle } from "./calfeed";
+
+/**
+ * Reads a project sheet ahead (pointer over, press, focus) so it opens at its full size at once
+ * instead of growing from a spinner.
+ */
+export function usePrefetchSheet() {
+  const qc = useQueryClient();
+  return useCallback(
+    (path: string) => {
+      void qc.prefetchQuery({ queryKey: ["sheet", path], queryFn: () => api.projectGet(path), staleTime: 15_000 });
+      void qc.prefetchQuery({ queryKey: ["run-info", path], queryFn: () => api.projectRunInfo(path), staleTime: 15_000 });
+    },
+    [qc],
+  );
+}
 
 export const keys = {
   settings: ["settings"] as const,
@@ -21,6 +38,8 @@ export const keys = {
   /** Under `repos` on purpose: whatever refreshes the repositories refreshes the deadlines. */
   board: ["repos", "board"] as const,
   prefs: ["ui-prefs"] as const,
+  /** The agenda subscription feeds (calfeed): their state, never their links. */
+  cal: ["cal-status"] as const,
 };
 
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: api.getSettings, staleTime: Infinity });
@@ -110,9 +129,22 @@ export function useProjectActions() {
     onSettled: refresh,
     onSuccess: (_r, { repo, status }) => {
       if (repo.progress === status) return;
-      toast({ kind: "ok", title: t("Statut changé : {s}", { s: status === "done" ? t("terminé") : status === "in_progress" ? t("en cours") : t("à faire") }), action: { label: t("Annuler"), run: () => progress.mutate({ repo: { ...repo, progress: status }, status: repo.progress }) } });
+      toast({ kind: "ok", title: t("Statut : {s}", { s: STATUS_LABEL[status] }), action: { label: t("Annuler"), run: () => progress.mutate({ repo: { ...repo, progress: status }, status: repo.progress }) } });
     },
     onError: fail("Statut non modifié"),
+  });
+  // The student's own estimate of how far along the project is (0 to 100), or null to forget it.
+  const progressPct = useMutation({
+    mutationFn: ({ repo, pct }: { repo: RepoInfo; pct: number | null }) => api.projectSetProgress(repo.path, pct),
+    onMutate: ({ repo, pct }) => {
+      qc.setQueryData<RepoInfo[]>(keys.repos, (old) => old?.map((r) => (r.path === repo.path ? { ...r, meta: { ...r.meta, progressPct: pct } } : r)));
+    },
+    onSettled: refresh,
+    onSuccess: (_r, { repo, pct }) => {
+      if (repo.meta.progressPct === pct) return;
+      toast({ kind: "ok", title: pct === null ? t("Estimation retirée") : t("Avancement estimé : {p} %", { p: pct }), action: { label: t("Annuler"), run: () => progressPct.mutate({ repo: { ...repo, meta: { ...repo.meta, progressPct: pct } }, pct: repo.meta.progressPct }) } });
+    },
+    onError: fail("Avancement non modifié"),
   });
   const kind = useMutation({
     mutationFn: ({ repo, kind }: { repo: RepoInfo; kind: RepoKind | null }) => api.projectSetKind(repo.path, kind),
@@ -159,7 +191,7 @@ export function useProjectActions() {
     },
     onError: (e) => toast({ kind: "error", title: t("Non modifié"), detail: asAppError(e).message }),
   });
-  return { workspace, ide, terminal, files, favorite, copyUrl, progress, kind, remote, launch, visibility };
+  return { workspace, ide, terminal, files, favorite, copyUrl, progress, progressPct, kind, remote, launch, visibility };
 }
 
 /** Keeps <html data-mode> in step with the preference, the design and the system setting. */
@@ -286,4 +318,20 @@ export function useLitePref(): [boolean, (on: boolean) => void] {
 /** Developer mode: diagnostics and experiments, off by default (Settings → About, 7 taps). */
 export function useDevMode(): [boolean, (on: boolean) => void] {
   return usePref<boolean>("devMode", false);
+}
+
+/** The agenda subscription feeds, as Settings and the planning show them. */
+export const useCalStatus = () => useQuery({ queryKey: keys.cal, queryFn: api.calStatus, staleTime: 60_000 });
+
+/** Reads every agenda feed now and says what changed (or that a read failed). */
+export function useCalRefresh() {
+  const toast = useUi((s) => s.toast);
+  return useMutation({
+    mutationFn: api.calRefresh,
+    onSuccess: (r) => {
+      if (r.failed > 0) toast({ kind: "error", title: t("L'agenda n'a pas pu être lu"), detail: r.feeds.find((f) => f.error)?.error ?? t("Les dernières séances lues restent affichées.") });
+      else toast({ kind: "ok", title: r.changes > 0 ? changesTitle(r.changes) : t("Agenda à jour") });
+    },
+    onError: (e) => toast({ kind: "error", title: t("L'agenda n'a pas pu être lu"), detail: asAppError(e).message }),
+  });
 }

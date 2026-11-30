@@ -297,21 +297,17 @@ fn requests_dir() -> PathBuf {
 
 /// A one-shot request for the bridge (0600, in the user's private runtime folder).
 pub fn write_request(folder: &Path, body: Value) -> Result<PathBuf> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let dir = requests_dir();
     std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    crate::platform::restrict_dir(&dir)?;
     let mut bytes = [0u8; 16];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut bytes);
-    }
+    crate::platform::fill_random(&mut bytes);
     let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let path = dir.join(format!("live-{id}.json"));
     let mut body = body;
     body["folder"] = json!(folder.to_string_lossy());
     body["expires"] = json!(chrono::Utc::now().timestamp_millis() + 120_000);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+    let mut f = crate::platform::private(std::fs::OpenOptions::new().write(true).create_new(true)).open(&path)?;
     f.write_all(body.to_string().as_bytes())?;
     Ok(path)
 }
@@ -559,7 +555,8 @@ mod tests {
 
     #[test]
     fn bridge_requests_are_private_and_one_shot() {
-        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| crate::platform::mode_of(&std::fs::metadata(p).unwrap());
+        let private = if cfg!(unix) { Some(0o600) } else { None };
         let tmp = tempfile::tempdir().unwrap();
         // SAFETY of the test: only this test reads XDG_RUNTIME_DIR in this process path.
         let p = {
@@ -569,12 +566,12 @@ mod tests {
             let path = dir.join("live-0123456789abcdef.json");
             let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
             f.write_all(body.to_string().as_bytes()).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            crate::platform::restrict_file(&path).unwrap();
             path
         };
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(mode(&p), private);
         let real = write_request(tmp.path(), json!({"action": "stop"})).unwrap();
-        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(mode(&real), private);
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&real).unwrap()).unwrap();
         assert_eq!(v["folder"], json!(tmp.path().to_string_lossy()));
         assert!(v["expires"].as_i64().unwrap() > chrono::Utc::now().timestamp_millis());

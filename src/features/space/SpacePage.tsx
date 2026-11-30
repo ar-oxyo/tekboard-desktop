@@ -2,31 +2,33 @@
 // you hosts a space (it runs in their TekBoard), the others join. Walk with ZQSD / WASD /
 // the arrows or a click, sit at a table, share goals, a focus timer, an ambience and the
 // table's resources. Nothing records what you do elsewhere; microphone and camera are never used.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { Coffee, DoorOpen, Music, PenTool, Pin, Play, Send, Share2, Square, Star, Target, Timer, Trash2, UserPlus, Users, Volume2, VolumeX } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Coffee, DoorOpen, Hand, LifeBuoy, Music, PenTool, Pin, Play, Send, Share2, Square, Star, Target, Timer, Trash2, UserPlus, Users, Volume2, VolumeX, X } from "lucide-react";
 import { check, refusal } from "../../lib/moderation";
 import { api, asAppError, type ConnectConfig, type ConnectState, type LiveSession } from "../../lib/api";
 import { useUi } from "../../lib/store";
 import { usePref } from "../../lib/hooks";
 import { useConnect } from "../connect/ConnectPage";
 import { CHOOSABLE, CONNECT_KEY, STATUS } from "../../lib/connect";
-import { recipients } from "../../lib/share";
+import { audience, recipients } from "../../lib/share";
 import { LIVE_KEY } from "../connect/LivePage";
-import { Menu, MenuItem, MenuLabel } from "../../components/Menu";
+import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../../components/Menu";
 import { Select } from "../../components/Select";
-import { Badge, Button, Card, CardTitle, cn, EmptyState, ErrorNote, IconButton, Input, PageHeader } from "../../components/ui";
+import { Badge, Button, Card, CardTitle, cn, EmptyState, ErrorNote, IconButton, Input, Meter, PageHeader } from "../../components/ui";
 import { decodeLook, type Look } from "./avatar";
 import { AvatarPicker } from "./avatars";
 import { SpotifyLink } from "./spotify";
 import { drawAvatar } from "./sprites";
 import { roomName, seatById, TABLES, type TableDef } from "./map";
-import { REACTIONS, SOUNDS, type Sound, type SpaceState, type TableState } from "./protocol";
+import { focusAt, REACTIONS, SOUNDS, SPACE_VERSION, type Nudge, type Player, type Sound, type SpaceState, type TableState } from "./protocol";
 import { TableMusic } from "./TableMusic";
 import { InviteCard } from "./InviteCard";
 import { liveSpaces, useSpaceLobby } from "./lobby";
-import { join, leave, moveLocal, send, setAudience, startHosting, useSpace } from "./client";
+import { dismissNudge, hostClock, inviteTo, join, leave, moveLocal, nudgeText, send, setAudience, startHosting, useSpace, type Nudged } from "./client";
 import { SpaceEngine } from "./engine";
+import { NUDGE_EVERY, NUDGE_SAME } from "./host";
+import { timeAgo } from "../../lib/format";
 import * as audio from "./audio";
 import { joinBoard, useBoardBus } from "../whiteboard/bus";
 import { t } from "../../lib/i18n";
@@ -77,6 +79,13 @@ function Lobby({ me, connect, onAvatar, onDisable }: { me: { fp: string; nick: s
   const dismiss = (space: string) => useSpaceLobby.setState((s) => ({ invites: s.invites.filter((i) => i.space !== space) }));
   const [now, setNow] = useState(Date.now());
   const [name, setName] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
+  // The space's name is seen by every contact: it passes the same moderation as a pseudonym.
+  const open = () => {
+    const why = refusal(check(name));
+    setNameError(why);
+    if (!why) startHosting(me, name);
+  };
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 5000);
     return () => window.clearInterval(id);
@@ -90,7 +99,7 @@ function Lobby({ me, connect, onAvatar, onDisable }: { me: { fp: string; nick: s
       <div className="space-y-4">
         {error && <ErrorNote>{error}</ErrorNote>}
         {invites.map((i) => (
-          <InviteCard key={i.space} invite={i} busy={mode === "joining"} disabledReason={i.v !== 1 ? t("Version de TekSpace différente : mettez-vous à jour") : !online.has(i.host) ? t("Son TekBoard n'est plus joignable") : null} onJoin={() => (dismiss(i.space), join(me, i.space, i.host))} onDismiss={() => dismiss(i.space)} />
+          <InviteCard key={i.space} invite={i} busy={mode === "joining"} disabledReason={i.v !== SPACE_VERSION ? t("Version de TekSpace différente : mettez-vous à jour") : !online.has(i.host) ? (connect.peers.some((p) => p.fp === i.host && p.trusted) ? t("Son TekBoard n'est plus joignable") : t("Tu n'es pas appairé(e) avec l'hôte de cet espace")) : null} onJoin={() => (dismiss(i.space), join(me, i.space, i.host))} onDismiss={() => dismiss(i.space)} />
         ))}
         <Card>
           <CardTitle>
@@ -106,8 +115,8 @@ function Lobby({ me, connect, onAvatar, onDisable }: { me: { fp: string; nick: s
                     <p className="truncate text-sm text-fg">{s.name}</p>
                     <p className="text-xs text-faint">{t("ouvert par {h} · {n} personne(s)", { h: s.hostNick, n: s.count })}</p>
                   </div>
-                  {s.v !== 1 ? <Badge tone="warn">{t("autre version")}</Badge> : null}
-                  <Button size="sm" variant="primary" busy={mode === "joining"} disabled={s.v !== 1} disabledReason={t("Version de TekSpace différente : mettez-vous à jour")} onClick={() => join(me, s.space, s.host)}>
+                  {s.v !== SPACE_VERSION ? <Badge tone="warn">{t("autre version")}</Badge> : null}
+                  <Button size="sm" variant="primary" busy={mode === "joining"} disabled={s.v !== SPACE_VERSION} disabledReason={t("Version de TekSpace différente : mettez-vous à jour")} onClick={() => join(me, s.space, s.host)}>
                     {t("Entrer")}
                   </Button>
                 </li>
@@ -119,11 +128,12 @@ function Lobby({ me, connect, onAvatar, onDisable }: { me: { fp: string; nick: s
           <h3 className="text-sm text-fg">{t("Ouvrir mon espace")}</h3>
           <p className="text-xs text-muted">{t("L'espace tourne dans ton TekBoard : tant qu'il reste ouvert, tes contacts peuvent te rejoindre. Il se ferme quand tu le quittes ou fermes TekBoard.")}</p>
           <div className="flex gap-2">
-            <Input placeholder={t("Nom de l'espace (facultatif)")} value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
-            <Button variant="primary" icon={<Play className="size-3.5" />} onClick={() => startHosting(me, name)}>
+            <Input placeholder={t("Nom de l'espace (facultatif)")} value={name} maxLength={60} onChange={(e) => { setName(e.target.value); setNameError(null); }} onKeyDown={(e) => e.key === "Enter" && open()} />
+            <Button variant="primary" icon={<Play className="size-3.5" />} onClick={open}>
               {t("Ouvrir")}
             </Button>
           </div>
+          {nameError && <p className="text-xs text-danger">{nameError}</p>}
         </Card>
         <button type="button" className="text-xs text-faint hover:text-fg" onClick={onDisable}>
           {t("Désactiver TekSpace")}
@@ -144,7 +154,7 @@ function AvatarPreview({ look, size = 96 }: { look: Look; size?: number }) {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, 64, 64);
     c.setTransform(size / 20, 0, 0, size / 20, 0, 0);
-    drawAvatar(c, look, 2, 3, "down", 0, false);
+    drawAvatar(c, look, 2, 3, "down");
   }, [look, size]);
   return <canvas ref={ref} width={size} height={size} style={{ width: size, height: size, imageRendering: "pixelated" }} aria-label={t("Aperçu du personnage")} />;
 }
@@ -183,6 +193,11 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
   const [muted, setMuted] = usePref("space.muted", false);
   const [volume, setVolume] = usePref("space.volume", 0.5);
   const [dndInFocus, setDndInFocus] = usePref("space.dndInFocus", false);
+  const [personMenu, setPersonMenu] = useState<{ fp: string; x: number; y: number } | null>(null);
+  const nudges = useSpace((s) => s.nudges);
+  // Waiting invitations: asked again when someone connects (theirs is handed over then).
+  const onlineSig = connect.peers.filter((p) => p.online).map((p) => p.fp).sort().join(",");
+  const pending = useQuery({ queryKey: ["space", "invites", space?.id, onlineSig], queryFn: () => api.spaceInvitesPending(space!.id), enabled: !!space });
   useEffect(() => {
     if (!canvas.current) return;
     const e = new SpaceEngine(canvas.current, {
@@ -192,6 +207,8 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
       onSit: (seat) => send({ t: "space.sit", space: useSpace.getState().space!.id, seat: seat.id }),
       onStand: () => send({ t: "space.stand", space: useSpace.getState().space!.id }),
       onTable: setFocusTable,
+      onAvatar: (fp, at) => setPersonMenu({ fp, ...at }),
+      clock: () => hostClock.now(),
     });
     engine.current = e;
     return () => {
@@ -201,6 +218,11 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
   }, [meFp]);
   // Network changes wake the engine up (it sleeps when nothing moves).
   useEffect(() => engine.current?.wake(), [version]);
+  // Whoever just nudged you is marked on the campus for a moment.
+  const lastNudge = nudges.at(-1);
+  useEffect(() => {
+    if (lastNudge) engine.current?.mark(lastNudge.from);
+  }, [lastNudge]);
   const table = mySeatTable(space, meFp);
   const [favId] = usePref<string | null>("space.favTable", null);
   const favTable = TABLES.find((x) => x.id === favId) ?? null;
@@ -235,8 +257,19 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
   if (!space) return null;
   const me = space.players[meFp];
   const people = Object.values(space.players);
-  const inviteable = recipients(connect.peers).filter((p) => !space.players[p.fp]);
-  const invite = (fp: string, nick: string) => void api.sessionSend(fp, { t: "space.invite", space: space.id, name: space.name, hostNick: space.players[space.host]?.nick ?? "" }).then(() => toast({ kind: "ok", title: t("{n} est invité(e)", { n: nick }) }), (e) => toast({ kind: "error", title: "TekSpace", detail: asAppError(e).message }));
+  const groups = audience(connect.peers);
+  const inviteable = groups.online.filter((p) => !space.players[p.fp]);
+  const absent = groups.offline.filter((p) => !space.players[p.fp]);
+  const waiting = new Set(pending.data ?? []);
+  const invite = (fp: string, nick: string) =>
+    void inviteTo(fp).then(
+      (r) => {
+        toast(r === "sent" ? { kind: "ok", title: t("{n} est invité(e)", { n: nick }) } : { kind: "ok", title: t("Invitation gardée pour {n}", { n: nick }), detail: t("Elle lui sera remise à sa reconnexion, tant que tu restes dans l'espace.") });
+        void pending.refetch();
+      },
+      (e) => toast({ kind: "error", title: "TekSpace", detail: asAppError(e).message }),
+    );
+  const cancelInvite = (fp: string) => void api.spaceInviteCancel(fp, space.id).then(() => pending.refetch(), (e) => toast({ kind: "error", title: "TekSpace", detail: asAppError(e).message }));
   return (
     <div className="flex h-[calc(100vh-7.5rem)] min-h-[520px] flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -258,6 +291,23 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
                 {p.profile.nick}
               </MenuItem>
             ))}
+            {absent.length > 0 && (
+              <>
+                <MenuSeparator />
+                <MenuLabel>{t("Absents : remise à leur retour")}</MenuLabel>
+                {absent.map((p) =>
+                  waiting.has(p.fp) ? (
+                    <MenuItem key={p.fp} hint={t("en attente")} title={t("Annuler l'invitation de {n}", { n: p.profile.nick })} onSelect={() => cancelInvite(p.fp)}>
+                      {p.profile.nick}
+                    </MenuItem>
+                  ) : (
+                    <MenuItem key={p.fp} title={t("TekBoard la garde et la remet à {n} dès sa reconnexion, tant que tu restes dans l'espace.", { n: p.profile.nick })} onSelect={() => invite(p.fp, p.profile.nick)}>
+                      {p.profile.nick}
+                    </MenuItem>
+                  ),
+                )}
+              </>
+            )}
           </Menu>
           <Button size="sm" variant="ghost" icon={<DoorOpen className="size-3.5" />} onClick={() => { audio.play(null); leave(); }}>
             {mode === "hosting" ? t("Fermer l'espace") : t("Quitter")}
@@ -267,9 +317,15 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px] gap-3">
         <div className="card relative min-h-0 overflow-hidden">
           <canvas ref={canvas} tabIndex={0} className="block size-full outline-none" aria-label={t("Le campus : ZQSD, WASD ou flèches pour marcher, clic pour aller quelque part ou s'asseoir à une table")} />
-          <p className="pointer-events-none absolute bottom-2 left-3 text-2xs text-white/60">{t("ZQSD / WASD / flèches · clic pour marcher · clic sur une table pour s'asseoir")}</p>
+          <p className="pointer-events-none absolute bottom-2 left-3 rounded-(--radius-sm) bg-surface/85 px-2 py-0.5 text-2xs text-muted">{t("ZQSD / WASD / flèches · clic pour marcher · clic sur une table pour s'asseoir · clic sur quelqu'un pour lui faire signe")}</p>
+          {personMenu && space.players[personMenu.fp] && (
+            <Menu open align="start" onOpenChange={(o) => !o && setPersonMenu(null)} trigger={<span aria-hidden className="pointer-events-none absolute size-px" style={{ left: personMenu.x, top: personMenu.y }} />}>
+              <PersonItems person={space.players[personMenu.fp]} spaceId={space.id} />
+            </Menu>
+          )}
         </div>
         <div className="min-h-0 space-y-3 overflow-y-auto">
+          {nudges.length > 0 && <NudgeList nudges={nudges} space={space} engine={engine} />}
           {table ? (
             <TablePanel space={space} meFp={meFp} def={table.def} state={table.state} dndInFocus={dndInFocus} setDndInFocus={setDndInFocus} />
           ) : (
@@ -289,8 +345,8 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
             <ul className="divide-y divide-ink/5">
               {people.map((p) => {
                 const where = p.seat ? seatById(p.seat)?.table : null;
-                return (
-                  <li key={p.fp} className="flex items-center gap-2 px-3 py-1.5">
+                const row = (
+                  <>
                     <AvatarPreview look={decodeLook(p.avatar, p.fp)} size={28} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-fg">
@@ -302,6 +358,17 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
                         {where ? ` · ${t(where.name)}` : ""}
                       </span>
                     </span>
+                  </>
+                );
+                return (
+                  <li key={p.fp}>
+                    {p.fp === meFp ? (
+                      <div className="flex items-center gap-2 px-3 py-1.5">{row}</div>
+                    ) : (
+                      <Menu align="start" trigger={<button type="button" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover" title={t("Faire signe à {n}", { n: p.nick })}>{row}</button>}>
+                        <PersonItems person={p} spaceId={space.id} />
+                      </Menu>
+                    )}
                   </li>
                 );
               })}
@@ -310,6 +377,109 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Nudges sent from here, to say "wait a little" before the host would refuse silently. */
+const sentAt = new Map<string, number>();
+
+/** The menu on someone's character (or their line in "Présents"): small signals to them. */
+function PersonItems({ person, spaceId }: { person: Player; spaceId: string }) {
+  const toast = useUi((s) => s.toast);
+  const dnd = person.status === "dnd";
+  const nudge = (kind: Nudge) => {
+    const now = Date.now();
+    const same = `${person.fp}:${kind}`;
+    if (now - (sentAt.get("") ?? 0) < NUDGE_EVERY || now - (sentAt.get(same) ?? 0) < NUDGE_SAME) {
+      toast({ kind: "info", title: t("Déjà envoyé"), detail: t("Laisse-lui un peu de temps avant de renvoyer ce signe.") });
+      return;
+    }
+    sentAt.set("", now);
+    sentAt.set(same, now);
+    send({ t: "space.nudge", space: spaceId, to: person.fp, kind });
+    if (kind !== "wave") toast({ kind: "ok", title: t("Envoyé à {n}", { n: person.nick }) });
+  };
+  const why = dnd ? t("{n} est en « Ne pas déranger »", { n: person.nick }) : undefined;
+  return (
+    <>
+      <MenuLabel>
+        {person.nick} · {(STATUS[person.status as keyof typeof STATUS] ?? STATUS.available).label}
+      </MenuLabel>
+      <MenuItem icon={<Hand className="size-4" />} disabled={dnd} title={why} onSelect={() => nudge("wave")}>
+        {t("Saluer")}
+      </MenuItem>
+      <MenuItem icon={<Coffee className="size-4" />} disabled={dnd} title={why} onSelect={() => nudge("coffee")}>
+        {t("Proposer un café")}
+      </MenuItem>
+      <MenuItem icon={<Users className="size-4" />} disabled={dnd} title={why} onSelect={() => nudge("cowork")}>
+        {t("On bosse ensemble ?")}
+      </MenuItem>
+      <MenuItem icon={<LifeBuoy className="size-4" />} disabled={dnd} title={why} onSelect={() => nudge("help")}>
+        {t("Besoin d'aide")}
+      </MenuItem>
+    </>
+  );
+}
+
+/** Nudges received: who, what, and the answer in one click (walking there for a "yes"). */
+function NudgeList({ nudges, space, engine }: { nudges: Nudged[]; space: SpaceState; engine: RefObject<SpaceEngine | null> }) {
+  // Answers ("on my way", "later") go away by themselves after a while.
+  useEffect(() => {
+    const answers = nudges.filter((n) => n.kind === "ok" || n.kind === "later");
+    if (!answers.length) return;
+    const id = window.setTimeout(() => answers.forEach((n) => dismissNudge(n.id)), 12_000);
+    return () => window.clearTimeout(id);
+  }, [nudges]);
+  const answer = (n: Nudged, yes: boolean) => {
+    send({ t: "space.nudge", space: space.id, to: n.from, kind: yes ? "ok" : "later" });
+    dismissNudge(n.id);
+    if (!yes) return;
+    const from = space.players[n.from];
+    const theirTable = from?.seat ? seatById(from.seat)?.table : null;
+    // A coffee is at the café: at their table if they sit there, else the first café table.
+    if (n.kind === "coffee" && theirTable?.zone !== "cafe") {
+      const cafe = TABLES.find((x) => x.zone === "cafe");
+      if (cafe) engine.current?.goSit(cafe);
+    } else engine.current?.goTo(n.from);
+  };
+  return (
+    <ul className="space-y-2" aria-label={t("Signes reçus")} aria-live="polite">
+      {nudges.map((n) => {
+        const from = space.players[n.from];
+        const asks = n.kind === "coffee" || n.kind === "cowork" || n.kind === "help";
+        return (
+          <li key={n.id} className="anim-rise space-y-2 rounded-(--radius-card) border border-line bg-surface p-3">
+            <div className="flex items-center gap-2.5">
+              {from ? <AvatarPreview look={decodeLook(from.avatar, from.fp)} size={28} /> : null}
+              <p className="min-w-0 flex-1 text-sm text-fg">
+                {nudgeText(n.kind, n.nick)}
+                <span className="block text-2xs text-faint">{timeAgo(Math.floor(n.at / 1000))}</span>
+              </p>
+              <IconButton label={t("Fermer")} onClick={() => dismissNudge(n.id)}>
+                <X className="size-3.5" />
+              </IconButton>
+            </div>
+            {asks && from && (
+              <div className="flex justify-end gap-1.5">
+                <Button size="sm" variant="ghost" onClick={() => answer(n, false)}>
+                  {t("Plus tard")}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => answer(n, true)}>
+                  {t("J'arrive")}
+                </Button>
+              </div>
+            )}
+            {n.kind === "wave" && from && (
+              <div className="flex justify-end">
+                <Button size="sm" variant="secondary" icon={<Hand className="size-3.5" />} onClick={() => { send({ t: "space.nudge", space: space.id, to: n.from, kind: "wave" }); dismissNudge(n.id); }}>
+                  {t("Saluer aussi")}
+                </Button>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -375,8 +545,19 @@ function TablePanel({ space, meFp, def, state, dndInFocus, setDndInFocus }: { sp
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [state.focus]);
+  // The shared timer, read on the host's clock: everyone at the table sees the same second.
+  const focus = state.focus ? focusAt(state.focus, hostClock.now(now)) : null;
+  const phaseKey = focus ? `${focus.cycle}:${focus.phase}` : "";
+  const lastPhase = useRef(phaseKey);
+  useEffect(() => {
+    // A soft chime when the phase changes (not when the timer starts or stops).
+    if (lastPhase.current && phaseKey && lastPhase.current !== phaseKey && focus) audio.chime(focus.phase);
+    lastPhase.current = phaseKey;
+  }, [phaseKey, focus]);
   const chatEnd = useRef<HTMLDivElement>(null);
-  useEffect(() => chatEnd.current?.scrollIntoView({ block: "nearest" }), [state.chat?.length]);
+  useEffect(() => {
+    chatEnd.current?.scrollIntoView({ block: "nearest" });
+  }, [state.chat?.length]);
   const tableMsg = (patch: Record<string, unknown>) => send({ t: "space.table", space: space.id, table: def.id, ...patch } as never);
   const live = qc.getQueryData<LiveSession | null>(LIVE_KEY);
   const sameSpace = useMemo(() => new Set(others.map((p) => p.fp)), [others]);
@@ -410,7 +591,7 @@ function TablePanel({ space, meFp, def, state, dndInFocus, setDndInFocus }: { sp
             </>
           )}
           <MenuItem icon={<Star className="size-4" />} onSelect={() => setFav(fav === def.id ? null : def.id)}>{fav === def.id ? t("Ne plus en faire ma table favorite") : t("En faire ma table favorite")}</MenuItem>
-          <MenuItem icon={<Share2 className="size-4" />} disabled={others.length === 0} onSelect={() => { const text = window.prompt(t("Note à partager avec la table")); if (text?.trim()) useUi.getState().openShare({ kind: "note", title: text.trim().split("\n")[0].slice(0, 60), text }, others.map((p) => p.fp)); }}>{t("Partager une note avec la table…")}</MenuItem>
+          <MenuItem icon={<Share2 className="size-4" />} disabled={others.length === 0} onSelect={() => useUi.getState().openSharePicker("note", others.map((p) => p.fp))}>{t("Partager une note avec la table…")}</MenuItem>
           <MenuItem icon={<Send className="size-4" />} disabled={!live?.link || others.length === 0} onSelect={() => void Promise.all(others.filter((p) => sameSpace.has(p.fp)).map((p) => api.liveInvite(p.fp))).then(() => toast({ kind: "ok", title: t("Session TekLive proposée à la table") }), (e) => toast({ kind: "error", title: "TekLive", detail: asAppError(e).message }))}>{t("Inviter la table dans ma session TekLive")}</MenuItem>
           <MenuItem onSelect={() => send({ t: "space.stand", space: space.id })}>{t("Se lever")}</MenuItem>
         </Menu>
@@ -443,10 +624,15 @@ function TablePanel({ space, meFp, def, state, dndInFocus, setDndInFocus }: { sp
           <TableBoardSection space={space} meFp={meFp} def={def} state={state} compact />
         </div>
 
-        {state.focus && (
-          <div className="flex items-center gap-3 rounded-(--btn-radius) bg-ink/4 px-3 py-2">
-            <span className={cn("display text-2xl tabular-nums", state.focus.phase === "work" ? "text-accent-strong" : "text-ok")}>{remaining(state.focus.endsAt, now)}</span>
-            <span className="text-xs text-muted">{state.focus.phase === "work" ? t("travail · cycle {c}", { c: state.focus.cycle }) : t("pause")}</span>
+        {state.focus && focus && (
+          <div className="space-y-2 rounded-(--btn-radius) bg-ink/4 px-3 py-2.5">
+            <div className="flex items-baseline gap-3">
+              <span className={cn("display text-2xl tabular-nums", focus.phase === "work" ? "text-accent-strong" : "text-ok")}>{remaining(focus.endsAt, hostClock.now(now))}</span>
+              <span className="text-xs text-muted">{focus.phase === "work" ? t("travail · cycle {c}", { c: focus.cycle }) : t("pause · cycle {c}", { c: focus.cycle })}</span>
+              <span className="ml-auto text-2xs text-faint">{t("{w} / {r} min", { w: state.focus.workMin, r: state.focus.breakMin })}</span>
+            </div>
+            <Meter value={focus.total - Math.max(0, focus.endsAt - hostClock.now(now))} max={focus.total} tone={focus.phase === "work" ? "accent" : "ok"} label={t("Temps écoulé de la phase")} />
+            <p className="text-2xs text-faint">{t("Lancé par {n} · le même minuteur pour toute la table", { n: state.focus.by === meFp ? t("toi") : (space.players[state.focus.by]?.nick ?? t("quelqu'un")) })}</p>
           </div>
         )}
 
@@ -507,6 +693,13 @@ function TablePanel({ space, meFp, def, state, dndInFocus, setDndInFocus }: { sp
             </section>
             <section className="space-y-1.5">
               <h3 className="text-xs text-faint">{t("Durées du focus")}</h3>
+              <div className="flex flex-wrap gap-1">
+                {([[25, 5], [50, 10], [90, 15]] as const).map(([w, r]) => (
+                  <button key={w} type="button" className={cn("rounded-md border px-2 py-0.5 text-2xs tabular-nums", work === w && rest === r ? "border-accent text-fg" : "border-ink/10 text-muted hover:text-fg")} onClick={() => { setWork(w); setRest(r); }}>
+                    {w} / {r}
+                  </button>
+                ))}
+              </div>
               <div className="flex items-center gap-2">
                 <Input type="number" min={5} max={120} className="h-7 w-16 text-xs" value={work} onChange={(e) => setWork(Number(e.target.value) || 25)} aria-label={t("Minutes de travail")} />
                 <span className="text-xs text-faint">/</span>

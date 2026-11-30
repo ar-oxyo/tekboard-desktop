@@ -17,6 +17,7 @@ import { useAiStatus } from "../settings/AiProvider";
 import { useJob } from "../../lib/jobs";
 import { generate, placeAt, SHAPES, summary, annotationShapes, type ShapeKind, type Skeleton } from "../../lib/boards";
 import { readSpec, specShapes } from "../../lib/boardSpec";
+import { takePendingShapes } from "../../lib/hubBoards";
 import { recipients } from "../../lib/share";
 import { Modal } from "../../components/Modal";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../../components/Menu";
@@ -243,6 +244,13 @@ export default function BoardEditor({ source, onClose, connect }: { source: Boar
     void ensureFonts();
     return els.map((e) => e.id);
   };
+
+  // A board just created from a HUB template opens with its starting shapes, once.
+  useEffect(() => {
+    if (!api_ || !data || !local || data.elements.length > 0) return;
+    const shapes = takePendingShapes(local);
+    if (shapes) insert(shapes, [], "free");
+  }, [api_, data, local]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const acceptPreview = (keep: boolean) => {
     if (!api_ || !preview) return;

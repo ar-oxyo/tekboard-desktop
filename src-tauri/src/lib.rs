@@ -3,6 +3,7 @@ pub mod arena;
 pub mod analytics;
 pub mod credits;
 pub mod bench;
+pub mod calfeed;
 pub mod board_contract;
 pub mod boards;
 pub mod brain;
@@ -12,6 +13,7 @@ pub mod claude;
 pub mod commands;
 pub mod commands_ai;
 pub mod commands_boards;
+pub mod commands_cal;
 pub mod commands_brain;
 pub mod commands_connect;
 pub mod commands_app;
@@ -19,6 +21,7 @@ pub mod commands_dev;
 pub mod commands_lab;
 pub mod commands_lib;
 pub mod commands_hub;
+pub mod commands_hub_ideas;
 pub mod commands_my;
 pub mod commands_plan;
 pub mod connect;
@@ -34,6 +37,7 @@ pub mod focus;
 pub mod error;
 pub mod git;
 pub mod hub;
+pub mod hub_ideas;
 pub mod github;
 pub mod jobs;
 pub mod launcher;
@@ -58,6 +62,7 @@ pub mod notify;
 pub mod packager;
 pub mod planner;
 pub mod playground;
+pub mod platform;
 pub mod projects;
 pub mod prompts;
 pub mod readme;
@@ -71,6 +76,7 @@ pub mod templates;
 pub mod testing;
 pub mod teklive;
 pub mod testrepo;
+pub mod textpdf;
 pub mod toolenv;
 pub mod updates;
 pub mod workspace;
@@ -126,6 +132,7 @@ fn start(app: &mut tauri::App) -> std::result::Result<(), String> {
     #[cfg(feature = "my-write")]
     app.manage(mywrite::WriteState::default());
     commands_my::start_background(app.handle().clone());
+    commands_cal::start_background(app.handle().clone());
     commands_ai::start_background(app.handle().clone());
     // Artix's tools, reachable by the Claude Code runs TekBoard starts (see ai::ipc).
     if let Err(e) = ai::ipc::serve(app.handle().clone()) {
@@ -155,8 +162,7 @@ pub use desktop::show_main;
 
 /// Tekboard's folders are readable by their owner only (they hold the MY Epitech session).
 fn restrict(dir: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    let _ = platform::restrict_dir(dir);
 }
 
 pub fn run() {
@@ -220,6 +226,7 @@ pub fn run() {
             commands_dev::prompt_activate,
             commands_dev::prompt_preview,
             commands::project_set_status,
+            commands::project_set_progress,
             commands::project_set_kind,
             commands::project_set_my,
             commands::project_deadline_from_my,
@@ -331,6 +338,10 @@ pub fn run() {
             commands_connect::live_decline,
             commands_connect::session_send,
             commands_connect::session_broadcast,
+            commands_connect::space_invite,
+            commands_connect::space_invites_pending,
+            commands_connect::space_invite_cancel,
+            commands_connect::space_invites_clear,
             commands_connect::space_open_jam,
             commands_connect::music_now,
             commands_connect::spotify_status,
@@ -381,15 +392,37 @@ pub fn run() {
             commands_hub::hub_open_link,
             commands_hub::hub_repo,
             commands_hub::hub_export,
+            commands_hub::hub_export_pdf,
+            commands_hub::hub_open_innovation,
+            commands_hub::hub_structure,
             commands_hub::hub_snapshot,
             commands_hub::hub_member_role,
             commands_hub::hub_import,
+            commands_hub_ideas::hub_graph,
+            commands_hub_ideas::hub_idea_save,
+            commands_hub_ideas::hub_idea_delete,
+            commands_hub_ideas::hub_idea_restore,
+            commands_hub_ideas::hub_idea_from_capture,
+            commands_hub_ideas::hub_idea_promote,
+            commands_hub_ideas::hub_ideas_merge,
+            commands_hub_ideas::hub_ideas_group,
+            commands_hub_ideas::hub_group_save,
+            commands_hub_ideas::hub_group_delete,
+            commands_hub_ideas::hub_link,
+            commands_hub_ideas::hub_unlink,
+            commands_hub_ideas::hub_place,
+            commands_hub_ideas::hub_links_suggest,
             commands_my::my_aer_status,
             commands_my::my_aer_sync,
             commands_my::my_aer_forget,
             commands_my::my_overview,
             commands_my::my_apply_deadlines,
             commands_my::my_agenda,
+            commands_cal::cal_status,
+            commands_cal::cal_set_link,
+            commands_cal::cal_fetch_link,
+            commands_cal::cal_remove,
+            commands_cal::cal_refresh,
             commands_my::my_documents,
             commands_my::my_import_subjects,
             commands_my::my_academic,
@@ -436,6 +469,8 @@ pub fn run() {
             desktop::desktop_status,
             desktop::desktop_apply,
             commands_plan::plan_task_delete,
+            commands_plan::plan_task_dep_add,
+            commands_plan::plan_task_dep_remove,
             commands_plan::plan_event_save,
             commands_plan::plan_event_delete,
             commands_plan::plan_project_set,

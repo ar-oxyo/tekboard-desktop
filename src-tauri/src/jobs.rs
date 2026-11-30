@@ -8,7 +8,6 @@ use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering};
@@ -285,9 +284,7 @@ impl Job {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let temp = |tag: &str| -> Result<std::fs::File> {
             let path = std::env::temp_dir().join(format!("tekboard-job-{}-{}-{tag}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
-            let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
-            let _ = std::fs::remove_file(&path);
-            Ok(file)
+            Ok(crate::platform::scratch_file(&path)?)
         };
         let out_file = temp("out")?;
         let err_file = if split_streams { Some(temp("err")?) } else { None };
@@ -301,7 +298,8 @@ impl Job {
             Some(f) => Stdio::from(f.try_clone()?),
             None => Stdio::from(out_file.try_clone()?),
         };
-        cmd.args(&argv[1..]).envs(envs.iter().copied()).current_dir(cwd).stdin(stdin_cfg).stdout(Stdio::from(out_file.try_clone()?)).stderr(stderr_cfg).process_group(0);
+        cmd.args(&argv[1..]).envs(envs.iter().copied()).current_dir(cwd).stdin(stdin_cfg).stdout(Stdio::from(out_file.try_clone()?)).stderr(stderr_cfg);
+        crate::platform::own_group(&mut cmd);
         crate::toolenv::scrub_env(&mut cmd);
         let mut child = cmd
             .spawn()
@@ -374,7 +372,7 @@ impl Job {
     }
 
     fn kill_group(&self, pid: u32) {
-        let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        crate::platform::kill_tree(pid);
         if let Some(argv) = self.on_kill.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             let _ = Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
@@ -821,9 +819,16 @@ mod tests {
             assert_eq!(o.code, Some(3));
             assert_eq!(o.stdout, "out:bonjour\n");
             assert_eq!(o.stderr, "err\n");
-            // A command that ends at once is not rounded up to the 80 ms polling step.
-            let quick = job.run(&["true".to_string()], &dir, Duration::from_secs(5), &[])?;
-            assert!(quick.duration_ms < 60, "{} ms", quick.duration_ms);
+            // A command that ends at once is not rounded up to the 80 ms polling step. Best of
+            // three: one slow spawn on a loaded machine (full suite, CI) is not what this checks.
+            let mut quick = u64::MAX;
+            for _ in 0..3 {
+                quick = quick.min(job.run(&["true".to_string()], &dir, Duration::from_secs(5), &[])?.duration_ms);
+                if quick < 60 {
+                    break;
+                }
+            }
+            assert!(quick < 60, "{quick} ms");
             assert!(lines.contains(&"out:bonjour".to_string()) && lines.contains(&"err".to_string()), "{lines:?}");
             let merged = job.run(&sh("echo a; echo b >&2"), &dir, Duration::from_secs(5), &[])?;
             assert!(merged.output.contains('a') && merged.output.contains('b') && merged.stdout.is_empty());

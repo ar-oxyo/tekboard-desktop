@@ -93,7 +93,20 @@ pub struct State {
     pub events: Vec<PlanEvent>,
     pub projects: Vec<ProjectPlan>,
     pub log: Vec<WorkLog>,
+    /// "This task waits for that one", between tasks still listed in `tasks`.
+    pub deps: Vec<TaskDep>,
 }
+
+/// `task_id` can only start once `depends_on` is done.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskDep {
+    pub task_id: i64,
+    pub depends_on: i64,
+}
+
+/// A task waits for at most this many others.
+pub const MAX_DEPS: usize = 30;
 
 fn invalid(what: impl Into<String>) -> AppError {
     AppError::new("invalid_plan", what)
@@ -175,7 +188,51 @@ pub fn state(conn: &Connection, now: i64) -> Result<State> {
     let projects = st.query_map([], |r| Ok(ProjectPlan { key: r.get(0)?, priority: r.get(1)?, estimate_min: r.get(2)?, color: r.get(3)?, calendar_hidden: r.get::<_, i64>(4)? != 0 }))?.collect::<std::result::Result<_, _>>()?;
     let mut st = conn.prepare("SELECT id, project, task_id, title, started_at, seconds FROM work_log WHERE started_at >= ?1 ORDER BY started_at DESC")?;
     let log = st.query_map([now - 120 * 86_400], |r| Ok(WorkLog { id: r.get(0)?, project: r.get(1)?, task_id: r.get(2)?, title: r.get(3)?, started_at: r.get(4)?, seconds: r.get(5)? }))?.collect::<std::result::Result<_, _>>()?;
-    Ok(State { tasks, events, projects, log })
+    let tasks: Vec<Task> = tasks;
+    let listed: std::collections::HashSet<i64> = tasks.iter().map(|t| t.id).collect();
+    let deps = all_deps(conn)?.into_iter().filter(|d| listed.contains(&d.task_id) && listed.contains(&d.depends_on)).collect();
+    Ok(State { tasks, events, projects, log, deps })
+}
+
+fn all_deps(conn: &Connection) -> Result<Vec<TaskDep>> {
+    let mut st = conn.prepare("SELECT task_id, depends_on FROM task_deps ORDER BY task_id, depends_on")?;
+    let rows = st.query_map([], |r| Ok(TaskDep { task_id: r.get(0)?, depends_on: r.get(1)? }))?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
+/// Makes `task` wait for `on`. Refused when it would close a loop (`on` already waits,
+/// directly or not, for `task`), on itself, or past `MAX_DEPS`. Adding it twice changes nothing.
+pub fn add_dep(conn: &Connection, task: i64, on: i64) -> Result<Vec<TaskDep>> {
+    if task == on {
+        return Err(invalid("Une tâche ne peut pas attendre elle-même"));
+    }
+    get_task(conn, task)?;
+    get_task(conn, on)?;
+    let deps = all_deps(conn)?;
+    if deps.iter().any(|d| d.task_id == task && d.depends_on == on) {
+        return Ok(deps);
+    }
+    if deps.iter().filter(|d| d.task_id == task).count() >= MAX_DEPS {
+        return Err(invalid(format!("Une tâche attend au plus {MAX_DEPS} autres tâches")));
+    }
+    // Walk what `on` waits for: reaching `task` would make each wait for the other.
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![on];
+    while let Some(x) = stack.pop() {
+        if x == task {
+            return Err(AppError::new("dep_cycle", "Ces tâches s'attendraient l'une l'autre : retire d'abord l'autre dépendance"));
+        }
+        if seen.insert(x) {
+            stack.extend(deps.iter().filter(|d| d.task_id == x).map(|d| d.depends_on));
+        }
+    }
+    conn.execute("INSERT INTO task_deps (task_id, depends_on) VALUES (?1, ?2)", params![task, on])?;
+    all_deps(conn)
+}
+
+pub fn remove_dep(conn: &Connection, task: i64, on: i64) -> Result<Vec<TaskDep>> {
+    conn.execute("DELETE FROM task_deps WHERE task_id = ?1 AND depends_on = ?2", params![task, on])?;
+    all_deps(conn)
 }
 
 pub fn get_task(conn: &Connection, id: i64) -> Result<Task> {
@@ -219,6 +276,7 @@ pub fn save_task(conn: &Connection, t: &Task, now: i64) -> Result<Task> {
 /// Removes a task and its sub-tasks. Calendar entries that pointed to it stay, unlinked.
 pub fn delete_task(conn: &Connection, id: i64) -> Result<()> {
     conn.execute("UPDATE plan_events SET task_id = NULL WHERE task_id = ?1 OR task_id IN (SELECT id FROM tasks WHERE parent_id = ?1)", [id])?;
+    conn.execute("DELETE FROM task_deps WHERE task_id IN (SELECT id FROM tasks WHERE id = ?1 OR parent_id = ?1) OR depends_on IN (SELECT id FROM tasks WHERE id = ?1 OR parent_id = ?1)", [id])?;
     conn.execute("DELETE FROM tasks WHERE id = ?1 OR parent_id = ?1", [id])?;
     Ok(())
 }
@@ -592,6 +650,27 @@ mod tests {
         assert_eq!(get_event(&conn, e.id).unwrap().task_id, None, "the entry stays, unlinked");
         let s = state(&conn, NOW).unwrap();
         assert_eq!((s.tasks.len(), s.events.len()), (0, 1));
+    }
+
+    #[test]
+    fn dependencies_refuse_a_loop_and_leave_with_their_tasks() {
+        let conn = db::open_in_memory().unwrap();
+        let t = |title: &str| save_task(&conn, &Task { title: title.into(), project: Some("hub:1".into()), ..Default::default() }, NOW).unwrap().id;
+        let (maquette, api, ui, demo) = (t("Maquette"), t("API"), t("Interface"), t("Démo"));
+        add_dep(&conn, ui, maquette).unwrap();
+        add_dep(&conn, ui, api).unwrap();
+        add_dep(&conn, demo, ui).unwrap();
+        assert_eq!(add_dep(&conn, demo, ui).unwrap().len(), 3, "twice is once");
+        // Démo → Interface → API: API waiting for Démo would close the loop.
+        assert_eq!(add_dep(&conn, api, demo).unwrap_err().code(), "dep_cycle");
+        assert_eq!(add_dep(&conn, ui, demo).unwrap_err().code(), "dep_cycle");
+        assert_eq!(add_dep(&conn, api, api).unwrap_err().code(), "invalid_plan");
+        assert_eq!(add_dep(&conn, api, 9999).unwrap_err().code(), "not_found");
+        assert_eq!(state(&conn, NOW).unwrap().deps, vec![TaskDep { task_id: ui, depends_on: maquette }, TaskDep { task_id: ui, depends_on: api }, TaskDep { task_id: demo, depends_on: ui }]);
+        remove_dep(&conn, ui, api).unwrap();
+        add_dep(&conn, api, demo).unwrap();
+        delete_task(&conn, ui).unwrap();
+        assert_eq!(state(&conn, NOW).unwrap().deps, vec![TaskDep { task_id: api, depends_on: demo }], "a deleted task takes its dependencies along");
     }
 
     #[test]

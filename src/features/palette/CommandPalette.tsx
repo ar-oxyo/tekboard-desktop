@@ -4,8 +4,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Command } from "cmdk";
 import { CalendarCheck, Code2, GitBranch, SquareTerminal, Inbox, Lightbulb, PenLine, Sparkles, FileText, FlaskConical, FolderGit2, LayoutTemplate, LibraryBig, NotebookPen, PackageOpen, Plus, RefreshCw, ScrollText, Timer, FileCode2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { isDevPage, SECTIONS } from "../../app/sections";
+import { isDevPage, sectionKey, SECTIONS } from "../../app/sections";
 import { PAGE_ICON } from "../../app/pageIcons";
+import { openPage } from "../../app/lazyPages";
 import { startFocus } from "../planning/Focus";
 import { suggestPlan } from "../artix/suggest";
 import { Badge } from "../../components/ui";
@@ -22,8 +23,8 @@ const itemClass =
 const groupClass = "[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-normal [&_[cmdk-group-heading]]:text-faint ";
 
 const ic = "size-4";
-/** Every screen, with the shortcut of its section (Ctrl+1 to Ctrl+7 open the sections). */
-const GO: Array<[Page, string, ReactNode, string | undefined]> = SECTIONS.flatMap((sec, i) => sec.pages.map((p, j) => [p.page, sec.pages.length > 1 ? `${sec.label} · ${p.label}` : sec.label, PAGE_ICON[p.page], j === 0 ? `Ctrl ${i + 1}` : undefined] as [Page, string, ReactNode, string | undefined]));
+/** Every screen, with the shortcut of its section (Ctrl+1 to Ctrl+9, Ctrl+, for Settings). */
+const GO: Array<[Page, string, ReactNode, string | undefined]> = SECTIONS.flatMap((sec) => sec.pages.map((p, j) => [p.page, sec.pages.length > 1 ? `${sec.label} · ${p.label}` : sec.label, PAGE_ICON[p.page], j === 0 && sectionKey(sec) ? `Ctrl ${sectionKey(sec)}` : undefined] as [Page, string, ReactNode, string | undefined]));
 type ToolId = "testing" | "library" | "package" | "readme";
 const TOOLS: Array<[ToolId, string, ReactNode]> = [
   ["testing", t("Tests (moulinette, zone de test)"), <FlaskConical className={ic} />],
@@ -65,7 +66,7 @@ export function CommandPalette() {
     setOpen(false);
     fn();
   };
-  const go = (page: Page) => run(() => setPage(page));
+  const go = (page: Page) => run(() => openPage(page));
   const tool = (id: ToolId, path: string) => {
     const ui = useUi.getState();
     if (id === "testing") ui.openTesting(path);
@@ -77,12 +78,13 @@ export function CommandPalette() {
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
         <Dialog.Overlay className="scrim anim-fade fixed inset-0 z-40" />
+        {/* Anchored at the top, not centred: the field stays put while the results narrow as you type. */}
         <Dialog.Content
           aria-describedby={undefined}
-          className="glass anim-pop fixed top-[42%] left-1/2 z-50 w-[600px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-hidden border border-ink/10 focus:outline-none"
+          className="glass anim-pop fixed top-[18vh] left-1/2 z-50 w-[600px] max-w-[92vw] origin-top -translate-x-1/2 overflow-hidden border border-ink/10 focus:outline-none"
         >
-          <Dialog.Title className="sr-only">Palette de commandes</Dialog.Title>
-          <Command loop label="Palette de commandes">
+          <Dialog.Title className="sr-only">{t("Palette de commandes")}</Dialog.Title>
+          <Command loop label={t("Palette de commandes")}>
             <Command.Input autoFocus value={search} onValueChange={setSearch} aria-label={t("Rechercher un projet, un sujet, une action, ou demander à Artix")} placeholder={t("Rechercher, ou demander à Artix…")} className="h-12 w-full border-b border-ink/6 bg-transparent px-4 text-sm text-fg placeholder:text-faint focus:outline-none" />
             <Command.List className="max-h-[380px] overflow-y-auto p-1.5">
               {/* Empty search: the projects opened last, first. */}
