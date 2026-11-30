@@ -235,6 +235,15 @@ HUB (Ideas, Constellation, Projects) is where an idea becomes a project. It keep
 - **Pitch Studio**: the 30-second pitch is typed at `text-lg`, counted live (words, spoken seconds at 150 words a minute) with its place on a 0–45 s track (the 20–35 s band is shaded); "Répéter" is the screen's one primary and opens the prompter (timer in mono, text at `text-3xl`, scrolling at the speaking pace, Space to start or pause).
 - Still true here: two meaning inks, no glow, no glass, no card in a card, one ink-black primary per screen ("Noter" on Ideas, "Nouvelle idée" on the map, "Nouveau projet" on Projects, "Répéter" in Pitch Studio).
 
+## TekSpace: le campus
+
+TekSpace is the one screen drawn in pixel art, on a canvas, around the usual Riso panels.
+
+- **Colours**: walls and floor follow light or dark mode, the accent follows the theme; furniture keeps its own pixel colours (the documented exception to semantic tokens, with charts).
+- **Rooms** are recognised by their furniture (whiteboards and fountain in coworking, shelves and reading corner in the library, counter and stools at the café, dimmed lamps in focus, a wall screen in the meeting room) and a small name plate by the door.
+- **People** walk in four frames, breathe one pixel at rest, sit in three frames; a status change pops a small bubble; a click on someone opens the usual `Menu` (Saluer, Proposer un café…).
+- **Cost**: the static campus is cached, at most 30 frames a second while someone moves, one every 300 ms at rest, none with animations off. Light mode drops textures, books, lighting, breathing and music notes, and keeps rooms, furniture and plates.
+
 ## Do's and Don'ts
 
 - **Do** use semantic tokens and `ink/N`; **don't** write hex colours, `white/N`, `black/N` or `text-[Npx]` in components (charts and the pixel-art TekSpace are the only exceptions).
