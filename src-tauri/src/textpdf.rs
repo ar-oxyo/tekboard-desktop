@@ -2,7 +2,9 @@
 //! window from what the student recorded) laid out on A4 pages with the PDF base fonts
 //! (Helvetica, regular, bold and italic, WinAnsi encoding). It understands the few Markdown
 //! marks the dossier uses: `#` and `##` headings, `- ` bullets, `> ` a quote, `_…_` a note in
-//! italics, `**…**` (the marks are dropped). Characters outside WinAnsi become `?`.
+//! italics, `**…**` (the marks are dropped). Characters outside WinAnsi are first written
+//! the closest way it can (`fold`: Latin letters without their accent, arrows as `->`, odd
+//! spaces and dashes as plain ones); what is left (emoji, other scripts) becomes `?`.
 
 const PAGE_W: f64 = 595.0;
 const PAGE_H: f64 = 842.0;
@@ -39,8 +41,18 @@ fn win_ansi(c: char) -> u8 {
         ' '..='~' => c as u8,
         '\u{a0}'..='\u{ff}' => c as u32 as u8,
         '€' => 0x80,
+        '‚' => 0x82,
+        'ƒ' => 0x83,
+        '„' => 0x84,
         '…' => 0x85,
+        '†' => 0x86,
+        '‡' => 0x87,
+        'ˆ' => 0x88,
+        '‰' => 0x89,
+        'Š' => 0x8A,
+        '‹' => 0x8B,
         'Œ' => 0x8C,
+        'Ž' => 0x8E,
         '‘' => 0x91,
         '’' => 0x92,
         '“' => 0x93,
@@ -48,10 +60,65 @@ fn win_ansi(c: char) -> u8 {
         '•' => 0x95,
         '–' => 0x96,
         '—' => 0x97,
+        '˜' => 0x98,
+        '™' => 0x99,
+        'š' => 0x9A,
+        '›' => 0x9B,
         'œ' => 0x9C,
+        'ž' => 0x9E,
+        'Ÿ' => 0x9F,
         '\u{202f}' => 0xA0,
         _ => b'?',
     }
+}
+
+/// Latin Extended-A letters (and the Romanian comma letters), each with its base letter.
+const FOLD_LATIN: [(&str, &str); 2] = [
+    ("ĀāĂăĄąĆćĈĉĊċČčĎďĐđĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦħĨĩĪīĬĭĮįİıĴĵĶķĹĺĻļĽľĿŀŁłŃńŅņŇňŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŤťŦŧŨũŪūŬŭŮůŰűŲųŴŵŶŷŹźŻżȘșȚț", ""),
+    ("AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiJjKkLlLlLlLlLlNnNnNnOoOoOoRrRrRrSsSsSsTtTtUuUuUuUuUuUuWwYyZzZzSsTt", ""),
+];
+
+/// A character WinAnsi lacks, written the closest way it can; `None` when it has its own byte
+/// or no close spelling (it then prints as `?`).
+fn fold_char(c: char) -> Option<&'static str> {
+    if win_ansi(c) != b'?' || c == '?' {
+        return None;
+    }
+    let from = FOLD_LATIN[0].0;
+    if let Some(i) = from.chars().position(|x| x == c) {
+        let to = FOLD_LATIN[1].0;
+        return Some(&to[i..i + 1]);
+    }
+    Some(match c {
+        '\u{2000}'..='\u{200a}' | '\u{205f}' | '\u{3000}' | '\t' => " ",
+        '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}' | '\u{fe0f}' => "",
+        '‐' | '‑' | '‒' | '−' => "-",
+        '‛' | '′' => "'",
+        '‟' | '″' => "\"",
+        '→' | '⟶' => "->",
+        '←' | '⟵' => "<-",
+        '↔' => "<->",
+        '⇒' => "=>",
+        '≤' => "<=",
+        '≥' => ">=",
+        '≠' => "!=",
+        '≈' => "~",
+        '✓' | '✔' => "OK",
+        '◦' | '▪' | '‣' | '●' => "\u{2022}",
+        _ => return None,
+    })
+}
+
+/// The text with every character WinAnsi lacks written the closest way it can (see `fold_char`).
+fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match fold_char(c) {
+            Some(s) => out.push_str(s),
+            None => out.push(c),
+        }
+    }
+    out
 }
 
 fn width(s: &str, size: f64, font: Font) -> f64 {
@@ -161,6 +228,7 @@ impl Layout {
 
 /// The PDF of a dossier written in the small Markdown above. Always at least one page.
 pub fn from_markdown(md: &str) -> Vec<u8> {
+    let md = fold(md);
     let mut lay = Layout::new();
     for raw in md.lines() {
         let l = raw.trim_end();
@@ -262,6 +330,9 @@ mod tests {
         assert_eq!(win_ansi('é'), 0xE9);
         assert_eq!(win_ansi('’'), 0x92);
         assert_eq!(win_ansi('漢'), b'?');
+        assert_eq!((win_ansi('š'), win_ansi('™')), (0x9A, 0x99));
+        assert_eq!(fold("Łódź → Ștefan ≥ 2\u{a0}ans, cœur 🚀"), "Lódz -> Stefan >= 2\u{a0}ans, cœur 🚀");
+        assert!(text(&from_markdown("Gdańsk → prêt")).contains("(Gdansk -> pr\\352t)"), "folded before it is laid out");
         assert_eq!(pdf_string("a\\b"), "(a\\\\b)");
         let huge = "ligne\n".repeat(20_000);
         let pdf = text(&from_markdown(&huge));
