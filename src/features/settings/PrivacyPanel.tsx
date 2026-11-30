@@ -162,6 +162,27 @@ function SignUp() {
   );
 }
 
+/** The phone's page of this build, and a test of the one the server really serves. */
+function ShellRow({ shell, signedIn }: { shell: { version: string; sha256: string }; signedIn: boolean }) {
+  const check = useMutation({ mutationFn: api.cloudShellCheck });
+  const r = check.data;
+  return (
+    <span className="text-sm text-muted">
+      {t("Version {v}, empreinte", { v: shell.version })} <span className="selectable font-mono text-xs break-all">{shell.sha256}</span>
+      <span className="mt-1 flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="ghost" busy={check.isPending} disabled={!signedIn} disabledReason={t("Crée d'abord ton compte TekConnect.")} onClick={() => check.mutate()}>
+          {t("Tester la page servie")}
+        </Button>
+        {r && !r.published && <Dot tone="neutral">{t("Ce serveur ne publie pas de page pour le téléphone.")}</Dot>}
+        {r && r.published && r.matches && <Dot tone="ok">{t("Le serveur sert exactement cette page.")}</Dot>}
+        {r && r.published && !r.matches && <Dot tone="danger">{t("Page différente ({n} fichier(s)) : n'associe pas de téléphone tant que ce n'est pas expliqué.", { n: r.differing.length })}</Dot>}
+      </span>
+      {check.error && <ErrorNote>{asAppError(check.error).message}</ErrorNote>}
+      <span className="block text-xs text-faint">{t("TekBoard compare chaque fichier que le serveur envoie au téléphone avec cette version. Un serveur modifié pourrait voler ta clé de données par cette page.")}</span>
+    </span>
+  );
+}
+
 /** The presence WebSocket: connected, connecting, or offline with the next try. */
 function LiveRow() {
   const first = useQuery({ queryKey: ["cloud", "presence"], queryFn: api.cloudPresence, retry: false });
@@ -402,10 +423,7 @@ function Mobile({ status, signedIn }: { status: CloudStatus; signedIn: boolean }
       <div className="grid grid-cols-1 gap-x-6 gap-y-1 border-t border-line px-4 py-3 @3xl:grid-cols-[17rem_1fr]">
         <span className="text-sm text-fg">{t("Page web du téléphone")}</span>
         {status.shell ? (
-          <span className="text-sm text-muted">
-            {t("Version {v}, empreinte", { v: status.shell.version })} <span className="selectable font-mono text-xs break-all">{status.shell.sha256}</span>
-            <span className="block text-xs text-faint">{t("Compare-la avec celle affichée sur le téléphone : si elles diffèrent, ne déverrouille pas tes copies.")}</span>
-          </span>
+          <ShellRow shell={status.shell} signedIn={!!status.signedIn} />
         ) : (
           <span className="text-sm text-muted">{t("Pas encore publiée dans cette alpha. Sa version et son empreinte SHA-256 s'afficheront ici, pour les comparer avec celles du téléphone.")}</span>
         )}

@@ -609,6 +609,8 @@ pub fn run() {
             commands_cloud::cloud_delete_account,
             #[cfg(feature = "cloud")]
             commands_cloud::cloud_presence,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_shell_check,
         ])
         .build(tauri::generate_context!())
         .expect("error while building TekBoard")

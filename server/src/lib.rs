@@ -15,6 +15,7 @@ pub mod presence;
 pub mod purge;
 pub mod ratelimit;
 pub mod routes;
+pub mod shell;
 pub mod social;
 
 use std::sync::Arc;
@@ -44,6 +45,8 @@ pub struct AppState {
     pub log: Logger,
     pub presence: Arc<Presence>,
     pub limits: Arc<Limiters>,
+    /// The phone's page under `/m/`, when `TEKCONNECT_SHELL_DIR` is set and checks out.
+    pub shell: Arc<Option<shell::Shell>>,
 }
 
 impl AppState {
@@ -60,7 +63,13 @@ impl AppState {
             log,
             presence: Arc::new(Presence::default()),
             limits: Arc::new(limits),
+            shell: Arc::new(None),
         }
+    }
+
+    pub fn with_shell(mut self, s: shell::Shell) -> Self {
+        self.shell = Arc::new(Some(s));
+        self
     }
 }
 
@@ -77,6 +86,9 @@ pub fn router(state: AppState) -> Router {
 
     let api = Router::new()
         .route("/healthz", get(|| async { "ok" }))
+        .route("/m", get(shell::root))
+        .route("/m/", get(shell::index))
+        .route("/m/{*path}", get(shell::file))
         .route("/v1/auth/logout", post(auth::logout))
         .route("/v1/me", get(account::me).patch(account::patch_me))
         .route("/v1/account", delete(account::delete_account))

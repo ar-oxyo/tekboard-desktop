@@ -27,7 +27,21 @@ async fn main() {
     };
     let bind = cfg.bind;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let state = AppState::new(cfg, Db::new(conn), clock.clone(), log.clone());
+    let shell_dir = cfg.shell_dir.clone();
+    let mut state = AppState::new(cfg, Db::new(conn), clock.clone(), log.clone());
+    // The phone's page: served only if every listed file matches its SHA-256.
+    if let Some(dir) = shell_dir {
+        match tekconnect_server::shell::Shell::load(&dir) {
+            Ok(s) => {
+                log.info(&format!("page du téléphone {} (sha256 {})", s.version, s.sha256));
+                state = state.with_shell(s);
+            }
+            Err(e) => {
+                log.error(&format!("page du téléphone refusée : {e}"));
+                std::process::exit(1);
+            }
+        }
+    }
 
     // Purge every minute.
     let (db, plog) = (state.db.clone(), log.clone());

@@ -375,7 +375,7 @@ impl Cloud {
             categories,
             devices: st.devices.clone(),
             key_epoch: st.key_epoch,
-            shell: None,
+            shell: shell_lock().map(|l| ShellInfo { version: l.version, sha256: l.sha256 }),
             untrusted: st.untrusted.clone(),
         }
     }
@@ -988,6 +988,30 @@ impl Cloud {
         Ok(view)
     }
 
+    /// Fetches the phone's page as the server serves it (`/m/shell.json` and every file it
+    /// lists) and compares it with the page this build of TekBoard was made with.
+    pub fn shell_check(&self) -> Result<ShellCheck> {
+        let lock = shell_lock().ok_or_else(|| AppError::new("shell_unknown", "Cette version de TekBoard ne connaît pas la page du téléphone."))?;
+        let st = self.state();
+        let c = Client::new(st.server.as_deref().ok_or_else(not_signed_in)?, self.guard.clone())?;
+        let a = c.send("GET", "/m/shell.json", Body::None)?;
+        if a.status == 404 {
+            return Ok(ShellCheck { published: false, ..Default::default() });
+        }
+        let served: ShellLock = a.json()?;
+        let mut differing = Vec::new();
+        for (path, sum) in &lock.files {
+            let f = c.send("GET", &format!("/m/{path}"), Body::None)?;
+            if f.status != 200 || devlog::hex(&crypto::sha256(&f.bytes)) != *sum {
+                differing.push(path.clone());
+            }
+        }
+        for path in served.files.keys().filter(|p| !lock.files.contains_key(*p)) {
+            differing.push(path.clone());
+        }
+        Ok(ShellCheck { published: true, matches: differing.is_empty() && served.sha256 == lock.sha256, served_version: Some(served.version), served_sha256: Some(served.sha256), differing })
+    }
+
     /// Renews the session if it ended (challenge-response with the desktop key); used by
     /// the presence loop when the server refuses its token.
     pub fn renew_session(&self) -> Result<()> {
@@ -1150,6 +1174,33 @@ pub fn device_name() -> String {
     n.map(|h| format!("TekBoard · {h}")).unwrap_or_else(|| "TekBoard".into())
 }
 
+/// The phone's page this build was made with (`mobile/shell.lock.json`, written by its build).
+const SHELL_LOCK: &str = include_str!("../../../mobile/shell.lock.json");
+
+#[derive(Deserialize)]
+struct ShellLock {
+    version: String,
+    sha256: String,
+    files: std::collections::BTreeMap<String, String>,
+}
+
+fn shell_lock() -> Option<ShellLock> {
+    serde_json::from_str(SHELL_LOCK).ok()
+}
+
+#[derive(Serialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellCheck {
+    /// The server serves a phone page at all.
+    pub published: bool,
+    /// Every file is the one of this build, and nothing else is listed.
+    pub matches: bool,
+    pub served_version: Option<String>,
+    pub served_sha256: Option<String>,
+    /// Files that differ, are missing or were added.
+    pub differing: Vec<String>,
+}
+
 /// A linked desktop compares the account fingerprint of the pairing envelope with the one
 /// the server announces; they must be equal.
 pub fn check_account_fp(from_envelope: &[u8; 32], from_server: &str) -> Result<()> {
@@ -1204,6 +1255,13 @@ mod tests {
     }
 
     #[test]
+    fn the_phone_page_of_this_build_is_known() {
+        let l = shell_lock().expect("mobile/shell.lock.json");
+        assert_eq!(l.sha256.len(), 64);
+        assert!(l.files.contains_key("index.html") && l.files.contains_key("sw.js"));
+    }
+
+    #[test]
     fn status_without_account_shows_everything_off() {
         let tmp = tempfile::tempdir().unwrap();
         let cloud = Cloud::new(Store::new(tmp.path()), Guard::default());
@@ -1211,7 +1269,7 @@ mod tests {
         assert!(!s.signed_in);
         assert!(s.categories.iter().all(|c| !c.enabled));
         assert_eq!(s.categories.len(), CATEGORIES.len());
-        assert!(s.shell.is_none(), "no phone shell published yet: nothing to compare");
+        assert_eq!(s.shell.as_ref().map(|x| x.sha256.len()), Some(64), "the phone page of this build, to compare with what the server serves");
         // Nothing can be sent without an account, and nothing touches the network.
         assert_eq!(cloud.sync(None, &|_, _| Ok(b"{}".to_vec())).unwrap_err().code(), "cloud_signed_out");
         assert_eq!(cloud.set_category("agenda", true, false).unwrap_err().code(), "cloud_signed_out");

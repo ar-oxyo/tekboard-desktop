@@ -182,6 +182,12 @@ pub fn cloud_delete_account(state: State<'_, AppState>) -> Result<()> {
     cloud(&state).delete_account()
 }
 
+/// Compares the phone's page served by the server with the one of this build.
+#[tauri::command(async)]
+pub fn cloud_shell_check(state: State<'_, AppState>) -> Result<service::ShellCheck> {
+    cloud(&state).shell_check()
+}
+
 /// The live presence state (the window also gets `cloud-presence` events).
 #[tauri::command]
 pub fn cloud_presence() -> LiveState {

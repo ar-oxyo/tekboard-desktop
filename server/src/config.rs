@@ -31,6 +31,8 @@ pub struct Config {
     pub rate_public: Rate,
     /// Writes, per account.
     pub rate_write: Rate,
+    /// The phone's page (the PWA's `dist/`), served under `/m/`. None: no page.
+    pub shell_dir: Option<PathBuf>,
 }
 
 pub const HEARTBEAT_SECS: u64 = 25;
@@ -47,7 +49,8 @@ impl Config {
         let public_url = var("TEKCONNECT_PUBLIC_URL").unwrap_or_else(|| format!("http://localhost:{}", bind.port()));
         let public_url = check_public_url(&public_url)?;
         let trust_proxy = matches!(var("TEKCONNECT_TRUST_PROXY").as_deref(), Some("1") | Some("true"));
-        Ok(Self { bind, db_path, public_url, trust_proxy, ..Self::defaults() })
+        let shell_dir = var("TEKCONNECT_SHELL_DIR").map(PathBuf::from);
+        Ok(Self { bind, db_path, public_url, trust_proxy, shell_dir, ..Self::defaults() })
     }
 
     /// Values for tests: generous limits, short WebSocket timeouts.
@@ -73,6 +76,7 @@ impl Config {
             rate_global: Rate { burst: 120, per_minute: 300 },
             rate_public: Rate { burst: 10, per_minute: 20 },
             rate_write: Rate { burst: 60, per_minute: 120 },
+            shell_dir: None,
         }
     }
 }

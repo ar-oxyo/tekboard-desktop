@@ -250,6 +250,13 @@ fn account_sync_pairing_invite_and_deletion_against_a_local_server() {
     assert_eq!(http("GET", &format!("{server}/v1/sync/tasks"), Some(&a.store.token().unwrap()), None).0, 404);
     println!("8. copie « tasks » supprimée et vérifiée (404)");
 
+    // 8b. The phone's page the server serves is the one of this build (when it serves one).
+    let sc = a.shell_check().unwrap();
+    if sc.published {
+        assert!(sc.matches, "served page differs: {:?}", sc.differing);
+        println!("8b. page du téléphone servie conforme (sha256 {}…)", &sc.served_sha256.unwrap()[..12]);
+    }
+
     // 9. The account goes, with everything.
     let account = a.store.load().account_id.unwrap();
     a.delete_account().unwrap();
