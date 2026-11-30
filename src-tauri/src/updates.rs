@@ -68,7 +68,7 @@ pub fn info<R: Runtime>(app: &AppHandle<R>) -> UpdateInfo {
         InstallKind::Appimage | InstallKind::Nsis => true,
         InstallKind::Deb => can_elevate(),
         InstallKind::Manual => false,
-    };
+    } && !crate::channel::DEV;
     UpdateInfo { version: app.package_info().version.to_string(), install, can_install, needs_password: install == InstallKind::Deb, releases_url: RELEASES_URL }
 }
 
@@ -104,6 +104,9 @@ fn updater<R: Runtime>(app: &AppHandle<R>) -> Result<tauri_plugin_updater::Updat
 }
 
 pub async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Available>> {
+    if crate::channel::DEV {
+        return Err(AppError::new("update_dev", "TekBoard Dev ne se met pas à jour : recompile-le avec `npm run dev:install`."));
+    }
     let found = updater(app)?.check().await.map_err(explain)?;
     let out = found.as_ref().map(|u| Available { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) });
     *app.state::<Pending>().0.lock().unwrap_or_else(|e| e.into_inner()) = found;
@@ -124,6 +127,9 @@ fn pending<R: Runtime>(app: &AppHandle<R>) -> Result<Update> {
 
 /// Downloads, checks the signature and installs. The app restarts afterwards (see the command).
 pub async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
+    if crate::channel::DEV {
+        return Err(AppError::new("update_dev", "TekBoard Dev ne se met pas à jour."));
+    }
     let info = info(app);
     if !info.can_install {
         return Err(AppError::new("update_unsupported", "Cette installation ne peut pas se mettre à jour toute seule : télécharge la nouvelle version depuis GitHub."));

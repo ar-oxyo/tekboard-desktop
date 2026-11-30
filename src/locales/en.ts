@@ -4139,4 +4139,16 @@ export const en: Record<string, string> = {
   "Vous êtes maintenant amis sur TekConnect.": "You are now friends on TekConnect.",
   "vu {when}": "seen {when}",
   "{when} · v{v}": "{when} · v{v}",
+  // TekBoard Dev (channel)
+  "TekBoard Dev : version de développement, données séparées de TekBoard": "TekBoard Dev: development build, data kept apart from TekBoard",
+  "Phone et TekConnect distant": "Phone and remote TekConnect",
+  "Inscriptions MY Epitech": "MY Epitech registrations",
+  "Identifiant": "Identifier",
+  "Dossier d'exécution": "Runtime folder",
+  "Service réseau local": "Local network service",
+  "Dev {v}": "Dev {v}",
+  "TekBoard Dev": "TekBoard Dev",
+  "Version de développement : elle ne se met jamais à jour seule et ne touche pas aux données de TekBoard. Recompile-la avec {cmd}.": "Development build: it never updates itself and never touches TekBoard's data. Rebuild it with {cmd}.",
+  "Aucune expérience compilée": "No experiment compiled in",
+  "Ouvrir le dossier des données": "Open the data folder",
 };

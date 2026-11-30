@@ -407,6 +407,10 @@ fn projects(out: &mut Vec<Check>, state: &AppState) {
 }
 
 fn updates(out: &mut Vec<Check>, f: &Facts) {
+    if crate::channel::DEV {
+        out.push(check("update", "Mises à jour", "TekBoard Dev", Status::Ok, format!("{} · version de développement, recompilée à la main", f.version)));
+        return;
+    }
     out.push(match (&f.update, f.update_enabled) {
         (Ok(None), _) => check("update", "Mises à jour", "TekBoard", Status::Ok, format!("{} : à jour", f.version)),
         (Ok(Some(v)), _) => check("update", "Mises à jour", "TekBoard", Status::Warn, format!("{} installé, {v} disponible.", f.version)).action("open:updates", "Mettre à jour", None),

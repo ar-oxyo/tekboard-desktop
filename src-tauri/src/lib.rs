@@ -3,6 +3,7 @@ pub mod arena;
 pub mod analytics;
 pub mod credits;
 pub mod bench;
+pub mod channel;
 pub mod calfeed;
 /// Private alpha (`--features cloud`): TekConnect Cloud. Absent otherwise.
 #[cfg(feature = "cloud")]
@@ -174,8 +175,8 @@ fn start_cloud(app: &mut tauri::App) {
     use tauri_plugin_deep_link::DeepLinkExt;
     commands_cloud::start_background(app.handle().clone());
     #[cfg(any(target_os = "linux", windows))]
-    if let Err(e) = app.deep_link().register("tekboard") {
-        eprintln!("TekBoard: tekboard:// links not registered: {e}");
+    if let Err(e) = app.deep_link().register(channel::LINK_SCHEME) {
+        eprintln!("TekBoard: {}:// links not registered: {e}", channel::LINK_SCHEME);
     }
     app.deep_link().on_open_url(|event| {
         for url in event.urls() {
@@ -221,6 +222,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands_app::startup_notices,
+            commands_app::app_channel,
             commands_app::app_set_icon,
             commands_app::app_set_zoom,
             commands_app::data_locations,

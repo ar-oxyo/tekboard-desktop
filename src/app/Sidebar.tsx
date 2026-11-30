@@ -14,10 +14,16 @@ import { PAGE_ICON } from "./pageIcons";
 import { preloadPages } from "./lazyPages";
 import { entryOf, pageLabel, sectionKey, SECTIONS, sectionOf, visiblePages } from "./sections";
 import { t } from "../lib/i18n";
+import { useIsDev } from "../lib/channel";
+
+/** Dots along the progress arc of the Dev logo (as scripts/theme-icons.mjs draws its icon). */
+const RING_DOTS = [...Array(14).fill("0 50"), "0 242.48"].join(" ");
 
 export function Logo({ className }: { className?: string }) {
   // Same drawing as public/tekboard.svg: a T inside a progress ring. The ink is the design's
   // accent (or the personal one), like the window and tray icons (src-tauri/icons/themes).
+  // TekBoard Dev draws the ring as dots and the rim dotted, like its app icon.
+  const dev = useIsDev();
   return (
     <svg viewBox="0 0 512 512" className={className} aria-hidden>
       <defs>
@@ -31,9 +37,9 @@ export function Logo({ className }: { className?: string }) {
         </linearGradient>
       </defs>
       <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#tb-logo-bg)" />
-      <rect x="21" y="21" width="470" height="470" rx="107" fill="none" stroke="#fff" strokeOpacity=".09" strokeWidth="10" />
+      <rect x="21" y="21" width="470" height="470" rx="107" fill="none" stroke="#fff" strokeOpacity={dev ? ".34" : ".09"} strokeWidth="10" strokeLinecap="round" strokeDasharray={dev ? "0 23.2" : undefined} />
       <circle cx="256" cy="256" r="150" fill="none" style={{ stroke: "var(--color-accent)" }} strokeOpacity=".16" strokeWidth="34" />
-      <circle cx="256" cy="256" r="150" fill="none" stroke="url(#tb-logo-ink)" strokeWidth="34" strokeLinecap="round" strokeDasharray="700 243" transform="rotate(-90 256 256)" />
+      <circle cx="256" cy="256" r="150" fill="none" stroke="url(#tb-logo-ink)" strokeWidth="34" strokeLinecap="round" strokeDasharray={dev ? RING_DOTS : "700 243"} transform="rotate(-90 256 256)" />
       <path d="M194 202H318M256 202V318" fill="none" stroke="url(#tb-logo-ink)" strokeWidth="50" strokeLinecap="round" />
     </svg>
   );
@@ -81,7 +87,10 @@ export function Sidebar() {
         {!rail && (
           <>
             <Logo className="logo-glow size-[22px] shrink-0" />
-            <span className="display flex-1 truncate text-md font-bold tracking-[-0.01em]">TekBoard</span>
+            <span className="display flex min-w-0 flex-1 items-center gap-1.5 truncate text-md font-bold tracking-[-0.01em]">
+              TekBoard
+              <DevMark />
+            </span>
           </>
         )}
         <button
@@ -202,6 +211,17 @@ function Pinned({ repos, rail }: { repos: RepoInfo[]; rail: boolean }) {
         );
       })}
     </div>
+  );
+}
+
+/** A small dotted stamp next to the name in TekBoard Dev, nothing in the release. */
+function DevMark() {
+  const dev = useIsDev();
+  if (!dev) return null;
+  return (
+    <span title={t("TekBoard Dev : version de développement, données séparées de TekBoard")} className="rounded-sm border border-dashed border-line-strong px-1 font-sans text-2xs font-semibold tracking-wide text-muted">
+      DEV
+    </span>
   );
 }
 

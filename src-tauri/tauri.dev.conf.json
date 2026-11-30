@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TekBoard Dev",
+  "mainBinaryName": "tekboard-dev",
+  "identifier": "dev.tekboard.dev",
+  "build": {
+    "beforeDevCommand": "npm run dev -- --port 1421 --strictPort",
+    "devUrl": "http://localhost:1421"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "TekBoard Dev",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 860,
+        "minHeight": 560,
+        "backgroundColor": "#141415",
+        "visible": false,
+        "label": "main"
+      }
+    ]
+  },
+  "bundle": {
+    "shortDescription": "TekBoard, version de développement",
+    "icon": [
+      "icons/dev/32x32.png",
+      "icons/dev/128x128.png",
+      "icons/dev/128x128@2x.png",
+      "icons/dev/icon.png",
+      "icons/dev/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/dev/icon.ico",
+        "languages": ["French", "English"],
+        "displayLanguageSelector": false,
+        "startMenuFolder": "TekBoard Dev"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": []
+    },
+    "deep-link": {
+      "desktop": { "schemes": ["tekboard-dev"] }
+    }
+  }
+}

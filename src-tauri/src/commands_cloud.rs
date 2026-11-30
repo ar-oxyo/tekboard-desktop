@@ -252,7 +252,7 @@ pub fn start_background(app: tauri::AppHandle) {
 /// invitation card. Anything else is ignored.
 pub fn on_deep_link(url: &str) {
     if let Ok(link) = crate::cloud::invite::parse_invite(url) {
-        if url.starts_with("tekboard://invite/") {
+        if url.starts_with(&format!("{}://invite/", crate::channel::LINK_SCHEME)) {
             if let Some(app) = crate::notify::app() {
                 crate::desktop::show_main(app);
             }

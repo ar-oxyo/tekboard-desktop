@@ -2,12 +2,15 @@
 // Release helpers, used by .github/workflows/release.yml (and runnable by hand):
 //   node scripts/release.mjs check [vX.Y.Z]   versions of package.json, Cargo.toml and
 //                                             tauri.conf.json agree (and match the tag)
+//   node scripts/release.mjs prepare X.Y.Z    sets X.Y.Z in the three files and turns the
+//                                             "## Non publié" section into "## X.Y.Z (date)";
+//                                             nothing is committed, tagged or pushed
 //   node scripts/release.mjs notes X.Y.Z      the CHANGELOG.md section of that version
 //   node scripts/release.mjs manifest X.Y.Z <download base URL> <bundle dir>
 //                                             latest.json for the in-app updater, with one
 //                                             entry per package format and its signature
 //                                             (.deb, AppImage, Windows NSIS installer)
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -82,11 +85,43 @@ function manifest(version, base, dir) {
   console.log(JSON.stringify(out, null, 2));
 }
 
+function prepare(version) {
+  if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) {
+    console.error("usage: release.mjs prepare X.Y.Z");
+    process.exit(2);
+  }
+  const write = (p, from, to) => {
+    const before = read(p);
+    const after = before.replace(from, to);
+    if (after === before && !before.includes(to)) {
+      console.error(`${p}: version not found`);
+      process.exit(1);
+    }
+    writeFileSync(join(root, p), after);
+  };
+  write("package.json", /("version":\s*")[^"]+(")/, `$1${version}$2`);
+  write("src-tauri/tauri.conf.json", /("version":\s*")[^"]+(")/, `$1${version}$2`);
+  write("src-tauri/Cargo.toml", /^(version\s*=\s*")[^"]+(")/m, `$1${version}$2`);
+  const log = read("CHANGELOG.md");
+  if (!log.includes(`## ${version}`)) {
+    const date = new Date().toISOString().slice(0, 10);
+    if (!log.includes("## Non publié")) {
+      console.error('CHANGELOG.md: no "## Non publié" section to turn into the release notes');
+      process.exit(1);
+    }
+    writeFileSync(join(root, "CHANGELOG.md"), log.replace("## Non publié", `## ${version} (${date})`).replace(/\nCe qui arrivera avec la prochaine version\. Rien n'est encore publié\.\n/, "\n"));
+  }
+  console.log(`Version ${version} préparée (package.json, Cargo.toml, tauri.conf.json, CHANGELOG.md).`);
+  console.log("Ensuite : npm run check, relis le CHANGELOG, commite sur release/" + version + ". Le tag et le push attendent ton accord.");
+  check();
+}
+
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === "check") check(args[0]);
+else if (cmd === "prepare") prepare(args[0]);
 else if (cmd === "notes") notes(args[0] ?? versions()["package.json"]);
 else if (cmd === "manifest" && args.length === 3) manifest(...args);
 else {
-  console.error("usage: release.mjs check [tag] | notes [version] | manifest <version> <base url> <bundle dir>");
+  console.error("usage: release.mjs check [tag] | prepare <version> | notes [version] | manifest <version> <base url> <bundle dir>");
   process.exit(2);
 }

@@ -413,6 +413,12 @@ export const fixtures: Record<string, Fixture> = {
   get_settings: (_a: Record<string, unknown>, p: URLSearchParams) => ({ ...settings, onboarded: !p.has("onboarding"), theme: p.get("theme") ?? settings.theme }),
   save_settings: (a: Record<string, unknown>) => a.settings ?? settings,
   env_status: env,
+  // `?channel=dev` shows TekBoard Dev (DEV mark, experiments compiled in).
+  app_channel: (_a: Record<string, unknown>, p: URLSearchParams) => {
+    const dev = p.get("channel") === "dev";
+    const id = dev ? "dev.tekboard.dev" : "dev.tekboard.app";
+    return { channel: dev ? "dev" : "release", features: dev ? ["cloud", "my-write"] : [], identifier: id, version: "1.3.0", dataDir: `/home/camille/.local/share/${id}`, cacheDir: `/home/camille/.cache/${id}`, runtimeDir: dev ? "/run/user/1000/tekboard-dev" : "/run/user/1000/tekboard", lanService: dev ? "_tekboard-dev._tcp.local." : "_tekboard._tcp.local.", linkScheme: dev ? "tekboard-dev" : "tekboard", updates: !dev };
+  },
   update_info: { version: "1.2.0", install: "deb", canInstall: true, needsPassword: true, releasesUrl: "https://github.com/ar-oxyo/tekboard-desktop/releases" },
   data_locations: [
     { kind: "data", path: "~/.local/share/fr.tekboard.app", bytes: 48_300_000 },

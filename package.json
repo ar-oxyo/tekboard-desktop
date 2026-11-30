@@ -19,7 +19,14 @@
     "app:dev": "./scripts/tauri.sh dev",
     "app:build": "./scripts/tauri.sh build",
     "app:build:signed": "./scripts/tauri.sh build --config '{\"bundle\":{\"createUpdaterArtifacts\":true}}'",
-    "release:check": "node scripts/release.mjs check"
+    "release:check": "node scripts/release.mjs check",
+    "dev:app": "./scripts/channel.sh dev",
+    "dev:build": "./scripts/channel.sh build-dev",
+    "dev:install": "./scripts/channel.sh install-dev",
+    "dev:seed": "./scripts/channel.sh seed-dev",
+    "release:build": "./scripts/channel.sh build-release",
+    "release:prepare": "node scripts/release.mjs prepare",
+    "check": "./scripts/channel.sh check"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

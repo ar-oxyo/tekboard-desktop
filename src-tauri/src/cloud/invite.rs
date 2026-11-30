@@ -46,7 +46,9 @@ pub fn parse_invite(raw: &str) -> Result<InviteLink> {
         None => (t, None),
     };
     let fp = fragment(frag)?;
-    if let Some(rest) = body.strip_prefix("tekboard://invite/") {
+    // Both schemes are read (a link made by the release opened in Dev, or the reverse); each copy
+    // registers and writes only its own (`channel::LINK_SCHEME`).
+    if let Some(rest) = body.strip_prefix("tekboard://invite/").or_else(|| body.strip_prefix("tekboard-dev://invite/")) {
         let id = rest.trim_end_matches('/');
         return if is_id(id) { Ok(InviteLink { id: id.into(), fp, origin: None }) } else { Err(bad_invite()) };
     }
@@ -90,7 +92,7 @@ pub fn check_inviter(link: &InviteLink, pubkey_b64: &str, server_fp: &str) -> Re
 /// The link to share, with the inviter's prefix in the fragment.
 pub fn share_links(server_url: &str, id: &str, own_fp: &[u8]) -> (String, String) {
     let prefix = crypto::base32(&own_fp[..16]);
-    (format!("{server_url}#{prefix}"), format!("tekboard://invite/{id}#{prefix}"))
+    (format!("{server_url}#{prefix}"), format!("{}://invite/{id}#{prefix}", crate::channel::LINK_SCHEME))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,7 +173,7 @@ mod tests {
         let fp = crypto::sha256(&[7u8; 32]);
         let (url, deep) = share_links(&format!("https://cloud.example.org/i/{ID}"), ID, &fp);
         assert_eq!(url, format!("https://cloud.example.org/i/{ID}#{}", crypto::fingerprint_prefix(&[7u8; 32])));
-        assert!(deep.starts_with("tekboard://invite/"));
+        assert!(deep.starts_with(&format!("{}://invite/", crate::channel::LINK_SCHEME)));
         assert_eq!(parse_invite(&url).unwrap().fp, parse_invite(&deep).unwrap().fp);
     }
 

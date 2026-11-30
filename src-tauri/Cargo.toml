@@ -86,6 +86,9 @@ cloud = [
     "dep:webpki-roots",
     "tauri-plugin-single-instance/deep-link",
 ]
+# TekBoard Dev (see `channel.rs` and `tauri.dev.conf.json`): the experiments above, a DEV mark and
+# names of its own. Release builds keep `default = []`. Build with `npm run dev:build`.
+channel-dev = ["cloud", "my-write"]
 
 [dev-dependencies]
 tempfile = "3"

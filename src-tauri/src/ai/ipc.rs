@@ -73,8 +73,7 @@ pub fn grant(cache_dir: &Path, caller: Caller) -> Result<Grant> {
 
 #[cfg(unix)]
 fn socket_path() -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("tekboard").join(format!("ipc-{}.sock", std::process::id()))
+    crate::channel::runtime_dir().join(format!("ipc-{}.sock", std::process::id()))
 }
 
 /// Opens the socket and answers tool calls for as long as the app runs.

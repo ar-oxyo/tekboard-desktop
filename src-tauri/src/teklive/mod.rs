@@ -292,7 +292,7 @@ pub fn current() -> Option<Session> {
 }
 
 fn requests_dir() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("tekboard")
+    crate::channel::runtime_dir()
 }
 
 /// A one-shot request for the bridge (0600, in the user's private runtime folder).

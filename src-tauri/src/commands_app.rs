@@ -26,6 +26,25 @@ fn idle(state: &AppState) -> Result<()> {
     Ok(())
 }
 
+/// Which copy of TekBoard this is (release or Dev), what it was built with and where it keeps
+/// its data: the DEV mark and the diagnostic panel read it.
+#[tauri::command]
+pub fn app_channel(app: AppHandle, state: State<'_, AppState>) -> crate::channel::Channel {
+    use crate::channel as c;
+    c::Channel {
+        channel: c::NAME,
+        features: c::features(),
+        identifier: app.config().identifier.clone(),
+        version: app.package_info().version.to_string(),
+        data_dir: state.data_dir.display().to_string(),
+        cache_dir: state.cache_dir.display().to_string(),
+        runtime_dir: c::runtime_dir().display().to_string(),
+        lan_service: c::LAN_SERVICE,
+        link_scheme: c::LINK_SCHEME,
+        updates: !c::DEV,
+    }
+}
+
 /// The window and tray icon follow the design shown (`theme` must be a known design).
 #[tauri::command]
 pub fn app_set_icon(app: tauri::AppHandle, theme: String) -> Result<()> {

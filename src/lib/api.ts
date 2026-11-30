@@ -2076,6 +2076,7 @@ export const api = {
   appResetAll: (confirm: string) => invoke<void>("app_reset_all", { confirm }),
   appRestart: () => invoke<void>("app_restart"),
   updateInfo: () => invoke<UpdateInfo>("update_info"),
+  appChannel: () => invoke<import("./channel").AppChannel>("app_channel"),
   updateCheck: () => invoke<UpdateAvailable | null>("update_check"),
   updateInstall: () => invoke<void>("update_install"),
   updateSavePackage: () => invoke<string>("update_save_package"),
