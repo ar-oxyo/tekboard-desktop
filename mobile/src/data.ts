@@ -66,6 +66,23 @@ export interface Stats {
   weekMinutes: number;
   tasksDoneWeek: number;
   tasksOpen: number;
+  /** Optional, added later by the desktop: the logtime rhythm of the week. */
+  rhythm?: unknown;
+}
+
+/** Logtime of the week (Mon..Sun, minutes) and its goal; absent until the desktop sends it. */
+export interface Rhythm {
+  weekGoalMinutes: number;
+  dayMinutes: number[];
+}
+
+/** Reads `stats.rhythm` defensively: anything off the agreed shape is ignored, never an error. */
+export function rhythmOf(s: Stats | undefined): Rhythm | null {
+  const r = s?.rhythm as Partial<Rhythm> | undefined;
+  if (!r || typeof r !== "object") return null;
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  if (!ok(r.weekGoalMinutes) || r.weekGoalMinutes === 0 || !Array.isArray(r.dayMinutes) || r.dayMinutes.length !== 7 || !r.dayMinutes.every(ok)) return null;
+  return { weekGoalMinutes: r.weekGoalMinutes, dayMinutes: r.dayMinutes };
 }
 
 export interface PresenceDirectory {
@@ -128,19 +145,16 @@ export function minutes(n: number): string {
 
 // ───────────── freshness ─────────────
 
-/** "il y a 3 h": how old the newest copy is, from the desktop's own clock. */
+/** "il y a 3 h": how long ago, from a number of seconds. */
+export function ago(s: number): string {
+  return s < 90 ? t("à l'instant") : s < 3600 ? t("il y a {n} min", { n: Math.round(s / 60) }) : s < 86_400 ? t("il y a {n} h", { n: Math.round(s / 3600) }) : t("il y a {n} j", { n: Math.round(s / 86_400) });
+}
+
+/** How old the newest copy is, from the desktop's own clock. */
 export function freshness(generatedAt: number | null, nowSec: number): { text: string; stale: boolean } {
   if (!generatedAt) return { text: t("Aucune copie reçue de ton ordinateur pour l'instant"), stale: true };
   const s = Math.max(0, nowSec - generatedAt);
-  const ago =
-    s < 90
-      ? t("à l'instant")
-      : s < 3600
-        ? t("il y a {n} min", { n: Math.round(s / 60) })
-        : s < 86_400
-          ? t("il y a {n} h", { n: Math.round(s / 3600) })
-          : t("il y a {n} j", { n: Math.round(s / 86_400) });
-  return { text: t("Données de ton ordinateur, {ago}", { ago }), stale: s > 24 * 3600 };
+  return { text: t("Données de ton ordinateur, {ago}", { ago: ago(s) }), stale: s > 24 * 3600 };
 }
 
 export function newest(c: Copies): number | null {
@@ -245,4 +259,199 @@ export function parseCopy(category: Category, text: string): Copies[Category] {
   const lists: Record<Category, string[]> = { agenda: ["items"], projects: ["school", "hub"], tasks: ["tasks"], stats: [], presence: ["friends"] };
   for (const k of lists[category]) if (!Array.isArray((v as Record<string, unknown>)[k])) throw new Error(`copie « ${category} » incomplète`);
   return v as Copies[Category];
+}
+
+// ───────────── the moment of the day ─────────────
+
+export type Moment = "morning" | "day" | "evening";
+
+/** 05:00-11:59 morning, 12:00-17:59 day, otherwise evening. */
+export function momentOf(now: Date): Moment {
+  const h = now.getHours();
+  return h >= 5 && h < 12 ? "morning" : h >= 12 && h < 18 ? "day" : "evening";
+}
+
+export type Focus = "day" | "now" | "tomorrow";
+
+/** What Today puts forward: the day ahead in the morning, the next event in the day (tomorrow
+ *  once nothing is left), tomorrow in the evening. */
+export function focusOf(todayItems: AgendaItem[], now: Date): Focus {
+  const m = momentOf(now);
+  if (m === "morning") return "day";
+  if (m === "evening") return "tomorrow";
+  const { now: current, next } = nowAndNext(todayItems, now);
+  return current || next ? "now" : "tomorrow";
+}
+
+export function minutesUntil(iso: string, now: Date): number {
+  return Math.ceil((new Date(iso).getTime() - now.getTime()) / 60_000);
+}
+
+// ───────────── the day, laid out ─────────────
+
+const minOfDay = (iso: string) => {
+  const d = new Date(iso);
+  return d.getHours() * 60 + d.getMinutes();
+};
+
+/** Timed items that start that day, apart from what lasts the whole day (holidays, events over several days). */
+export function splitDay(items: AgendaItem[], day: string): { allDay: AgendaItem[]; timed: AgendaItem[] } {
+  const timed: AgendaItem[] = [];
+  const allDay: AgendaItem[] = [];
+  for (const i of items) {
+    const ok = i.start && !Number.isNaN(new Date(i.start).getTime()) && isoDay(new Date(i.start)) === day && !(i.until && i.until > day);
+    (ok ? timed : allDay).push(i);
+  }
+  return { allDay, timed };
+}
+
+export interface Placed {
+  item: AgendaItem;
+  /** Minutes from midnight. */
+  start: number;
+  end: number;
+  col: number;
+  cols: number;
+}
+
+/** Shortest slot a box takes on the timeline, so that a short item stays tappable. */
+export const MIN_SLOT = 40;
+
+/** Simultaneous items side by side: a cluster is a run of overlapping items, each gets a column, all share the cluster's width. */
+export function placeDay(timed: AgendaItem[]): Placed[] {
+  const list = timed
+    .map((item) => {
+      const start = minOfDay(item.start!);
+      let end = item.end ? minOfDay(item.end) : start + 30;
+      if (end <= start) end = start + 30;
+      return { item, start, end };
+    })
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  const out: Placed[] = [];
+  let cluster: Placed[] = [];
+  let colEnds: number[] = [];
+  let clusterEnd = -1;
+  const flush = () => {
+    for (const p of cluster) p.cols = colEnds.length;
+    out.push(...cluster);
+    cluster = [];
+    colEnds = [];
+    clusterEnd = -1;
+  };
+  for (const b of list) {
+    if (cluster.length && b.start >= clusterEnd) flush();
+    const slotEnd = Math.max(b.end, b.start + MIN_SLOT);
+    let col = colEnds.findIndex((e) => e <= b.start);
+    if (col < 0) col = colEnds.push(slotEnd) - 1;
+    else colEnds[col] = slotEnd;
+    cluster.push({ ...b, col, cols: 0 });
+    clusterEnd = Math.max(clusterEnd, slotEnd);
+  }
+  flush();
+  return out;
+}
+
+/** Hours the timeline shows: 08-18 at least, wider when the day is. */
+export function hourRange(placed: Placed[], nowMin?: number): { from: number; to: number } {
+  let from = 8;
+  let to = 18;
+  for (const p of placed) {
+    from = Math.min(from, Math.floor(p.start / 60));
+    to = Math.max(to, Math.ceil(Math.max(p.end, p.start + MIN_SLOT) / 60));
+  }
+  if (nowMin !== undefined) {
+    from = Math.min(from, Math.floor(nowMin / 60));
+    to = Math.max(to, Math.ceil(nowMin / 60));
+  }
+  return { from: Math.max(0, from), to: Math.min(24, to) };
+}
+
+export function nowMinutes(now: Date): number {
+  return now.getHours() * 60 + now.getMinutes();
+}
+
+// ───────────── Organisation ─────────────
+
+export type Bucket = "today" | "tomorrow" | "soon" | "priority" | "later" | "done";
+
+const byUrgency = (x: Task, y: Task) => (x.dueDay ?? "9").localeCompare(y.dueDay ?? "9") || y.priority - x.priority || x.title.localeCompare(y.title);
+
+/** Late and due today first, then tomorrow, the next two weeks, the priorities with no near date,
+ *  the rest, and what was done. Each task appears once; empty buckets are left out. */
+export function organise(list: Task[], today: string): Array<{ bucket: Bucket; tasks: Task[] }> {
+  const g: Record<Bucket, Task[]> = { today: [], tomorrow: [], soon: [], priority: [], later: [], done: [] };
+  for (const task of list) {
+    if (task.done) g.done.push(task);
+    else if (task.dueDay) {
+      const n = daysBetween(today, task.dueDay);
+      if (n <= 0) g.today.push(task);
+      else if (n === 1) g.tomorrow.push(task);
+      else if (n <= 14) g.soon.push(task);
+      else (task.priority >= 2 ? g.priority : g.later).push(task);
+    } else (task.priority >= 2 ? g.priority : g.later).push(task);
+  }
+  g.priority.sort((x, y) => y.priority - x.priority || byUrgency(x, y));
+  for (const k of ["today", "tomorrow", "soon", "later"] as const) g[k].sort(byUrgency);
+  g.done.sort((x, y) => (y.dueDay ?? "").localeCompare(x.dueDay ?? "") || x.title.localeCompare(y.title));
+  const order: Bucket[] = ["today", "tomorrow", "soon", "priority", "later", "done"];
+  return order.map((bucket) => ({ bucket, tasks: g[bucket] })).filter((b) => b.tasks.length > 0);
+}
+
+/** The few tasks worth a glance on Today: late first, then today, then the high priorities and what is due tomorrow. */
+export function topTasks(list: Task[], today: string, n = 3): Task[] {
+  const score = (task: Task) => {
+    const d = task.dueDay ? daysBetween(today, task.dueDay) : null;
+    if (d !== null && d < 0) return 4;
+    if (d === 0) return 3;
+    if (task.priority >= 2 && (d === null || d <= 7)) return 2;
+    if (d === 1) return 1;
+    return 0;
+  };
+  return list
+    .filter((task) => !task.done && score(task) > 0)
+    .sort((x, y) => score(y) - score(x) || y.priority - x.priority || byUrgency(x, y))
+    .slice(0, n);
+}
+
+// ───────────── projects ─────────────
+
+export interface ProjectLine {
+  id: string;
+  title: string;
+  module: string | null;
+  day: string | null;
+  inDays: number | null;
+  late: boolean;
+  /** Hub stage, for a personal project. */
+  stage: string | null;
+  /** Tasks of the project: done and all. */
+  done: number;
+  total: number;
+}
+
+const STAGE_ORDER = ["idea", "concept", "prototype", "mvp", "dev", "final", "pitch", "done"];
+
+/** Active projects (school ones by deadline, personal ones by stage), those in their final review, and those finished. */
+export function projectsOverview(p: Projects | undefined, tasks: Task[] | undefined, today: string): { active: ProjectLine[]; review: ProjectLine[]; finished: ProjectLine[] } {
+  const progress = (id: string) => {
+    const mine = (tasks ?? []).filter((x) => x.project === id);
+    return { done: mine.filter((x) => x.done).length, total: mine.length };
+  };
+  const active: ProjectLine[] = [];
+  const review: ProjectLine[] = [];
+  const finished: ProjectLine[] = [];
+  for (const s of p?.school ?? []) {
+    const n = s.day ? daysBetween(today, s.day) : null;
+    const late = s.state === "overdue";
+    const line: ProjectLine = { id: s.id, title: s.title, module: s.module, day: s.day, inDays: n, late, stage: null, ...progress(s.id) };
+    if (!late && n !== null && n < 0) finished.push(line);
+    else active.push(line);
+  }
+  for (const h of p?.hub ?? []) {
+    const line: ProjectLine = { id: h.id, title: h.title, module: null, day: null, inDays: null, late: false, stage: h.stage, ...progress(h.id) };
+    (h.stage === "final" ? review : h.stage === "done" ? finished : active).push(line);
+  }
+  const rank = (l: ProjectLine) => (l.late ? -1 : l.inDays !== null ? l.inDays : 1000 + STAGE_ORDER.indexOf(l.stage ?? ""));
+  active.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title));
+  return { active, review, finished: finished.slice(0, 5) };
 }

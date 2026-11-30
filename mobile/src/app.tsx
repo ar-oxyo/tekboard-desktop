@@ -1,26 +1,35 @@
 // The phone's page: pairing when there is a QR fragment, a welcome when nothing is paired,
-// otherwise the copies in five tabs (TekConnect only when presence is on for this phone).
+// otherwise the copies in four tabs (Amis only when presence is on for this phone).
 import { useEffect, useState } from "preact/hooks";
+import { AgendaView, type Jump } from "./agenda";
+import { ConnectView } from "./connect";
 import { CryptoError, parsePairFragment } from "./crypto";
-import { freshness, newest, type Copies } from "./data";
+import { ago, freshness, newest, type Copies } from "./data";
+import { OrganisationView } from "./organisation";
 import { t } from "./i18n";
-import { Calendar, Checks, Folder, Gear, Lock, Mark, Refresh, Sun, Users } from "./icons";
+import { Calendar, Checks, CloudOff, Clock, Sun, Users } from "./icons";
+import { EndScreen, endKind, PairCode, Pairing, Welcome, type EndKind } from "./states";
 import { store, type Device } from "./store";
-import { ApiError, claimPairing, forget, loadCopies, presence, startPairing, type FriendLive, type Pairing } from "./sync";
-import { AgendaView, ConnectView, ProjectsView, TasksView, Today } from "./views";
+import { ApiError, claimPairing, forget, loadCopies, presence, startPairing, type FriendLive, type Pairing as PairingState } from "./sync";
+import { Today } from "./today";
+import { Skeleton, type Chrome } from "./ui";
+import { PhoneSheet } from "./sheet";
 
-export type Tab = "today" | "agenda" | "projects" | "tasks" | "connect";
+export type Tab = "today" | "agenda" | "tasks" | "connect";
 
 export interface Demo {
   copies: Copies;
   friends: FriendLive[] | null;
   now: Date;
   tab?: Tab;
-  view?: "day" | "week";
-  screen?: "welcome" | "pair" | "offline" | "sheet";
+  /** Agenda opens on this day (YYYY-MM-DD). */
+  day?: string;
+  /** Organisation opens on the projects segment. */
+  seg?: "tasks" | "projects";
+  screen?: "welcome" | "pair" | "offline" | "sheet" | "expired" | "revoked" | "slow" | "loading";
 }
 
-type Screen = { kind: "boot" } | { kind: "welcome"; error?: string } | { kind: "pair"; fragment: string } | { kind: "main"; dev: Device };
+type Screen = { kind: "boot" } | { kind: "welcome"; error?: string } | { kind: "pair"; fragment: string } | { kind: "main"; dev: Device } | { kind: "ended"; why: EndKind };
 
 export function App({ demo }: { demo?: Demo }) {
   const [screen, setScreen] = useState<Screen>({ kind: "boot" });
@@ -42,7 +51,8 @@ export function App({ demo }: { demo?: Demo }) {
 
   if (demo) {
     if (demo.screen === "welcome") return <Welcome />;
-    if (demo.screen === "pair") return <PairCode code="482913" waiting />;
+    if (demo.screen === "pair") return <PairCode code="482913" />;
+    if (demo.screen === "expired" || demo.screen === "revoked") return <EndScreen kind={demo.screen} onRestart={() => undefined} />;
     return <Main demo={demo} onSignedOut={() => undefined} />;
   }
   switch (screen.kind) {
@@ -50,60 +60,17 @@ export function App({ demo }: { demo?: Demo }) {
       return null;
     case "welcome":
       return <Welcome error={screen.error} />;
+    case "ended":
+      return <EndScreen kind={screen.why} onRestart={() => setScreen({ kind: "welcome" })} />;
     case "pair":
       return <Pair fragment={screen.fragment} onDone={(dev) => setScreen({ kind: "main", dev })} onCancel={(error) => setScreen({ kind: "welcome", error })} />;
     case "main":
-      return <Main dev={screen.dev} onSignedOut={(error) => setScreen({ kind: "welcome", error })} />;
+      return <Main dev={screen.dev} onSignedOut={(why) => setScreen(why ? { kind: "ended", why } : { kind: "welcome" })} />;
   }
 }
 
-// ───────────── welcome and pairing ─────────────
-
-function Welcome({ error }: { error?: string }) {
-  return (
-    <div class="welcome">
-      <Mark class="logo" />
-      <h1>{t("TekBoard sur ton téléphone")}</h1>
-      <p>{t("Ton agenda, tes rendus et tes tâches, en lecture seule. Ton ordinateur les chiffre avant de les envoyer : le serveur ne peut pas les lire.")}</p>
-      {error && (
-        <div class="notice danger">
-          <div>{error}</div>
-        </div>
-      )}
-      <ol class="steps">
-        <li>{t("Sur ton ordinateur, ouvre TekBoard : Réglages › Confidentialité › Associer un téléphone.")}</li>
-        <li>{t("Scanne le code QR avec l'appareil photo de ce téléphone.")}</li>
-        <li>{t("Compare le code à 6 chiffres sur les deux écrans, puis confirme sur l'ordinateur.")}</li>
-      </ol>
-      <div class="notice">
-        <Lock />
-        <div>{t("Le lien du QR ne sert qu'une fois, pendant 5 minutes. Il ne contient ni mot de passe ni donnée.")}</div>
-      </div>
-    </div>
-  );
-}
-
-function PairCode({ code, waiting }: { code: string; waiting: boolean }) {
-  return (
-    <div class="welcome">
-      <Mark class="logo" />
-      <h1>{t("Compare ce code")}</h1>
-      <p>{t("Le même code doit s'afficher sur ton ordinateur. S'il est différent, annule là-bas : quelqu'un d'autre a répondu.")}</p>
-      <div class="code" aria-label={t("Code d'association")}>
-        {code.slice(0, 3)} {code.slice(3)}
-      </div>
-      {waiting && (
-        <div class="code-wait">
-          <span class="pulse" />
-          {t("En attente de la confirmation sur ton ordinateur…")}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function Pair({ fragment, onDone, onCancel }: { fragment: string; onDone: (d: Device) => void; onCancel: (error: string) => void }) {
-  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [pairing, setPairing] = useState<PairingState | null>(null);
   useEffect(() => {
     const link = parsePairFragment(fragment);
     if (!link) return onCancel(t("Ce lien n'est pas un lien d'association TekBoard. Scanne de nouveau le code QR."));
@@ -128,28 +95,22 @@ function Pair({ fragment, onDone, onCancel }: { fragment: string; onDone: (d: De
       stop = true;
     };
   }, [fragment]);
-  if (!pairing)
-    return (
-      <div class="welcome">
-        <Mark class="logo" />
-        <h1>{t("Association…")}</h1>
-        <p>{t("Ce téléphone crée sa clé. Elle ne quitte jamais cette page.")}</p>
-      </div>
-    );
-  return <PairCode code={pairing.code} waiting />;
+  return pairing ? <PairCode code={pairing.code} /> : <Pairing />;
 }
 
 // ───────────── main ─────────────
 
-function Main({ dev: initial, demo, onSignedOut }: { dev?: Device; demo?: Demo; onSignedOut: (error?: string) => void }) {
+function Main({ dev: initial, demo, onSignedOut }: { dev?: Device; demo?: Demo; onSignedOut: (why?: EndKind) => void }) {
   const [dev, setDev] = useState<Device | undefined>(initial);
   const [copies, setCopies] = useState<Copies>(demo?.copies ?? {});
   const [friends, setFriends] = useState<FriendLive[] | null>(demo?.friends ?? null);
   const [offline, setOffline] = useState(demo?.screen === "offline");
   const [problems, setProblems] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [loaded, setLoaded] = useState(!!demo);
+  const [busy, setBusy] = useState(demo?.screen === "slow" || demo?.screen === "loading");
+  const [slow, setSlow] = useState(demo?.screen === "slow");
+  const [loaded, setLoaded] = useState(!!demo && demo.screen !== "slow" && demo.screen !== "loading");
   const [tab, setTab] = useState<Tab>(demo?.tab ?? "today");
+  const [jump, setJump] = useState<Jump | undefined>(demo?.day ? { day: demo.day, n: 0 } : undefined);
   const [sheet, setSheet] = useState(demo?.screen === "sheet");
   const now = demo?.now ?? new Date();
 
@@ -166,7 +127,7 @@ function Main({ dev: initial, demo, onSignedOut }: { dev?: Device; demo?: Demo; 
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         await forget(null);
-        return onSignedOut(e.message);
+        return onSignedOut(endKind(e.code));
       }
       setProblems([e instanceof Error ? e.message : String(e)]);
     } finally {
@@ -183,155 +144,85 @@ function Main({ dev: initial, demo, onSignedOut }: { dev?: Device; demo?: Demo; 
     return () => document.removeEventListener("visibilitychange", onShow);
   }, []);
 
+  // A request that drags on is said out loud, once, instead of a screen that looks stuck.
+  useEffect(() => {
+    if (demo || !busy) return;
+    const id = setTimeout(() => setSlow(true), 6000);
+    return () => (clearTimeout(id), setSlow(false));
+  }, [busy]);
+
   const showConnect = !!copies.presence && friends !== null;
   const tabs: Array<{ id: Tab; label: string; Icon: () => preact.JSX.Element }> = [
     { id: "today", label: t("Aujourd'hui"), Icon: Sun },
     { id: "agenda", label: t("Agenda"), Icon: Calendar },
-    { id: "projects", label: t("Projets"), Icon: Folder },
     { id: "tasks", label: t("Organisation"), Icon: Checks },
-    ...(showConnect ? [{ id: "connect" as Tab, label: "TekConnect", Icon: Users }] : []),
+    ...(showConnect ? [{ id: "connect" as Tab, label: t("Amis"), Icon: Users }] : []),
   ];
   const current = tab === "connect" && !showConnect ? "today" : tab;
-  const fresh = freshness(newest(copies), Math.floor(now.getTime() / 1000));
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const fresh = freshness(newest(copies), nowSec);
+  const chrome: Chrome = { busy, refresh, openPhone: () => setSheet(true) };
+  const go = (id: Tab) => {
+    setTab(id);
+    scrollTo(0, 0);
+  };
+  const goAgenda = (day: string) => {
+    setJump({ day, n: (jump?.n ?? 0) + 1 });
+    go("agenda");
+  };
+  const age = newest(copies);
 
   return (
     <>
-      <header class="top">
-        <div class="top-row">
-          <span class="brand">
-            <Mark />
-            TekBoard
-          </span>
-          <span class="top-actions">
-            <button class={`icon-btn${busy ? " spin" : ""}`} aria-label={t("Actualiser")} onClick={refresh}>
-              <Refresh />
-            </button>
-            <button class="icon-btn" aria-label={t("Ce téléphone")} onClick={() => setSheet(true)}>
-              <Gear />
-            </button>
-          </span>
-        </div>
-        {loaded && (
-          <div class="fresh" role="status">
-            <span class={`dot ${offline || fresh.stale ? "warn" : "ok"}`} />
-            {offline ? t("Hors ligne · {f}", { f: fresh.text }) : fresh.text}
+      <main class={`tab-${current}`}>
+        {offline && (
+          <div class="strip-note warn" role="status">
+            <CloudOff />
+            <span>{age ? t("Hors ligne. Dernière copie : {ago}", { ago: ago(Math.max(0, nowSec - age)) }) : t("Hors ligne")}</span>
           </div>
         )}
-      </header>
-      <main>
-        {offline && (
-          <div class="notice warn">
-            <div>{t("Pas de réseau : tu vois la dernière copie gardée sur ce téléphone, toujours chiffrée.")}</div>
+        {slow && (
+          <div class="strip-note" role="status">
+            <Clock />
+            <span>{t("Connexion lente : on patiente.")}</span>
+          </div>
+        )}
+        {!offline && !slow && fresh.stale && loaded && age && (
+          <div class="strip-note warn" role="status">
+            <Clock />
+            <span>{t("Copie ancienne : ouvre TekBoard sur ton ordinateur pour la mettre à jour.")}</span>
           </div>
         )}
         {problems.map((p) => (
-          <div class="notice danger" key={p}>
-            <div>{p}</div>
+          <div class="strip-note danger" role="alert" key={p}>
+            <span>{p}</span>
           </div>
         ))}
-        {loaded &&
-          (current === "today" ? (
-            <Today c={copies} now={now} />
+        <div class="screen" key={current}>
+          {!loaded ? (
+            <Skeleton />
+          ) : current === "today" ? (
+            <Today c={copies} now={now} chrome={chrome} goAgenda={goAgenda} />
           ) : current === "agenda" ? (
-            <AgendaView c={copies} now={now} initial={demo?.view} />
-          ) : current === "projects" ? (
-            <ProjectsView c={copies} now={now} />
+            <AgendaView c={copies} now={now} chrome={chrome} jump={jump} />
           ) : current === "tasks" ? (
-            <TasksView c={copies} now={now} />
+            <OrganisationView c={copies} now={now} chrome={chrome} initial={demo?.seg} />
           ) : (
-            <ConnectView c={copies} friends={friends} />
-          ))}
+            <ConnectView c={copies} friends={friends} chrome={chrome} />
+          )}
+        </div>
       </main>
       <nav class="tabs" aria-label={t("Sections")}>
         {tabs.map(({ id, label, Icon }) => (
-          <button class="tab" aria-current={current === id ? "page" : undefined} onClick={() => (setTab(id), scrollTo(0, 0))} key={id}>
-            <Icon />
-            {label}
+          <button class="tab" aria-current={current === id ? "page" : undefined} onClick={() => go(id)} key={id}>
+            <span class="tab-icon">
+              <Icon />
+            </span>
+            <span class="tab-label">{label}</span>
           </button>
         ))}
       </nav>
       {sheet && <PhoneSheet dev={dev} demo={!!demo} onClose={() => setSheet(false)} onForget={async () => (await forget(dev ?? null), onSignedOut())} />}
     </>
   );
-}
-
-function PhoneSheet({ dev, demo, onClose, onForget }: { dev?: Device; demo: boolean; onClose: () => void; onForget: () => void }) {
-  const [sure, setSure] = useState(false);
-  const [mode, setMode] = useState(() => {
-    try {
-      return localStorage.getItem("mode") ?? "auto";
-    } catch {
-      return "auto";
-    }
-  });
-  const pick = (m: string) => {
-    setMode(m);
-    applyMode(m);
-    try {
-      localStorage.setItem("mode", m);
-    } catch {
-      /* private browsing: the choice lasts this visit */
-    }
-  };
-  const paired = dev ? new Date(dev.pairedAt * 1000).toLocaleDateString() : "—";
-  return (
-    <>
-      <div class="scrim" onClick={onClose} />
-      <div class="sheet" role="dialog" aria-modal="true" aria-label={t("Ce téléphone")}>
-        <div class="grab" />
-        <h2>{t("Ce téléphone")}</h2>
-        <div class="kv">
-          <span>{t("Associé le")}</span>
-          <span>{demo ? "28/11/2026" : paired}</span>
-        </div>
-        <div class="kv">
-          <span>{t("Accès")}</span>
-          <span>{t("lecture seule")}</span>
-        </div>
-        <div class="kv">
-          <span>{t("Génération de la clé")}</span>
-          <span class="mono">{demo ? 2 : (dev?.epoch ?? "—")}</span>
-        </div>
-        <div class="kv">
-          <span>{t("Page")}</span>
-          <span class="mono">{__SHELL_VERSION__}</span>
-        </div>
-        <div class="kv" style={{ alignItems: "center" }}>
-          <span>{t("Apparence")}</span>
-          <span class="seg" role="group">
-            {(["auto", "light", "dark"] as const).map((m) => (
-              <button aria-pressed={mode === m} onClick={() => pick(m)} key={m}>
-                {m === "auto" ? t("Auto") : m === "light" ? t("Clair") : t("Sombre")}
-              </button>
-            ))}
-          </span>
-        </div>
-        <p class="faint small">{t("Pour ne plus recevoir tes copies ici, révoque ce téléphone depuis ton ordinateur, ou oublie-le ici.")}</p>
-        {sure ? (
-          <div class="notice danger">
-            <div>
-              {t("Ce téléphone oublie sa clé et ses copies. Pour le retrouver, il faudra l'associer de nouveau.")}
-              <div class="toolbar">
-                <button class="btn danger" onClick={onForget}>
-                  {t("Oublier")}
-                </button>
-                <button class="btn" onClick={() => setSure(false)}>
-                  {t("Garder")}
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <button class="btn block" onClick={() => setSure(true)}>
-            {t("Oublier ce téléphone…")}
-          </button>
-        )}
-      </div>
-    </>
-  );
-}
-
-export function applyMode(m: string): void {
-  if (m === "light" || m === "dark") document.documentElement.dataset.mode = m;
-  else delete document.documentElement.dataset.mode;
 }

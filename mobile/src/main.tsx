@@ -1,6 +1,7 @@
 import { render } from "preact";
-import { App, applyMode, type Demo } from "./app";
+import { App, type Demo } from "./app";
 import { setLang } from "./i18n";
+import { applyMode } from "./mode";
 import "./styles.css";
 
 setLang(navigator.language);
