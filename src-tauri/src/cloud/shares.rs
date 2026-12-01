@@ -44,6 +44,11 @@ impl ShareEnv {
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    #[cfg(test)]
+    pub fn conn_for_test(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn()
+    }
 }
 
 static RUNNING: Mutex<Option<HashSet<String>>> = Mutex::new(None);

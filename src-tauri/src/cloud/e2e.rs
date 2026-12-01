@@ -382,3 +382,181 @@ fn account_sync_pairing_invite_and_deletion_against_a_local_server() {
     assert!(!a.store.load().signed_in());
     println!("9. compte supprimé : plus aucune ligne avec son id dans la base");
 }
+
+// ───────────────────────────── TekConnect remote: messages and shares ─────────────────────────────
+
+fn wait_until(what: &str, mut f: impl FnMut() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < end {
+        if f() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    panic!("timeout: {what}");
+}
+
+/// Reads every mailbox and sends every outbox a few times (what the push does in the app).
+fn pump(cs: &[&Cloud]) {
+    for _ in 0..4 {
+        for c in cs {
+            let _ = c.receive();
+            let _ = c.flush_outbox();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+}
+
+fn state_of(c: &Cloud, friend: &str, text: &str) -> Option<String> {
+    c.messages(friend, None, 100, &|_| None).unwrap().into_iter().find(|m| m.text.as_deref() == Some(text)).map(|m| m.state)
+}
+
+fn share_env(dir: &std::path::Path) -> crate::cloud::shares::ShareEnv {
+    crate::cloud::shares::ShareEnv { db: std::sync::Arc::new(std::sync::Mutex::new(crate::db::open_in_memory().unwrap())), dir: dir.join("tekshare") }
+}
+
+/// Alice has two desktops, Bob one. Friendship, messages both ways with receipts, a 2 Mio share
+/// that lands in quarantine, a recovered account (changed key) that blocks sending until the code
+/// is checked, and nothing readable in the server's database.
+#[test]
+#[ignore]
+fn friends_messages_shares_and_a_changed_key_against_a_local_server() {
+    let Ok(server) = std::env::var("TEKCONNECT_E2E") else { return };
+    assert!(server.starts_with("http://127.0.0.1:"), "local server only");
+    let db = std::env::var("TEKCONNECT_E2E_DB").expect("TEKCONNECT_E2E_DB");
+    let tmp = tempfile::tempdir().unwrap();
+    let mk = |n: &str| Cloud::new(Store::at(tmp.path().join(n)), guard());
+    let (a1, a2, b) = (mk("a1"), mk("a2"), mk("b"));
+
+    // 1. Accounts; Alice's second desktop joins; each desktop publishes its message key.
+    let recovery = a1.create_account(&server, "Alice", "Poste A").unwrap().recovery_code;
+    b.create_account(&server, "Bob", "Poste B").unwrap();
+    let start = a1.pair_start("desktop").unwrap();
+    a2.join_start(&start.link).unwrap();
+    a1.pair_poll(&start.pair_id).unwrap();
+    a1.pair_confirm(&start.pair_id, "Portable").unwrap();
+    a2.join_poll().unwrap().expect("joined");
+    for c in [&a1, &a2, &b] {
+        assert!(c.ensure_msg_key().unwrap(), "first publication");
+        assert!(!c.ensure_msg_key().unwrap(), "nothing to do the second time");
+    }
+    let (a_id, b_id) = (a1.my_account().unwrap(), b.my_account().unwrap());
+    println!("1. trois ordinateurs, clés de messagerie publiées");
+
+    // 2. Friendship: the fingerprint is pinned on both sides.
+    a1.friend_request(&b_id).unwrap();
+    let req = b.requests().unwrap().incoming.remove(0);
+    assert_eq!(req.account_id, a_id);
+    b.friend_answer(&req.id, true).unwrap();
+    for c in [&a1, &a2, &b] {
+        c.friends().unwrap();
+    }
+    let pinned = a1.social().unwrap().contact(&b_id).unwrap().unwrap().fp;
+    assert_eq!(pinned, b.account_fp(&b.state()).unwrap(), "A pinned B's real fingerprint");
+    println!("2. amitié, empreintes épinglées");
+
+    // 3. B writes; both of Alice's desktops receive; receipts come back.
+    b.send_text(&a_id, "salut Alice").unwrap();
+    wait_until("B's message sent", || {
+        pump(&[&b]);
+        b.outbox_len() == 0
+    });
+    pump(&[&a1, &a2, &b]);
+    assert_eq!(state_of(&a1, &b_id, "salut Alice").as_deref(), Some("delivered"));
+    assert!(state_of(&a2, &b_id, "salut Alice").is_some(), "the second desktop got its own sealed copy");
+    wait_until("delivered receipt", || {
+        pump(&[&a1, &a2, &b]);
+        state_of(&b, &a_id, "salut Alice").as_deref() == Some("delivered")
+    });
+    a1.mark_read(&b_id).unwrap();
+    wait_until("read receipt", || {
+        pump(&[&a1, &a2, &b]);
+        state_of(&b, &a_id, "salut Alice").as_deref() == Some("read")
+    });
+    assert_eq!(a1.social().unwrap().unread_of(&b_id), 0);
+    assert_eq!(a2.social().unwrap().unread_of(&b_id), 0, "read on one desktop, read on the other");
+    println!("3. message B→A reçu par les deux desktops, accusés « reçu » puis « lu »");
+
+    // 4. A answers; Bob gets it, and Alice's other desktop keeps a « sent » copy.
+    a1.send_text(&b_id, "salut Bob").unwrap();
+    wait_until("A's message arrives", || {
+        pump(&[&a1, &a2, &b]);
+        state_of(&b, &a_id, "salut Bob").is_some() && state_of(&a2, &b_id, "salut Bob").is_some()
+    });
+    wait_until("A sees it delivered", || {
+        pump(&[&a1, &a2, &b]);
+        state_of(&a1, &b_id, "salut Bob").as_deref() == Some("delivered")
+    });
+    assert!(a2.messages(&b_id, None, 100, &|_| None).unwrap().iter().any(|m| m.mine && m.text.as_deref() == Some("salut Bob")));
+    println!("4. message A→B, accusé, copie « envoyé » sur l'autre desktop");
+
+    // 5. A 2 Mio share: uploaded in chunks, accepted, quarantined, acknowledged and deleted.
+    let mut data = Vec::new();
+    let mut h = crypto::sha256(b"seed");
+    while data.len() < 2 * 1024 * 1024 {
+        h = crypto::sha256(&h);
+        data.extend_from_slice(&h);
+    }
+    let built = crate::connect::share::Built {
+        manifest: crate::connect::share::Manifest { v: 1, kind: "file".into(), title: "données.bin".into(), meta: json!({}), files: vec!["data.bin".into()] },
+        files: vec![("data.bin".into(), data)],
+        school: None,
+    };
+    let zip = crate::connect::share::pack(&built).unwrap();
+    assert!(zip.len() > 2 * 1024 * 1024);
+    let (env_b, env_a) = (share_env(&tmp.path().join("eb")), share_env(&tmp.path().join("ea")));
+    let manifest = crate::cloud::seal::Manifest { kind: "file".into(), title: "données.bin".into(), preview: "binaire".into(), files: vec!["data.bin".into()] };
+    let sb = b.social().unwrap();
+    let t = b.share_send_bytes(&env_b, &sb, &a_id, "Alice", manifest, zip).unwrap();
+    b.share_upload(&env_b, &t.id).unwrap();
+    wait_until("share message sent", || {
+        pump(&[&b]);
+        b.outbox_len() == 0
+    });
+    pump(&[&a1, &a2]);
+    let card = a1.messages(&b_id, None, 100, &|_| None).unwrap().into_iter().find(|m| m.kind == "share").expect("the card");
+    assert_eq!(card.id, t.id);
+    assert_eq!(card.share.as_ref().unwrap().status, "offered");
+    let got = a1.share_answer(&env_a, &t.id, true).unwrap();
+    assert_eq!((got.peer.as_str(), got.direction.as_str()), (format!("cloud:{b_id}").as_str(), "in"));
+    wait_until("quarantine", || crate::connect::share::get(&env_a.conn_for_test(), &t.id).unwrap().is_some_and(|x| x.status == "received" || x.status == "failed"));
+    let rec = crate::connect::share::get(&env_a.conn_for_test(), &t.id).unwrap().unwrap();
+    assert_eq!(rec.status, "received", "{:?}", rec.detail);
+    let (_, files) = crate::connect::share::open_bundle(&std::fs::read(env_a.dir.join("in").join(format!("{}.zip", t.id))).unwrap()).unwrap();
+    assert_eq!(files.len(), 1);
+    wait_until("ack and deletion", || {
+        pump(&[&a1, &b]);
+        let (st, body) = http("GET", &format!("{server}/v1/shares"), Some(&b.store.token().unwrap()), None);
+        st == 200 && serde_json::from_slice::<Value>(&body).unwrap()["out"].as_array().unwrap().is_empty()
+    });
+    let up: String = sb.conn.query_row("SELECT state FROM uploads", [], |r| r.get(0)).unwrap();
+    assert_eq!(up, "acked");
+    println!("5. partage de 2 Mio reçu en quarantaine, accusé, supprimé du serveur");
+
+    // 6. Alice recovers her account on a new computer: her key changes. Bob cannot write to her
+    // until he has compared the code.
+    let a3 = mk("a3");
+    a3.recover(&server, &recovery, "Poste A3").unwrap();
+    assert!(a3.ensure_msg_key().unwrap());
+    let friends = b.friends().unwrap();
+    assert!(friends.iter().find(|f| f.account_id == a_id).unwrap().key_changed, "the new fingerprint is flagged");
+    assert_eq!(b.send_text(&a_id, "après la récupération").unwrap_err().code(), "cloud_key_changed");
+    let code = b.friend_code(&a_id).unwrap();
+    assert!(!code.verified);
+    assert_eq!(code.code, crypto::safety_code_of(&a3.account_fp(&a3.state()).unwrap()), "the code Bob compares is the new account's");
+    b.friend_verify(&a_id).unwrap();
+    a3.friends().unwrap();
+    b.send_text(&a_id, "après la récupération").unwrap();
+    wait_until("message to the recovered account", || {
+        pump(&[&a3, &b]);
+        state_of(&a3, &b_id, "après la récupération").is_some()
+    });
+    println!("6. clé changée : envoi bloqué, code comparé, envoi rétabli");
+
+    // 7. The server's database holds none of it.
+    let disk = server_db(&db);
+    for clear in ["salut Alice", "salut Bob", "après la récupération", "données.bin"] {
+        assert!(!contains(&disk, clear), "`{clear}` readable in the server's database");
+    }
+    println!("7. aucun texte en clair dans la base du serveur ({} octets lus)", disk.len());
+}
