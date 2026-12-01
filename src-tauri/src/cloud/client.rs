@@ -11,8 +11,9 @@ use super::guard::Guard;
 use crate::error::{AppError, Result};
 
 const TIMEOUT_SECS: u64 = 20;
-/// Largest answer read (a sync blob is 512 KiB at most).
-const MAX_ANSWER: u64 = 1024 * 1024;
+/// Largest answer read (a sync blob is 512 KiB at most; a shared chunk is 1 MiB + 16 bytes and a
+/// mailbox page about 800 KiB).
+const MAX_ANSWER: u64 = 2 * 1024 * 1024;
 
 /// A sealed Mobile Sync copy. Only `cloud::sync` builds one, after the guard read the
 /// plaintext; the client sends nothing else as a binary body.
@@ -32,6 +33,8 @@ pub enum Body<'a> {
     None,
     Json(Value),
     Sealed(&'a Sealed),
+    /// Opaque bytes already sealed by `cloud::seal` (a chunk of a shared file).
+    Octets(&'a [u8]),
 }
 
 #[derive(Debug)]
@@ -131,6 +134,10 @@ impl Client {
                 self.guard.check_bytes(&s.bytes).map_err(block)?;
                 s.bytes.clone()
             }
+            Body::Octets(b) => {
+                self.guard.check_bytes(b).map_err(block)?;
+                b.to_vec()
+            }
         })
     }
 
@@ -149,6 +156,7 @@ impl Client {
             Body::Sealed(s) => {
                 req = req.header("Content-Type", "application/octet-stream").header("X-Sync-Version", s.version.to_string());
             }
+            Body::Octets(_) => req = req.header("Content-Type", "application/octet-stream"),
         }
         if let Some(t) = &self.token {
             req = req.header("Authorization", format!("Bearer {}", t.as_str()));

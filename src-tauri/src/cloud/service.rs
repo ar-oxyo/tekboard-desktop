@@ -29,7 +29,7 @@ fn unb64(s: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(s.as_bytes()).ok()
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
@@ -353,18 +353,43 @@ fn pending<R>(f: impl FnOnce(&mut HashMap<String, Pending>) -> R) -> R {
 
 // ───────────────────────────── the service ─────────────────────────────
 
+#[derive(Clone)]
 pub struct Cloud {
     pub store: Store,
     pub guard: Guard,
+    /// False when TekConnect is turned off in Privacy: nothing reads, writes or connects.
+    pub enabled: bool,
 }
 
-fn not_signed_in() -> AppError {
+fn disabled() -> AppError {
+    AppError::new("cloud_disabled", "TekConnect est désactivé : rien ne part tant que tu ne le réactives pas.")
+}
+
+pub(super) fn not_signed_in() -> AppError {
     AppError::new("cloud_signed_out", "TekConnect n'est pas activé sur cet ordinateur.")
 }
 
 impl Cloud {
     pub fn new(store: Store, guard: Guard) -> Self {
-        Cloud { store, guard }
+        Cloud { store, guard, enabled: true }
+    }
+
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// `cloud_disabled` when TekConnect is off: checked first by everything that could talk.
+    pub fn ensure_enabled_pub(&self) -> Result<()> {
+        self.ensure_enabled()
+    }
+
+    pub(super) fn ensure_enabled(&self) -> Result<()> {
+        if self.enabled {
+            Ok(())
+        } else {
+            Err(disabled())
+        }
     }
 
     pub fn state(&self) -> CloudState {
@@ -399,7 +424,8 @@ impl Cloud {
         }
     }
 
-    fn client(&self, st: &CloudState) -> Result<Client> {
+    pub(super) fn client(&self, st: &CloudState) -> Result<Client> {
+        self.ensure_enabled()?;
         let server = st.server.as_deref().ok_or_else(not_signed_in)?;
         Ok(Client::new(server, self.guard.clone())?.with_token(self.store.token()))
     }
@@ -437,7 +463,8 @@ impl Cloud {
 
     /// Runs `f` with a signed-in client; a session that ended (90 days, server restart) is
     /// renewed once by challenge-response with the desktop key.
-    fn with_session<T>(&self, f: impl Fn(&Client) -> Result<T>) -> Result<T> {
+    pub(super) fn with_session<T>(&self, f: impl Fn(&Client) -> Result<T>) -> Result<T> {
+        self.ensure_enabled()?;
         let st = self.state();
         if !st.signed_in() {
             return Err(not_signed_in());
@@ -461,6 +488,7 @@ impl Cloud {
     /// Creates the account: a fresh device key, and the recovery kit (its public half only
     /// goes to the server). Every Mobile Sync category stays off.
     pub fn create_account(&self, server: &str, display_name: &str, device: &str) -> Result<Created> {
+        self.ensure_enabled()?;
         let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
         if self.state().signed_in() {
             return Err(AppError::new("cloud_conflict", "Un compte TekConnect est déjà actif sur cet ordinateur."));
@@ -498,6 +526,7 @@ impl Cloud {
     /// Replaces a lost desktop key with the recovery kit: new device key, every old device
     /// revoked by the server, a new K. Phones must be paired again.
     pub fn recover(&self, server: &str, code: &str, device: &str) -> Result<Status> {
+        self.ensure_enabled()?;
         let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
         let seed = crypto::parse_recovery_code(code)?;
         let rec = SigningKey::from_bytes(&seed);
@@ -799,6 +828,7 @@ impl Cloud {
     // ───────── joining an account from a second desktop (this computer read the link) ─────────
 
     pub fn join_start(&self, link: &str) -> Result<Joining> {
+        self.ensure_enabled()?;
         if self.state().signed_in() {
             return Err(AppError::new("cloud_conflict", "Un compte TekConnect est déjà actif sur cet ordinateur."));
         }
@@ -823,6 +853,7 @@ impl Cloud {
     /// `Ok(None)` while the other desktop has not confirmed; then this computer is signed in
     /// on the same account, with K.
     pub fn join_poll(&self) -> Result<Option<Status>> {
+        self.ensure_enabled()?;
         let mut g = JOIN.lock().unwrap_or_else(|e| e.into_inner());
         let j = g.as_ref().ok_or_else(|| AppError::new("cloud_gone", "Aucune liaison en cours."))?;
         let c = Client::new(&j.origin, self.guard.clone())?;
@@ -898,7 +929,7 @@ impl Cloud {
 
     // ───────── the device log (shared keyring) ─────────
 
-    fn account_fp(&self, st: &CloudState) -> Result<[u8; 32]> {
+    pub(super) fn account_fp(&self, st: &CloudState) -> Result<[u8; 32]> {
         st.fingerprint.as_deref().and_then(hex_decode).and_then(|v| v.try_into().ok()).ok_or_else(not_signed_in)
     }
 
@@ -1249,7 +1280,7 @@ pub fn check_account_fp(from_envelope: &[u8; 32], from_server: &str) -> Result<(
     Ok(())
 }
 
-fn hex_decode(s: &str) -> Option<Vec<u8>> {
+pub(super) fn hex_decode(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 {
         return None;
     }

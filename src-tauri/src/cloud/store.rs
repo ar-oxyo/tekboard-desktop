@@ -118,8 +118,14 @@ const DATA_KEY: &str = "data_key";
 const ENC_KEY: &str = "enc_key";
 
 impl Store {
+    /// The legacy single-server folder `<data>/cloud/` (kept for the migration and the tests).
     pub fn new(data_dir: &Path) -> Self {
         Store { dir: data_dir.join("cloud") }
+    }
+
+    /// The folder of one server profile (`<data>/cloud/p/<id>/`).
+    pub fn at(dir: PathBuf) -> Self {
+        Store { dir }
     }
 
     fn ensure_dir(&self) -> Result<()> {
@@ -218,18 +224,24 @@ impl Store {
 
     /// Forgets everything (account deleted on the server, or the user leaves TekConnect).
     pub fn wipe(&self) -> Result<()> {
-        for f in ["secrets.json", "state.json"] {
+        for f in ["secrets.json", "state.json", "social.db", "social.db-wal", "social.db-shm"] {
             let p = self.dir.join(f);
             if p.exists() {
                 std::fs::remove_file(p)?;
             }
         }
+        let _ = std::fs::remove_dir_all(self.dir.join("uploads"));
         Ok(())
     }
 
-    #[cfg(test)]
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Creates the folder (0700) and returns it.
+    pub fn ensure(&self) -> Result<&Path> {
+        self.ensure_dir()?;
+        Ok(&self.dir)
     }
 }
 
