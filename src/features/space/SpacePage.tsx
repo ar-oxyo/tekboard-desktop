@@ -8,6 +8,7 @@ import { Coffee, DoorOpen, Hand, LifeBuoy, Music, PenTool, Pin, Play, Send, Shar
 import { check, refusal } from "../../lib/moderation";
 import { api, asAppError, type ConnectConfig, type ConnectState, type LiveSession } from "../../lib/api";
 import { useUi } from "../../lib/store";
+import { useFeature } from "../../lib/channel";
 import { usePref } from "../../lib/hooks";
 import { useConnect } from "../connect/ConnectPage";
 import { CHOOSABLE, CONNECT_KEY, STATUS } from "../../lib/connect";
@@ -43,6 +44,10 @@ export default function SpacePage() {
   // In an online room the identity is the TekConnect account's fingerprint, not the LAN one.
   const onlineFp = useSpace((s) => (s.online ? (s.me?.fp ?? null) : null));
   const st = connect.data;
+  // A TekConnect account is enough for online rooms: the local network is then only a bonus.
+  const cloudFeature = useFeature("cloud");
+  const account = useQuery({ queryKey: ["cloud", "status"], queryFn: api.cloudStatus, retry: false, staleTime: 10_000, enabled: cloudFeature });
+  const signedIn = cloudFeature && account.data?.signedIn === true;
   // Announces of a hosted space go to the paired contacts online at that moment.
   useEffect(() => setAudience(() => recipients(qc.getQueryData<ConnectState>(CONNECT_KEY)?.peers ?? []).map((p) => p.fp)), [qc]);
   if (!st) return null;
@@ -50,14 +55,15 @@ export default function SpacePage() {
     const next: ConnectConfig = { enabled: st.enabled, profile: st.profile, port: st.port ?? 0, interface: st.interface, space: st.space, ...patch };
     qc.setQueryData(CONNECT_KEY, await api.connectConfigure(next));
   };
-  if (!st.enabled || !st.running) {
+  const lan = st.enabled && st.running;
+  if (!lan && !signedIn) {
     return (
       <EmptyState seed="space" icon={<Users className="size-6" />} title="TekSpace" action={<Button variant="primary" onClick={() => useUi.getState().setPage("connect")}>{t("Ouvrir Connect")}</Button>}>
-        {t("TekSpace passe par TekBoard Connect : active-le d'abord et appaire-toi avec tes amis.")}
+        {t("TekSpace a besoin d'un compte TekConnect (dans Phone ou Connect) pour se retrouver en ligne, ou de TekBoard Connect pour le réseau local.")}
       </EmptyState>
     );
   }
-  if (!st.space && mode === "idle") {
+  if (lan && !st.space && mode === "idle" && !signedIn) {
     return (
       <Card hero className="mx-auto max-w-xl space-y-3 p-6">
         <h2 className="display text-xl text-fg">TekSpace</h2>
@@ -70,12 +76,12 @@ export default function SpacePage() {
   }
   const me = { fp: st.fp, nick: st.profile.nick, avatar: st.profile.avatar, status: st.profile.status };
   if (mode === "hosting" || mode === "joined") return <InSpace meFp={onlineFp ?? st.fp} connect={st} />;
-  return <Lobby me={me} connect={st} onAvatar={(avatar) => void configure({ profile: { ...st.profile, avatar } })} onDisable={() => { leave(); audio.shutdown(); void configure({ space: false }); }} />;
+  return <Lobby me={me} connect={st} lan={lan} onEnableLan={() => void configure({ space: true })} onAvatar={(avatar) => void configure({ profile: { ...st.profile, avatar } })} onDisable={() => { leave(); audio.shutdown(); void configure({ space: false }); }} />;
 }
 
 // ───────────────────────────── lobby ─────────────────────────────
 
-function Lobby({ me, connect, onAvatar, onDisable }: { me: { fp: string; nick: string; avatar: string; status: string }; connect: ConnectState; onAvatar: (a: string) => void; onDisable: () => void }) {
+function Lobby({ me, connect, lan, onEnableLan, onAvatar, onDisable }: { me: { fp: string; nick: string; avatar: string; status: string }; connect: ConnectState; lan: boolean; onEnableLan: () => void; onAvatar: (a: string) => void; onDisable: () => void }) {
   const { mode, error } = useSpace();
   const spaces = useSpaceLobby((s) => s.spaces);
   const invites = useSpaceLobby((s) => s.invites);
@@ -93,7 +99,9 @@ function Lobby({ me, connect, onAvatar, onDisable }: { me: { fp: string; nick: s
     const id = window.setInterval(() => setNow(Date.now()), 5000);
     return () => window.clearInterval(id);
   }, []);
-  const online = new Set(recipients(connect.peers).map((p) => p.fp));
+  // The local network part: only with Connect running and TekSpace turned on there.
+  const nearby = lan && connect.space;
+  const online = new Set(recipients(nearby ? connect.peers : []).map((p) => p.fp));
   const list = liveSpaces(spaces, now).filter((s) => online.has(s.host));
   return (
     <>
@@ -101,10 +109,12 @@ function Lobby({ me, connect, onAvatar, onDisable }: { me: { fp: string; nick: s
     <div className="grid grid-cols-[minmax(0,1fr)_360px] gap-4">
       <div className="space-y-4">
         {error && <ErrorNote>{error}</ErrorNote>}
-        {invites.map((i) => (
+        {nearby && invites.map((i) => (
           <InviteCard key={i.space} invite={i} busy={mode === "joining"} disabledReason={i.v !== SPACE_VERSION ? t("Version de TekSpace différente : mettez-vous à jour") : !online.has(i.host) ? (connect.peers.some((p) => p.fp === i.host && p.trusted) ? t("Son TekBoard n'est plus joignable") : t("Tu n'es pas appairé(e) avec l'hôte de cet espace")) : null} onJoin={() => (dismiss(i.space), join(me, i.space, i.host))} onDismiss={() => dismiss(i.space)} />
         ))}
         <OnlineLobbyCard profile={me} />
+        {nearby ? (
+          <>
         <Card>
           <CardTitle>
             <Users className="size-4 text-faint" /> {t("Espaces ouverts par tes contacts")}
@@ -139,9 +149,20 @@ function Lobby({ me, connect, onAvatar, onDisable }: { me: { fp: string; nick: s
           </div>
           {nameError && <p className="text-xs text-danger">{nameError}</p>}
         </Card>
-        <button type="button" className="text-xs text-faint hover:text-fg" onClick={onDisable}>
-          {t("Désactiver TekSpace")}
-        </button>
+          </>
+        ) : (
+          <Card className="space-y-3 p-4">
+            <p className="text-xs text-muted">{lan ? t("Pour retrouver aussi les personnes à proximité, active TekSpace sur le réseau local.") : t("Pour retrouver aussi les personnes à proximité, active TekBoard Connect.")}</p>
+            <Button size="sm" onClick={() => (lan ? onEnableLan() : useUi.getState().setPage("connect"))}>
+              {lan ? t("Activer TekSpace") : t("Ouvrir Connect")}
+            </Button>
+          </Card>
+        )}
+        {nearby && (
+          <button type="button" className="text-xs text-faint hover:text-fg" onClick={onDisable}>
+            {t("Désactiver TekSpace")}
+          </button>
+        )}
       </div>
       <AvatarEditor value={me.avatar} seed={me.fp} onSave={onAvatar} />
     </div>

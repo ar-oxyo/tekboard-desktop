@@ -3,13 +3,14 @@
 // lists them, and sums up what is shared.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import { Smartphone } from "lucide-react";
+import { ArrowLeft, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button, cn, Dot, EmptyState, ErrorNote, PageHeader, Spinner } from "../../components/ui";
 import { Detail } from "../../components/lite";
 import { api, asAppError, type CloudLive, type CloudStatus } from "../../lib/api";
 import { useFeature } from "../../lib/channel";
 import { isMissingCommand, liveLabel } from "../../lib/cloud";
+import { useCloudLive } from "../connect/social";
 import { usePref } from "../../lib/hooks";
 import { t } from "../../lib/i18n";
 import { hostingOf, OFFICIAL_SERVER, phoneView, type Hosting } from "../../lib/phone";
@@ -31,18 +32,47 @@ export default function PhonePage() {
   const missing = !!status.error && isMissingCommand(status.error);
   const [stayLocal, setStayLocal] = usePref<boolean>("phone.local", false);
   const [choice, setChoice] = useState<Hosting | null>(null);
+  // "Changer de serveur" on the ready screen: the hosting choice again, with a way back.
+  const [switching, setSwitching] = useState(false);
+  const live = useCloudLive();
+  const disabled = live.data?.state === "disabled";
+  const toast = useUi((s) => s.toast);
   const [server, setServer] = useState("");
   const [kit, setKit] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
   const [link, setLink] = useState<LinkState>("idle");
   const onLink = useCallback((s: LinkState) => setLink(s), []);
-  const view = phoneView({ feature, status: status.data, missing, choice, server, stayLocal });
+  const view = phoneView({ feature, status: status.data, missing, choice, server, stayLocal, switching, disabled });
+  const signedIn = !!status.data?.signedIn;
+  const refresh = () => void qc.invalidateQueries({ queryKey: ["cloud"] });
+  const failed = (e: unknown) => toast({ kind: "error", title: t("Serveur"), detail: asAppError(e).message });
 
   const choose = (h: Hosting) => {
-    if (h === "local") return setStayLocal(true);
+    if (h === "local") {
+      setStayLocal(true);
+      setSwitching(false);
+      // An account stays on this computer, but nothing leaves any more.
+      if (signedIn) api.cloudSetEnabled(false).then(refresh, failed);
+      return;
+    }
+    if (switching && h === "official") {
+      if (hostingOf(status.data?.server) === "official") return setSwitching(false);
+      // Each server keeps its own account: going back to the official one finds it again.
+      api.cloudServerUse(OFFICIAL_SERVER).then((st) => {
+        if (st.signedIn) setSwitching(false);
+        else (setChoice("official"), setServer(OFFICIAL_SERVER));
+        refresh();
+      }, failed);
+      return;
+    }
     setChoice(h);
     setServer(h === "official" ? OFFICIAL_SERVER : "");
   };
+  const chooseAgain = () => {
+    setStayLocal(false);
+    if (signedIn && disabled) api.cloudSetEnabled(true).then(refresh, failed);
+  };
+  const currentHost = status.data?.server?.replace(/^https?:\/\//, "") ?? "";
   const back = () => {
     setChoice(null);
     setServer("");
@@ -60,17 +90,22 @@ export default function PhonePage() {
       ) : (
         <div className="flex flex-col gap-8">
           {view === "ready" && status.data ? (
-            <Ready status={status.data} pairing={pairing} setPairing={setPairing} link={link} onLink={onLink} />
+            <Ready status={status.data} pairing={pairing} setPairing={setPairing} link={link} onLink={onLink} onSwitch={() => (setChoice(null), setServer(""), setSwitching(true))} />
           ) : (
             <>
               <Hero
                 compact={view !== "hosting" && view !== "local"}
                 art={link}
-                title={view === "hosting" ? t("Relie ton téléphone à TekBoard") : view === "local" ? t("Tu restes en local") : view === "guide" ? t("Héberge ton serveur") : t("Crée ton compte")}
-                text={view === "hosting" ? t("Où vivent les copies que ton téléphone lit ? Rien n'est obligatoire.") : view === "local" ? t("Tout reste sur cet ordinateur. Tu peux choisir un hébergement quand tu veux.") : view === "guide" ? t("Quatre étapes, avec un test pour savoir si tout répond.") : t("Un nom, et c'est tout : pas de mot de passe.")}
+                title={view === "hosting" && switching ? t("Changer de serveur") : view === "hosting" ? t("Relie ton téléphone à TekBoard") : view === "local" ? t("Tu restes en local") : view === "guide" ? t("Héberge ton serveur") : t("Crée ton compte")}
+                text={view === "hosting" && switching ? t("Ton compte sur {host} reste sur cet ordinateur : tu peux y revenir quand tu veux.", { host: currentHost }) : view === "hosting" ? t("Où vivent les copies que ton téléphone lit ? Rien n'est obligatoire.") : view === "local" ? t("Tout reste sur cet ordinateur. Tu peux choisir un hébergement quand tu veux.") : view === "guide" ? t("Quatre étapes, avec un test pour savoir si tout répond.") : t("Un nom, et c'est tout : pas de mot de passe.")}
               >
+                {view === "hosting" && switching && (
+                  <Button variant="ghost" icon={<ArrowLeft className="size-3.5" />} onClick={() => setSwitching(false)}>
+                    {t("Garder {host}", { host: currentHost })}
+                  </Button>
+                )}
                 {view === "local" && (
-                  <Button variant="primary" onClick={() => setStayLocal(false)}>
+                  <Button variant="primary" onClick={chooseAgain}>
                     {t("Choisir un hébergement")}
                   </Button>
                 )}
@@ -83,6 +118,8 @@ export default function PhonePage() {
                   onBack={() => (choice === "own" ? setServer("") : back())}
                   onCreated={(code) => {
                     setKit(code);
+                    setSwitching(false);
+                    setChoice(null);
                     void qc.invalidateQueries({ queryKey: ["cloud"] });
                   }}
                 />
@@ -111,7 +148,7 @@ function Hero({ art, title, text, children, aside, compact }: { art: LinkState; 
 }
 
 /** The ready screen: the pairing, the devices, the summary. */
-function Ready({ status, pairing, setPairing, link, onLink }: { status: CloudStatus; pairing: boolean; setPairing: (v: boolean) => void; link: LinkState; onLink: (s: LinkState) => void }) {
+function Ready({ status, pairing, setPairing, link, onLink, onSwitch }: { status: CloudStatus; pairing: boolean; setPairing: (v: boolean) => void; link: LinkState; onLink: (s: LinkState) => void; onSwitch: () => void }) {
   const phones = status.devices.filter((d) => d.kind === "mobile").length;
   const host = hostingOf(status.server);
   return (
@@ -121,7 +158,7 @@ function Ready({ status, pairing, setPairing, link, onLink }: { status: CloudSta
         art={link}
         title={phones ? t("Ton téléphone est relié") : t("Ton téléphone, relié en un scan")}
         text={phones ? t("Il lit ton agenda, tes projets et ton organisation, sans rien pouvoir modifier.") : t("Associe-le pour lire ton agenda, tes projets et ton organisation. Un QR code, un code à confirmer, c'est fini.")}
-        aside={<Connection server={status.server} hosting={host} />}
+        aside={<Connection server={status.server} hosting={host} onSwitch={onSwitch} />}
       >
         {!pairing && (
           <Button variant="primary" icon={<Smartphone className="size-3.5" />} onClick={() => setPairing(true)}>
@@ -140,7 +177,7 @@ function Ready({ status, pairing, setPairing, link, onLink }: { status: CloudSta
 }
 
 /** Whether the server answers: connected, connecting, or unreachable with the next try. */
-function Connection({ server, hosting }: { server: string | null; hosting: "official" | "own" | null }) {
+function Connection({ server, hosting, onSwitch }: { server: string | null; hosting: "official" | "own" | null; onSwitch: () => void }) {
   const first = useQuery({ queryKey: ["cloud", "presence"], queryFn: api.cloudPresence, retry: false, refetchInterval: 20_000 });
   const [live, setLive] = useState<CloudLive | null>(null);
   useEffect(() => {
@@ -158,6 +195,9 @@ function Connection({ server, hosting }: { server: string | null; hosting: "offi
           {hosting === "official" ? t("Serveur officiel") : t("Ton serveur")} · <span className="selectable font-mono">{server?.replace(/^https?:\/\//, "")}</span>
         </span>
       </Detail>
+      <button type="button" onClick={onSwitch} className="text-xs text-muted underline decoration-line-strong underline-offset-2 hover:text-fg">
+        {t("Changer de serveur")}
+      </button>
       {down && <span className="text-xs text-faint">{l?.retryIn ? t("Nouvel essai dans {s} s. Tes copies partiront dès son retour.", { s: l.retryIn }) : t("Tes copies partiront dès son retour.")}</span>}
     </div>
   );

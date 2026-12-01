@@ -14,7 +14,7 @@ Un seul code source, deux applications installables côte à côte.
 | Liens profonds | `tekboard://` | `tekboard-dev://` |
 | Port Vite | 1420 | 1421 |
 | Mises à jour | releases GitHub signées | jamais (recompilé à la main) |
-| Expériences compilées | aucune | `cloud` (Phone, TekConnect distant), `my-write` (inscriptions MY) |
+| Fonctions compilées | `cloud` (Phone, TekConnect distant, salles TekSpace en ligne), `my-write` (inscriptions MY), depuis la 1.6.0 | les mêmes |
 
 Dev, c'est la feature cargo `channel-dev` (voir `src-tauri/src/channel.rs`) plus `src-tauri/tauri.dev.conf.json`, fusionné par `--config` sur la configuration de la Release. L'interface lit le canal avec la commande `app_channel` (`src/lib/channel.ts` : `useIsDev()`, `useFeature("cloud")`). Une expérimentation dans Dev ne peut donc ni lire ni écrire les données de la Release. Un test (`channel::tests`) vérifie que les deux n'ont aucun nom en commun.
 

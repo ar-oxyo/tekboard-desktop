@@ -34,9 +34,12 @@ function shell(): Plugin {
       order: "post",
       handler: (html) => html.replace("<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
     },
-    generateBundle(_, bundle) {
+    // Hashed from the files as written: Vite still rewrites chunks after `generateBundle`
+    // (preload helper of a dynamic import), so hashing `chunk.code` there gave other bytes.
+    writeBundle(options, bundle) {
+      const dir = options.dir ?? "dist";
       const out: Record<string, string> = {};
-      for (const [name, chunk] of Object.entries(bundle)) out[name] = sha(chunk.type === "chunk" ? chunk.code : chunk.source);
+      for (const name of Object.keys(bundle)) out[name] = sha(readFileSync(join(dir, name)));
       for (const p of files("public")) out[relative("public", p).split("\\").join("/")] = sha(readFileSync(p));
       const listed = Object.keys(out).sort();
       const cache = sha(listed.map((f) => `${out[f]}  ${f}`).join("\n")).slice(0, 16);
@@ -52,12 +55,12 @@ self.addEventListener("fetch", (e) => {
   if (SHELL.includes(url.pathname)) e.respondWith(caches.match(url.pathname).then((r) => r || fetch(e.request)));
 });
 `;
-      this.emitFile({ type: "asset", fileName: "sw.js", source: sw });
+      writeFileSync(join(dir, "sw.js"), sw);
       out["sw.js"] = sha(sw);
       const all = [...listed, "sw.js"].sort();
       const manifest = { version, sha256: sha(all.map((f) => `${out[f]}  ${f}`).join("\n")), files: Object.fromEntries(all.map((f) => [f, out[f]])) };
       const text = JSON.stringify(manifest, null, 2) + "\n";
-      this.emitFile({ type: "asset", fileName: "shell.json", source: text });
+      writeFileSync(join(dir, "shell.json"), text);
       writeFileSync("shell.lock.json", text);
     },
   };

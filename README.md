@@ -86,13 +86,15 @@ Depuis le menu des applications, ou `tekboard` dans un terminal. Un court assist
 
 Un seul code source, deux applications installables côte à côte. **TekBoard** est la version des étudiants : stable, mise à jour par releases signées. **TekBoard Dev** (icône en pointillés) sert à essayer des expériences sans toucher à tes données : ses dossiers, son identifiant et son réseau local sont séparés, et il ne se met jamais à jour. Une expérience passe de Dev à TekBoard seulement quand elle a été testée pour de vrai. Détails et critères : [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
-## Expériences dans TekBoard Dev
+## Phone, TekConnect distant et inscriptions MY
 
-Rien de ceci n'est dans TekBoard : tout est compilé à part, derrière une fonction Cargo, et désactivé par défaut. Suivi des lots : [docs/SUIVI-CONNECTED.md](docs/SUIVI-CONNECTED.md).
+Depuis la 1.6.0, ces fonctions sont dans TekBoard. Elles sont récentes : signale tout souci. Suivi : [docs/SUIVI-CONNECTED.md](docs/SUIVI-CONNECTED.md).
 
-- **Inscriptions et préinscriptions MY** (`my-write`). S'inscrire à une séance ou à un créneau, ou s'en désinscrire, depuis TekBoard ; une préinscription peut t'inscrire quand une place se libère, avec ton accord donné séance par séance. À blanc par défaut, une action à la fois, relue sur le site, avec un journal. État : jamais testé sur le vrai service. Ce n'est pas un usage prévu par l'école : vérifie son règlement avant d'armer l'envoi réel. Documentation : [docs/alpha/MY-WRITE.md](docs/alpha/MY-WRITE.md).
-- **Phone et Mobile Sync** (`cloud`). Une copie chiffrée de ton agenda et de tes projets, lisible sur ton téléphone dans une page web en lecture seule. État : l'espace Phone et la page du téléphone sont faits ; jamais déployés, jamais essayés sur de vrais téléphones. Documentation : [docs/alpha/TEKCONNECT.md](docs/alpha/TEKCONNECT.md).
-- **TekConnect distant** (`cloud`). Un compte sans mot de passe, des amis, la présence et des invitations, sur un serveur TekBoard. État : l'interface est faite ; le serveur et le chiffrement des conversations sont en cours. Documentation : [docs/alpha/TEKCONNECT.md](docs/alpha/TEKCONNECT.md) et [modèle de menaces](docs/alpha/THREAT-MODEL.md).
+- **Phone et Mobile Sync**. Une copie chiffrée de bout en bout de ton agenda et de tes projets, lisible sur ton téléphone dans une page web en lecture seule. Serveur officiel `tekboard.eu`, ton propre serveur, ou rien du tout. Documentation : [docs/alpha/TEKCONNECT.md](docs/alpha/TEKCONNECT.md).
+- **TekConnect distant**. Un compte sans mot de passe, des amis, la présence, des messages chiffrés de bout en bout, TekShare et TekSpace, à travers le serveur. Documentation : [docs/alpha/TEKCONNECT.md](docs/alpha/TEKCONNECT.md) et [modèle de menaces](docs/alpha/THREAT-MODEL.md).
+- **Inscriptions et préinscriptions MY**. S'inscrire à une séance ou à un créneau, ou s'en désinscrire, depuis TekBoard ; une préinscription peut t'inscrire quand une place se libère, avec ton accord donné activité par activité. À blanc par défaut, une action à la fois, relue sur le site, avec un journal. Vérifie le règlement de ton école avant d'armer l'envoi réel. Documentation : [docs/alpha/MY-WRITE.md](docs/alpha/MY-WRITE.md).
+
+TekSpace s'ouvre aussi en ligne, dans une salle relayée par le serveur (il voit qui est dans la salle, pas ce qui s'y dit). TekLive et l'invitation à un projet HUB restent sur le réseau local.
 
 ## Héberger un serveur TekBoard
 
@@ -101,14 +103,14 @@ TekBoard n'a besoin d'aucun serveur. Si tu veux TekConnect et Mobile Sync, tu pe
 - Un script pose quelques questions, génère la configuration, construit et teste le serveur ; `--dry-run` montre ce qu'il ferait sans rien modifier.
 - Il n'installe rien à ta place et ne touche ni au pare-feu ni à SSH.
 - Les sauvegardes sont chiffrées avec une clé que tu gardes toi-même.
-- Le serveur officiel n'est pas encore ouvert.
+- Le serveur officiel est `https://tekboard.eu` ; héberger le tien reste possible.
 - Pas à pas : [server/INSTALL.md](server/INSTALL.md) ; technique et limites : [docs/server/TECHNICAL.md](docs/server/TECHNICAL.md).
 
 ## English
 
 TekBoard is an independent personal project by an Epitech student, not affiliated with or endorsed by Epitech. It is a local-first desktop workspace for Epitech students on Linux (Windows as a preview): repositories and hand-ins with your own statuses, planning with your agenda's ICS subscription, MY Epitech sync (Student and AER accounts), a credits simulator, HUB (ideas, a constellation map, project spaces, a Pitch Studio), whiteboards, TekShare and TekSpace for working with peers on the local network, and Artix, an AI assistant working through controlled tools (Claude Code, OpenRouter, Ollama, or no AI). No account, no telemetry; see the Sécurité section above for what is protected and what is not. Install it with the command above or from the [latest release](https://github.com/ar-oxyo/tekboard-desktop/releases/latest); the interface can be switched to English.
 
-There are two apps from one codebase: TekBoard (for students) and TekBoard Dev, a separate install where experiments live until they are tested (MY Epitech registrations, a phone companion with end-to-end encrypted sync, remote TekConnect). They are not part of the release and do not yet have an official server; you can host your own (see `server/INSTALL.md`). The Sécurité section is honest about limits, notably a compromised server serving a trapped phone page and the metadata a TekConnect server sees. See `docs/WORKFLOW.md`.
+Since 1.6.0 TekBoard includes a phone companion with end-to-end encrypted sync, remote TekConnect (friends, end-to-end encrypted messages, TekShare) through the official server `tekboard.eu` or your own (see `server/INSTALL.md`), and MY Epitech registrations. TekBoard Dev is a separate install where experiments live until they are tested. The Sécurité section is honest about limits, notably a compromised server serving a trapped phone page and the metadata a TekConnect server sees. See `docs/WORKFLOW.md`.
 
 ## Licence
 

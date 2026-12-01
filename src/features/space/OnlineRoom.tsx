@@ -6,14 +6,14 @@ import { listen } from "@tauri-apps/api/event";
 import { Globe, UserPlus } from "lucide-react";
 import { create } from "zustand";
 import { api, asAppError, type CloudFriend } from "../../lib/api";
-import { useFeature, useIsDev } from "../../lib/channel";
+import { useFeature } from "../../lib/channel";
 import { t } from "../../lib/i18n";
 import { useUi } from "../../lib/store";
 import { Menu, MenuItem, MenuLabel } from "../../components/Menu";
-import { Badge, Button, Card, CardTitle } from "../../components/ui";
+import { Button, Card, CardTitle } from "../../components/ui";
 import { joinOnline, openOnline, useSpace } from "./client";
 
-export const ONLINE_NOTE = "Salle en ligne expérimentale : le serveur relaie, il ne lit pas le contenu, il voit qui est dans la salle.";
+export const ONLINE_NOTE = "Salle en ligne : le serveur relaie, il ne lit pas le contenu, il voit qui est dans la salle.";
 
 interface Invite {
   accountId: string;
@@ -52,9 +52,8 @@ export async function inviteFriendOnline(friend: Pick<CloudFriend, "accountId">)
 
 /** In the lobby: open a room, and the invitations received. */
 export function OnlineLobbyCard({ profile }: { profile: { nick: string; avatar: string; status: string } }) {
-  const dev = useIsDev();
   const cloud = useFeature("cloud");
-  const on = dev && cloud;
+  const on = cloud;
   const toast = useUi((s) => s.toast);
   const { list, add, drop } = useRoomInvites();
   const friends = useFriends(on);
@@ -76,7 +75,7 @@ export function OnlineLobbyCard({ profile }: { profile: { nick: string; avatar: 
   return (
     <Card>
       <CardTitle>
-        <Globe className="size-4 text-faint" /> {t("Salle en ligne")} <Badge tone="warn">{t("expérimental")}</Badge>
+        <Globe className="size-4 text-faint" /> {t("Salle en ligne")}
       </CardTitle>
       <div className="space-y-3 p-4">
         <p className="text-sm text-muted">{t(ONLINE_NOTE)}</p>

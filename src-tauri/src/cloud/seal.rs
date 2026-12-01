@@ -521,8 +521,8 @@ impl Envelope {
                 }
             }
             Kind::SpaceInvite { room_id } | Kind::RoomKey { room_id, .. } => {
-                if !crate::channel::DEV {
-                    return invalid("salle hors du canal Dev");
+                if !super::room::ENABLED {
+                    return invalid("salles en ligne désactivées");
                 }
                 if !is_hex32(room_id) {
                     return invalid("salle illisible");
@@ -1416,7 +1416,7 @@ pub(crate) mod tests {
             assert_eq!(got.envelope, env);
         }
         for k in [Kind::SpaceInvite { room_id: hex(&[3; 16]) }, Kind::RoomKey { room_id: hex(&[3; 16]), epoch: 1, key: RoomKey::generate().unwrap().to_wire() }] {
-            assert_eq!(Envelope::new(k, "bob", NOW, 1).validate().is_ok(), crate::channel::DEV);
+            assert_eq!(Envelope::new(k, "bob", NOW, 1).validate().is_ok(), crate::cloud::room::ENABLED);
         }
     }
 

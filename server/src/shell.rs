@@ -103,7 +103,7 @@ impl Shell {
         h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
         h.insert("cross-origin-opener-policy", HeaderValue::from_static("same-origin"));
         h.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
-        h.insert("permissions-policy", HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=(), usb=()"));
+        h.insert("permissions-policy", HeaderValue::from_static("camera=(self), microphone=(), geolocation=(), payment=(), usb=()"));
         res
     }
 }

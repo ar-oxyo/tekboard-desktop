@@ -66,6 +66,14 @@ describe("what Phone shows", () => {
   it("an account is the ready screen, whatever was chosen", () => {
     expect(phoneView({ ...base, status: status({ signedIn: true }), stayLocal: true, choice: "own" })).toBe("ready");
   });
+  it("an account can go back to the choice, and stay local with TekConnect off", () => {
+    const signed = { ...base, status: status({ signedIn: true }) };
+    expect(phoneView({ ...signed, switching: true })).toBe("hosting");
+    expect(phoneView({ ...signed, switching: true, choice: "own" })).toBe("guide");
+    expect(phoneView({ ...signed, switching: true, choice: "own", server: "https://tek.example" })).toBe("account");
+    expect(phoneView({ ...signed, stayLocal: true, disabled: true })).toBe("local");
+    expect(phoneView({ ...signed, stayLocal: false, disabled: true })).toBe("ready");
+  });
 });
 
 describe("pairing steps", () => {

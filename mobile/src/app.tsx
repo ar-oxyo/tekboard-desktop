@@ -14,6 +14,7 @@ import { ApiError, claimPairing, forget, loadCopies, presence, startPairing, typ
 import { Today } from "./today";
 import { Skeleton, type Chrome } from "./ui";
 import { PhoneSheet } from "./sheet";
+import { installHintSeen, isIosBrowser, markInstallHintSeen } from "./scan";
 
 export type Tab = "today" | "agenda" | "tasks" | "connect";
 
@@ -59,7 +60,7 @@ export function App({ demo }: { demo?: Demo }) {
     case "boot":
       return null;
     case "welcome":
-      return <Welcome error={screen.error} />;
+      return <Welcome error={screen.error} onFragment={(fragment) => setScreen({ kind: "pair", fragment })} />;
     case "ended":
       return <EndScreen kind={screen.why} onRestart={() => setScreen({ kind: "welcome" })} />;
     case "pair":
@@ -113,6 +114,7 @@ function Main({ dev: initial, demo, onSignedOut }: { dev?: Device; demo?: Demo; 
   const [jump, setJump] = useState<Jump | undefined>(demo?.day ? { day: demo.day, n: 0 } : undefined);
   const [sheet, setSheet] = useState(demo?.screen === "sheet");
   const now = demo?.now ?? new Date();
+  const [hint, setHint] = useState(() => !demo && isIosBrowser(navigator, (q) => matchMedia(q)) && !installHintSeen());
 
   const refresh = async () => {
     if (!dev || busy) return;
@@ -176,6 +178,14 @@ function Main({ dev: initial, demo, onSignedOut }: { dev?: Device; demo?: Demo; 
   return (
     <>
       <main class={`tab-${current}`}>
+        {hint && (
+          <div class="strip-note" role="note">
+            <span>{t("Installée sur l'écran d'accueil, l'app devra être associée une fois de plus, depuis l'app.")}</span>
+            <button class="strip-close" aria-label={t("Fermer")} onClick={() => (markInstallHintSeen(), setHint(false))}>
+              {t("OK")}
+            </button>
+          </div>
+        )}
         {offline && (
           <div class="strip-note warn" role="status">
             <CloudOff />

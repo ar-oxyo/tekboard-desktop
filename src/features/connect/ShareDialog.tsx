@@ -8,7 +8,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, ArrowLeft, Check, FileText, FileUp, FolderUp, LayoutDashboard, Library, NotebookPen, Paperclip, PenLine, Search, Send, Settings2, ShieldAlert, Sparkles, SquareCode, Wand2 } from "lucide-react";
-import { api, asAppError, type ConnectState, type PeerView, type ShareCheck, type ShareResource } from "../../lib/api";
+import { api, asAppError, type CloudFriend, type ConnectState, type PeerView, type ShareCheck, type ShareResource } from "../../lib/api";
 import { useUi } from "../../lib/store";
 import { formatBytes } from "../../lib/format";
 import { audience, boardChoice, captureChoice, draftChoice, filterChoices, hubFileChoices, KIND_LABEL, libraryChoice, noteResource, offerOutcome, promptChoice, SOURCES, templateChoice, typesOf, type ShareChoice, type ShareSource } from "../../lib/share";
@@ -16,10 +16,18 @@ import { Modal } from "../../components/Modal";
 import { CodeView } from "../../components/DiffView";
 import { Hint } from "../../components/lite";
 import { Button, cn, ErrorNote, Input, Notice, Spinner } from "../../components/ui";
+import { useFeature } from "../../lib/channel";
 import { useConnect } from "./ConnectPage";
+import { FriendAvatar, friendLine } from "./Friends";
+import { CLOUD_KEYS } from "./social";
 import { Avatar } from "./Avatar";
 import { StatusLabel } from "./StatusLabel";
 import { plural, t } from "../../lib/i18n";
+
+/** What the server accepts for a friend at a distance (same as `seal::SHARE_MAX`). */
+const REMOTE_MAX = 25 * 1024 * 1024;
+/** A friend's key in the recipient set (the nearby ones are keyed by their fingerprint). */
+const friendKey = (id: string) => `cloud:${id}`;
 
 export function ShareDialog({ resource: initial, start }: { resource: ShareResource | null; start?: "pick" | "note" | null }) {
   const close = () => useUi.getState().openShare(null);
@@ -34,8 +42,16 @@ export function ShareDialog({ resource: initial, start }: { resource: ShareResou
   const check = useQuery({ queryKey: ["share-check", resource], queryFn: () => api.shareCheck(resource!), enabled: resource !== null, retry: false, staleTime: 0 });
   const c = resource ? check.data : undefined;
   const people = audience(connect.data?.peers ?? []);
-  const chosen = people.online.filter((p) => to.has(p.fp));
-  const reason = !connect.data?.running
+  // Friends of the TekConnect account are reached through the server, whatever the local network does.
+  const cloudFeature = useFeature("cloud");
+  const account = useQuery({ queryKey: ["cloud", "status"], queryFn: api.cloudStatus, retry: false, staleTime: 10_000, enabled: cloudFeature });
+  const signedIn = cloudFeature && account.data?.signedIn === true;
+  const friendsQuery = useQuery({ queryKey: CLOUD_KEYS.friends, queryFn: api.cloudFriends, enabled: signedIn, staleTime: 30_000 });
+  const friends = signedIn ? (friendsQuery.data ?? []) : [];
+  const chosenFriends = friends.filter((f) => !f.keyChanged && to.has(friendKey(f.accountId)));
+  const chosenNearby = people.online.filter((p) => to.has(p.fp));
+  const total = chosenNearby.length + chosenFriends.length;
+  const reason = !connect.data?.running && !signedIn
     ? t("TekBoard Connect est désactivé")
     : !resource
       ? t("Choisis d'abord quoi partager")
@@ -45,22 +61,32 @@ export function ShareDialog({ resource: initial, start }: { resource: ShareResou
           ? t("Ce contenu ne peut pas partir : voir l'aperçu")
           : c && c.blocked.length > 0
             ? t("Envoi bloqué : voir l'aperçu")
-            : chosen.length === 0
+            : total === 0
               ? t("Choisis à qui l'envoyer")
+              : chosenFriends.length > 0 && c && c.bytes > REMOTE_MAX
+                ? t("Trop gros pour un ami à distance (25 Mio au plus)")
               : c?.school && !school
                 ? t("Confirme le respect des règles de l'école")
                 : null;
   const send = async () => {
-    if (!resource || chosen.length === 0) return;
+    if (!resource || total === 0) return;
     setBusy(true);
     const sent: string[] = [];
     const failed: Array<[string, string]> = [];
-    for (const p of chosen) {
+    for (const p of chosenNearby) {
       try {
         await api.shareOffer(p.fp, resource, school);
         sent.push(p.profile.nick);
       } catch (e) {
         failed.push([p.profile.nick, asAppError(e).message]);
+      }
+    }
+    for (const f of chosenFriends) {
+      try {
+        await api.cloudShareSend(f.accountId, resource, school);
+        sent.push(f.displayName);
+      } catch (e) {
+        failed.push([f.displayName, asAppError(e).message]);
       }
     }
     setBusy(false);
@@ -87,12 +113,12 @@ export function ShareDialog({ resource: initial, start }: { resource: ShareResou
       width="w-[880px]"
       footer={
         <>
-          {chosen.length > 0 && <span className="mr-auto text-xs text-muted">{t("Pour {list}", { list: chosen.map((p) => p.profile.nick).join(", ") })}</span>}
+          {total > 0 && <span className="mr-auto text-xs text-muted">{t("Pour {list}", { list: [...chosenNearby.map((p) => p.profile.nick), ...chosenFriends.map((f) => f.displayName)].join(", ") })}</span>}
           <Button variant="ghost" onClick={close}>
             {t("Annuler")}
           </Button>
           <Button variant="primary" icon={<Send className="size-3.5" />} busy={busy} disabled={!!reason} disabledReason={reason} onClick={() => void send()}>
-            {chosen.length > 1 ? t("Proposer à {n} personnes", { n: chosen.length }) : t("Proposer")}
+            {total > 1 ? t("Proposer à {n} personnes", { n: total }) : t("Proposer")}
           </Button>
         </>
       }
@@ -108,7 +134,7 @@ export function ShareDialog({ resource: initial, start }: { resource: ShareResou
               <Picker onPick={setResource} onNote={() => setWriting(true)} onConfig={() => setResource({ kind: "config" })} onComputer={(d) => void fromComputer(d)} />
             )}
           </div>
-          <Recipients state={connect.data} people={people} to={to} toggle={toggle} />
+          <Recipients state={connect.data} people={people} friends={friends} to={to} toggle={toggle} />
         </div>
       </div>
     </Modal>
@@ -305,17 +331,18 @@ function Preview({ check: c, loading, error, school, setSchool, onChange }: { ch
   );
 }
 
-function Recipients({ state, people, to, toggle }: { state: ConnectState | undefined; people: ReturnType<typeof audience>; to: Set<string>; toggle: (fp: string) => void }) {
+function Recipients({ state, people, friends, to, toggle }: { state: ConnectState | undefined; people: ReturnType<typeof audience>; friends: CloudFriend[]; to: Set<string>; toggle: (fp: string) => void }) {
   const close = () => useUi.getState().openShare(null);
   const setPage = useUi((s) => s.setPage);
-  const count = people.online.filter((p) => to.has(p.fp)).length;
+  const count = people.online.filter((p) => to.has(p.fp)).length + friends.filter((f) => !f.keyChanged && to.has(friendKey(f.accountId))).length;
+  const lan = !!state?.running;
   return (
     <section aria-labelledby="share-to" className="flex min-w-0 flex-col gap-2">
       <h3 id="share-to" className="flex items-baseline gap-2 text-sm font-medium text-fg">
         {t("À qui")}
         {count > 0 && <span className="text-xs font-normal text-muted">{plural(count, "{n} choisie", "{n} choisies")}</span>}
       </h3>
-      {!state?.running ? (
+      {!lan && friends.length === 0 ? (
         <p className="text-sm text-muted">
           {t("TekBoard Connect est désactivé.")}{" "}
           <button type="button" className="text-accent hover:underline" onClick={() => { close(); setPage("connect"); }}>
@@ -324,21 +351,29 @@ function Recipients({ state, people, to, toggle }: { state: ConnectState | undef
         </p>
       ) : (
         <div className="flex max-h-[22rem] flex-col gap-3 overflow-y-auto">
-          <Group label={t("En ligne")}>
+          {friends.length > 0 && (
+            <Group label={t("Amis TekConnect")}>
+              {friends.map((f) =>
+                f.keyChanged ? <FriendRow key={f.accountId} f={f} why={t("Sa clé a changé : vérifie son code dans Connect")} /> : <FriendRow key={f.accountId} f={f} selected={to.has(friendKey(f.accountId))} onClick={() => toggle(friendKey(f.accountId))} />,
+              )}
+            </Group>
+          )}
+          {!lan && <p className="px-1 text-xs text-muted">{t("Active TekBoard Connect pour proposer aussi aux personnes du réseau local.")}</p>}
+          {lan && (<Group label={friends.length > 0 ? t("À proximité, appairés en ligne") : t("En ligne")}>
             {people.online.length === 0 ? (
               <p className="px-1 text-sm text-muted">{t("Personne de connecté pour l'instant. Seules les personnes appairées et en ligne peuvent recevoir.")}</p>
             ) : (
               people.online.map((p) => <Person key={p.fp} p={p} selected={to.has(p.fp)} onClick={() => toggle(p.fp)} />)
             )}
-          </Group>
-          {people.nearby.length > 0 && (
+          </Group>)}
+          {lan && people.nearby.length > 0 && (
             <Group label={t("À proximité, pas appairés")}>
               {people.nearby.map((p) => (
                 <Person key={p.fp} p={p} why={t("Appaire-toi d'abord depuis Connect")} />
               ))}
             </Group>
           )}
-          {people.offline.length > 0 && (
+          {lan && people.offline.length > 0 && (
             <Group label={t("Hors ligne")}>
               {people.offline.map((p) => (
                 <Person key={p.fp} p={p} why={t("Hors ligne : l'offre ne peut pas lui parvenir")} />
@@ -351,6 +386,32 @@ function Recipients({ state, people, to, toggle }: { state: ConnectState | undef
   );
 }
 
+/** A friend reached through the server: choosable (even away: the offer waits for them) or shown with why not. */
+function FriendRow({ f, selected, onClick, why }: { f: CloudFriend; selected?: boolean; onClick?: () => void; why?: string }) {
+  const body = (
+    <>
+      <FriendAvatar name={f.displayName} avatar={f.avatar} id={f.accountId} status={f.status} size={28} />
+      <span className="min-w-0 flex-1">
+        <span className={cn("block truncate text-sm", onClick ? "text-fg" : "text-muted")}>{f.displayName}</span>
+        <span className="block text-2xs text-faint">{why ?? friendLine(f)}</span>
+      </span>
+      {selected && <Check className="size-4 shrink-0 text-accent" aria-hidden />}
+    </>
+  );
+  return (
+    <li>
+      {onClick ? (
+        <button type="button" aria-pressed={selected} onClick={onClick} className={cn("flex w-full items-center gap-2.5 rounded-(--btn-radius) border px-2.5 py-1.5 text-left transition-colors", selected ? "border-accent/60 bg-accent-soft/40" : "border-transparent hover:bg-hover")}>
+          {body}
+        </button>
+      ) : (
+        <div className="flex items-center gap-2.5 px-2.5 py-1.5" title={why}>
+          {body}
+        </div>
+      )}
+    </li>
+  );
+}
 function Group({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div role="group" aria-label={label}>
