@@ -1,6 +1,5 @@
-//! Relayed TekSpace rooms (Dev channel only: `channel::DEV` here, `TEKCONNECT_ROOMS=1` on the
-//! server). Nothing in this module runs in a Release build: every entry point starts with
-//! `require_dev`.
+//! Relayed TekSpace rooms (every build with `cloud` since 1.6.0; `TEKCONNECT_ROOMS=1` on the
+//! server). Every entry point starts with `require_dev`, the one switch (`ENABLED`).
 //!
 //! - WebSocket `/v1/rooms/{id}/ws`: `hello{token}`, the server answers `ready`, then frames
 //!   `{to?, d}` go out and `{from, d}` come in (`from` is filled by the server), plus `join` and
@@ -47,9 +46,12 @@ const OFFER_MAX: usize = 64;
 /// A message body, once sealed, must fit a frame.
 const MSG_MAX: usize = ROOM_FRAME_MAX - ROOM_HEADER_LEN - 16;
 
-/// The one door: a build without `channel-dev` opens, joins and invites nothing.
+/// Relayed rooms are on wherever `cloud` is compiled (Release since 1.6.0, and Dev).
+pub const ENABLED: bool = true;
+
+/// The one door: with `ENABLED` off, nothing opens, joins or invites.
 pub fn require_dev() -> Result<()> {
-    if crate::channel::DEV {
+    if ENABLED {
         Ok(())
     } else {
         Err(AppError::new("room_dev_only", "Les salles en ligne n'existent que dans TekBoard Dev."))
@@ -787,7 +789,7 @@ mod tests {
     #[test]
     fn an_old_offer_is_replaced_only_by_a_higher_epoch() {
         let room = "0f".repeat(16);
-        if !crate::channel::DEV {
+        if !ENABLED {
             offer_key(&room, "host", 5, WireKey::from_bytes(&[9; 32]));
             assert!(take_offer(&room, "host").is_none(), "a Release build keeps no room key");
             return;
@@ -955,7 +957,7 @@ mod tests {
 
     #[tokio::test]
     async fn host_and_member_exchange_frames_through_a_relay() {
-        if !crate::channel::DEV {
+        if !ENABLED {
             return;
         }
         let _g = SERIAL.lock().await;
@@ -990,7 +992,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_host_drops_a_replayed_frame_and_one_rewritten_as_another_member() {
-        if !crate::channel::DEV {
+        if !ENABLED {
             return;
         }
         let _g = SERIAL.lock().await;
@@ -1024,7 +1026,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_member_without_the_hosts_key_cannot_speak() {
-        if !crate::channel::DEV {
+        if !ENABLED {
             return;
         }
         let _g = SERIAL.lock().await;
@@ -1048,46 +1050,5 @@ mod tests {
         offer_key(&room, "mallory", epoch + 10, k.to_wire());
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert!(!a.has("linked"), "only the host's key counts");
-    }
-
-    // ─────────── no room in a Release build ───────────
-
-    /// Built without `channel-dev` (a Release or a plain `cloud` build): nothing opens a room.
-    #[cfg(not(feature = "channel-dev"))]
-    #[test]
-    fn a_build_without_channel_dev_cannot_open_a_room() {
-        assert_eq!(require_dev().unwrap_err().code(), "room_dev_only");
-        let tmp = tempfile::tempdir().unwrap();
-        let cloud = crate::cloud::testkit::signed_in_cloud(tmp.path(), "http://127.0.0.1:9");
-        for r in [cloud.room_prepare_open().map(|_| ()), cloud.room_prepare_join(&"ab".repeat(16)).map(|_| ()), cloud.room_invite(&"ab".repeat(16), "bob"), cloud.room_close(&"ab".repeat(16), true)] {
-            assert_eq!(r.unwrap_err().code(), "room_dev_only");
-        }
-        assert_eq!(send(&"ab".repeat(16), None, json!({})).unwrap_err().code(), "room_dev_only");
-        struct Nope;
-        impl RoomHost for Nope {
-            fn session(&self) -> Option<(String, String)> {
-                None
-            }
-            fn renew(&self) -> Result<()> {
-                Ok(())
-            }
-            fn my_fp(&self) -> Option<[u8; 32]> {
-                None
-            }
-            fn friend_fp(&self, _: &str) -> Option<[u8; 32]> {
-                None
-            }
-            fn send_key(&self, _: &str, _: &str, _: u32, _: &RoomKey) -> Result<()> {
-                Ok(())
-            }
-            fn emit(&self, _: &RoomEvent) {}
-            fn random(&self) -> f64 {
-                0.0
-            }
-        }
-        assert_eq!(start(Arc::new(Nope), Spec { room_id: "ab".repeat(16), role: Role::Host }).unwrap_err().code(), "room_dev_only");
-        // And a key received for a room is not kept.
-        offer_key(&"cd".repeat(16), "host", 1, WireKey::from_bytes(&[1; 32]));
-        assert!(take_offer(&"cd".repeat(16), "host").is_none());
     }
 }

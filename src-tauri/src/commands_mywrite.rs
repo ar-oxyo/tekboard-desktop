@@ -67,7 +67,7 @@ pub fn my_write_arm(state: State<'_, AppState>, w: State<'_, WriteState>, armed:
 #[tauri::command(async)]
 pub fn my_write_events(state: State<'_, AppState>, w: State<'_, WriteState>) -> Result<EventList> {
     if !mywrite::enabled(&state.conn()) {
-        return Err(crate::error::AppError::new("my_write_disabled", "Les actions MY Epitech expérimentales sont désactivées."));
+        return Err(crate::error::AppError::new("my_write_disabled", "Les inscriptions depuis TekBoard sont désactivées : active-les dans Planning › Inscriptions."));
     }
     let mut list = mywrite::open_events(&state.conn(), now());
     w.merge_verified(&mut list);

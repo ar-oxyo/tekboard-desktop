@@ -89,10 +89,10 @@ function Intro({ state, busy, onEnable }: { state: ConnectState; busy: boolean; 
         <Network className="mt-1 size-8 text-accent" />
         <div className="space-y-3">
           <h2 className="display text-xl text-fg">TekBoard Connect</h2>
-          <p className="text-sm text-muted">{t("Retrouve les autres utilisateurs de TekBoard sur le même réseau pour partager du code, des tests ou des rapports, coder ensemble dans VS Code ou travailler côte à côte dans TekSpace. Tout est facultatif.")}</p>
+          <p className="text-sm text-muted">{t("Retrouve les autres utilisateurs de TekBoard sur le même réseau, ou à distance avec un compte TekConnect, pour partager du code, des tests ou des rapports, coder ensemble dans VS Code ou travailler côte à côte dans TekSpace. Tout est facultatif.")}</p>
           <ul className="space-y-1.5 text-sm text-muted">
             <li className="flex gap-2">
-              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-ok" /> {t("Rien ne passe par Internet ni par un serveur : les ordinateurs se parlent directement, en chiffré (TLS 1.3, identité par certificat).")}
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-ok" /> {t("Sur le réseau local, rien ne passe par Internet ni par un serveur : les ordinateurs se parlent directement, en chiffré (TLS 1.3, identité par certificat). Avec un compte TekConnect, les messages et les envois passent par le serveur de TekBoard, chiffrés de bout en bout.")}
             </li>
             <li className="flex gap-2">
               <ShieldCheck className="mt-0.5 size-4 shrink-0 text-ok" /> {t("La première connexion se fait à deux : chacun vérifie le même code à 6 chiffres. Tu peux bloquer quelqu'un à tout moment.")}

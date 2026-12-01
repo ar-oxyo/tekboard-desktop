@@ -785,13 +785,13 @@ fn apply(tx: &Connection, me: &MeBase, rec: Received, fx: &mut Effects) -> Resul
         // Relayed rooms (Dev channel only): an invitation is shown, a key goes to the room client,
         // which only takes it from the room's host. Nothing is written to the history.
         Kind::SpaceInvite { room_id } => {
-            if crate::channel::DEV && !rec.mine {
+            if super::room::ENABLED && !rec.mine {
                 fx.invites.push((peer, room_id));
             }
             return Ok(false);
         }
         Kind::RoomKey { room_id, epoch, key } => {
-            if crate::channel::DEV && !rec.mine {
+            if super::room::ENABLED && !rec.mine {
                 super::room::offer_key(&room_id, &peer, epoch, key);
             }
             return Ok(false);

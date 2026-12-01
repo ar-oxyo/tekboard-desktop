@@ -1,5 +1,5 @@
-//! Private alpha, compiled only with the Cargo feature `my-write` (absent from normal builds):
-//! registering to, or leaving, one MY Epitech session on the student's own account.
+//! Compiled with the Cargo feature `my-write` (in the Release since 1.6.0): registering to, or
+//! leaving, one MY Epitech session on the student's own account.
 //!
 //! Study and sources: `docs/alpha/MY-WRITE.md`. The only writes are the ones the site itself
 //! makes when the student clicks: `POST` / `DELETE /events/{id}/registrations`, documented in the
@@ -8,9 +8,9 @@
 //! Every write goes through two steps. `prepare` builds the exact preview (what, where, when,
 //! consequences, the request with the token masked) and a one-time nonce valid 60 s, kept in
 //! memory. `commit` takes that nonce once, after the user confirmed in a dialog. Then a GET
-//! reads the real state back. A dry run is the default: the request is shown, never sent. A real
-//! send needs a switch armed for the current session (lost on restart and when the token
-//! changes). One write every 5 s at most; no batch, nothing automatic; Artix has no tool here.
+//! reads the real state back. A dry run shows the request and sends nothing. The real send is a
+//! switch: armed for one session (`arm`), or kept on across restarts (`REAL_KEY`, set when the
+//! user turns the function on). One write every 5 s at most; no batch; Artix has no tool here.
 //!
 //! The token is a `Token`, which is neither `Serialize` nor printable: it only reaches the
 //! `Authorization` header of the real transport. Every text that leaves this module is redacted.
@@ -23,8 +23,10 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Runtime switch "Expérimental : actions MY", off unless set to `on` in the settings table.
+/// Runtime switch "actions MY", off unless set to `on` in the settings table.
 pub const SETTING_KEY: &str = "my_write_experimental";
+/// The real send kept on across restarts (`on`), else armed per session only.
+pub const REAL_KEY: &str = "my_write_real";
 pub const NONCE_TTL_SECS: i64 = 60;
 pub const MIN_INTERVAL_SECS: i64 = 5;
 pub const USER_AGENT: &str = "TekBoard (personal desktop client, experimental write)";
@@ -363,6 +365,8 @@ struct Inner {
     pending: HashMap<String, Pending>,
     /// Fingerprint of the session the real send was armed for. Memory only.
     armed: Option<[u8; 8]>,
+    /// The real send kept on (`REAL_KEY`): armed for any session.
+    real: bool,
     last_write: Option<i64>,
     /// A write is on its way (by hand or scheduled): never two at once.
     writing: bool,
@@ -391,10 +395,19 @@ impl WriteState {
         g.pending.clear();
         g.drafts.clear();
         g.armed = None;
+        g.real = false;
+    }
+    /// Reads the kept switch (at start, and when the function is turned on).
+    pub fn load(&self, conn: &Connection) {
+        self.lock().real = enabled(conn) && crate::db::get_setting(conn, REAL_KEY).ok().flatten().as_deref() == Some("on");
     }
     pub fn armed_for(&self, token: Option<&Token>) -> bool {
         let g = self.lock();
-        matches!((g.armed, token), (Some(a), Some(t)) if a == t.fingerprint())
+        match (g.armed, token) {
+            (_, None) => false,
+            (Some(a), Some(t)) if a == t.fingerprint() => true,
+            _ => g.real,
+        }
     }
     pub fn last_write(&self) -> Option<i64> {
         self.lock().last_write
@@ -461,17 +474,21 @@ pub fn enabled(conn: &Connection) -> bool {
     crate::db::get_setting(conn, SETTING_KEY).ok().flatten().as_deref() == Some("on")
 }
 
-/// Turning the switch off also disarms the real send and drops every preview.
+/// Turning the function on keeps the real send on (each action still has its preview and its
+/// confirmation); turning it off disarms everything and drops every preview.
 pub fn set_enabled(conn: &Connection, state: &WriteState, on: bool) -> Result<()> {
     crate::db::set_setting(conn, SETTING_KEY, if on { "on" } else { "off" })?;
-    if !on {
+    if on {
+        crate::db::set_setting(conn, REAL_KEY, "on")?;
+        state.load(conn);
+    } else {
         state.reset();
     }
     Ok(())
 }
 
 pub(crate) fn disabled() -> AppError {
-    AppError::new("my_write_disabled", "Les actions MY Epitech expérimentales sont désactivées (Réglages de l'onglet Inscriptions).")
+    AppError::new("my_write_disabled", "Les inscriptions depuis TekBoard sont désactivées : active-les dans Planning › Inscriptions.")
 }
 
 pub(crate) fn not_connected() -> AppError {
@@ -482,17 +499,23 @@ fn unauthorized() -> AppError {
     AppError::new("my_unauthorized", "MY Epitech refuse la session : reconnecte-toi, puis réessaie.")
 }
 
-/// Arms (or disarms) the real send for the session in memory. Never persisted.
+/// The real send on (kept across restarts) or off (dry run, also kept).
 pub fn arm(conn: &Connection, state: &WriteState, token: Option<&Token>, on: bool) -> Result<()> {
     if !on {
-        state.lock().armed = None;
+        crate::db::set_setting(conn, REAL_KEY, "off")?;
+        let mut g = state.lock();
+        g.armed = None;
+        g.real = false;
         return Ok(());
     }
     if !enabled(conn) {
         return Err(disabled());
     }
     let t = token.ok_or_else(not_connected)?;
-    state.lock().armed = Some(t.fingerprint());
+    crate::db::set_setting(conn, REAL_KEY, "on")?;
+    let mut g = state.lock();
+    g.armed = Some(t.fingerprint());
+    g.real = true;
     Ok(())
 }
 
@@ -1102,6 +1125,26 @@ mod tests {
         assert_eq!(commit(&w, &c, "whatever").unwrap_err().code(), "my_write_disabled");
         assert_eq!(arm(&conn.lock().unwrap(), &w, Some(&token), true).unwrap_err().code(), "my_write_disabled");
         assert!(t.calls().is_empty());
+    }
+
+    #[test]
+    fn turning_the_function_on_keeps_the_real_send_on_across_restarts_until_switched_to_dry_run() {
+        let conn = Mutex::new(db::open_in_memory().unwrap());
+        let (w, token) = (WriteState::default(), Token::new(FAKE));
+        set_enabled(&conn.lock().unwrap(), &w, true).unwrap();
+        assert!(w.armed_for(Some(&token)) && !w.armed_for(None), "on, but never without a MY session");
+        let restarted = WriteState::default();
+        restarted.load(&conn.lock().unwrap());
+        assert!(restarted.armed_for(Some(&token)), "kept after a restart");
+        arm(&conn.lock().unwrap(), &restarted, Some(&token), false).unwrap();
+        assert!(!restarted.armed_for(Some(&token)));
+        let again = WriteState::default();
+        again.load(&conn.lock().unwrap());
+        assert!(!again.armed_for(Some(&token)), "the dry run is kept too");
+        set_enabled(&conn.lock().unwrap(), &again, false).unwrap();
+        arm(&conn.lock().unwrap(), &again, Some(&token), true).unwrap_err();
+        again.load(&conn.lock().unwrap());
+        assert!(!again.armed_for(Some(&token)), "off: nothing is armed");
     }
 
     #[test]

@@ -474,6 +474,9 @@ pub fn cloud_send(state: State<'_, AppState>, account_id: String, text: String) 
 
 #[tauri::command(async)]
 pub fn cloud_nudge(state: State<'_, AppState>, account_id: String, kind: String) -> Result<()> {
+    // The sealed message is the unit variant `Kind::Nudge` ("kind":"nudge"): the format carries no
+    // kind, and a new field or variant would be rejected by clients already installed
+    // (`deny_unknown_fields`). So every friend nudge is a wave, whatever the UI asks for.
     let _ = kind;
     cloud(&state).nudge(&account_id)
 }

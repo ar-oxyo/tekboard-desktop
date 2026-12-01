@@ -1,9 +1,9 @@
 // Planning › Activités disponibles: the sessions MY Epitech lists for the student's modules over
 // the next three weeks, as a list by day (not a grid), with seats, state and room. Reading works in
-// every build. Registering, leaving, slots and pre-registrations are the private alpha `my-write`
-// (TekBoard Dev): each goes through a preview and a confirmation (features/myepitech/WriteDialog).
+// every build. Registering, leaving, slots and pre-registrations come with `my-write` (the Release
+// since 1.6.0): each goes through a preview and a confirmation (features/myepitech/WriteDialog).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarSearch, ChevronDown, FlaskConical, RefreshCw, TriangleAlert } from "lucide-react";
+import { CalendarCheck, CalendarSearch, ChevronDown, RefreshCw, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useLite } from "../../components/lite";
 import { Select } from "../../components/Select";
@@ -170,14 +170,14 @@ function SessionList({ access, onPrereg }: { access: Access; onPrereg: () => voi
       {access.compiled && access.status && !access.enabled && (
         <Notice
           tone="info"
-          icon={<FlaskConical className="size-4" />}
+          icon={<CalendarCheck className="size-4" />}
           action={
             <Button size="sm" busy={enable.isPending} onClick={() => enable.mutate(true)}>
               {t("Activer")}
             </Button>
           }
         >
-          {t("Expérimental : s'inscrire, se désinscrire et préinscrire depuis TekBoard. Chaque action passe par un aperçu et ta confirmation.")}
+          {t("S'inscrire, se désinscrire, prendre un créneau et préinscrire depuis TekBoard. Chaque action passe par un aperçu et ta confirmation ; une session MY expirée bloque tout envoi.")}
         </Notice>
       )}
 
@@ -211,13 +211,13 @@ function SessionList({ access, onPrereg }: { access: Access; onPrereg: () => voi
         <span className="ml-auto flex items-center gap-2 text-xs text-faint">
           {writes &&
             (access.armed ? (
-              <button type="button" className="hover:text-fg" title={t("Désarmer : chaque action redevient à blanc")} onClick={() => arm.mutate(false)}>
+              <button type="button" className="hover:text-fg" title={t("Passer à blanc : les actions montrent la requête sans l'envoyer")} onClick={() => arm.mutate(false)}>
                 <Dot tone="warn" ink>
-                  {t("Envoi réel armé")}
+                  {t("Envoi réel")}
                 </Dot>
               </button>
             ) : (
-              <button type="button" className="hover:text-fg" title={t("Armer l'envoi réel pour cette session. Il se désarme quand tu quittes TekBoard.")} onClick={() => arm.mutate(true)}>
+              <button type="button" className="hover:text-fg" title={t("Rétablir l'envoi réel : chaque action reste confirmée une par une")} onClick={() => arm.mutate(true)}>
                 <Dot>{t("À blanc")}</Dot>
               </button>
             ))}
