@@ -2637,6 +2637,8 @@ export const api = {
   cloudPairConfirm: (pairId: string, deviceName: string) => invoke<CloudKnownDevice>("cloud_pair_confirm", { pairId, deviceName }),
   cloudPairCancel: (pairId: string) => invoke<void>("cloud_pair_cancel", { pairId }),
   cloudDevices: () => invoke<CloudDevice[]>("cloud_devices"),
+  /** The phones' inactivity limit in days (30, 90 or 180); sets it when `days` is given. */
+  cloudPhoneIdle: (days?: PhoneIdleDays) => invoke<PhoneIdleDays>("cloud_phone_idle", { days: days ?? null }),
   cloudPresence: () => invoke<CloudLive>("cloud_presence"),
   cloudShellCheck: () => invoke<CloudShellCheck>("cloud_shell_check"),
   cloudRevoke: (deviceId: string) => invoke<CloudRevokeReport>("cloud_revoke", { deviceId }),
@@ -2742,7 +2744,13 @@ export interface CloudDevice {
   lastSeenAt: number | null;
   current: boolean;
   presenceRead: boolean;
+  /** A phone whose session renews itself (bound to its key on the phone). */
+  persistent?: boolean;
+  /** When that session ends if the phone is not opened before (seconds). */
+  sessionUntil?: number | null;
 }
+
+export type PhoneIdleDays = 30 | 90 | 180;
 
 export interface CloudSyncReport {
   sent: string[];

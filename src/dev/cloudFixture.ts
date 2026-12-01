@@ -11,7 +11,7 @@
 //   ?social=demo         a message, a request and a share notification arrive after a moment
 //   ?open=pair           the pairing dialog, at the 6-digit code step (with ?step=qr: the QR code)
 import { emit } from "@tauri-apps/api/event";
-import type { ChatMessage, CloudActivity, CloudCategory, CloudDevice, CloudFriend, CloudInviteCard, CloudInviteView, CloudLive, CloudNotification, CloudProfile, CloudRequests, CloudServer, CloudServerCheck, CloudStatus } from "../lib/api";
+import type { ChatMessage, CloudActivity, CloudCategory, CloudDevice, CloudFriend, CloudInviteCard, CloudInviteView, CloudLive, CloudNotification, CloudProfile, CloudRequests, CloudServer, CloudServerCheck, CloudStatus, PhoneIdleDays } from "../lib/api";
 
 const now = () => Math.floor(Date.now() / 1000);
 const SERVER = "https://cloud.example.org";
@@ -20,6 +20,7 @@ const FP = "mfrggzdfmztwq2lknnwg23tpob";
 
 let state: CloudStatus | null = null;
 let devices: CloudDevice[] = [];
+let phoneIdle: PhoneIdleDays = 90;
 let invites: CloudInviteCard[] = [];
 
 function category(id: CloudCategory["id"], on: boolean, ago: number, version: number, masked = 0): CloudCategory {
@@ -32,9 +33,9 @@ function seed(p: URLSearchParams): CloudStatus {
   devices = on
     ? [
         { id: "d1", kind: "desktop", name: "TekBoard · poste-maison", createdAt: now() - 40 * 86_400, lastSeenAt: now() - 30, current: true, presenceRead: true },
-        { id: "d2", kind: "mobile", name: "Téléphone de Lou", createdAt: now() - 12 * 86_400, lastSeenAt: now() - 2 * 3600, current: false, presenceRead: false },
+        { id: "d2", kind: "mobile", name: "Téléphone de Lou", createdAt: now() - 12 * 86_400, lastSeenAt: now() - 2 * 3600, current: false, presenceRead: false, persistent: true, sessionUntil: now() - 2 * 3600 + phoneIdle * 86_400 },
         { id: "d3", kind: "desktop", name: "Portable", createdAt: now() - 3 * 86_400, lastSeenAt: now() - 26 * 3600, current: false, presenceRead: false },
-        { id: "d5", kind: "mobile", name: "Pixel de Lou", createdAt: now() - 5 * 86_400, lastSeenAt: now() - 4 * 86_400, current: false, presenceRead: true },
+        { id: "d5", kind: "mobile", name: "Pixel de Lou", createdAt: now() - 5 * 86_400, lastSeenAt: now() - 4 * 86_400, current: false, presenceRead: true, persistent: true, sessionUntil: now() - 4 * 86_400 + phoneIdle * 86_400 },
       ]
     : [];
   invites = on ? [card("Révisions Corewar", now() + 5 * 86_400)] : [];
@@ -83,6 +84,14 @@ export const cloudFixtures: Record<string, (a: A, p: URLSearchParams) => unknown
   ...socialFixtures(),
   cloud_status: (_a, p) => get(p),
   cloud_devices: (_a, p) => (get(p), devices),
+  cloud_phone_idle: (a) => {
+    const d = a.days as PhoneIdleDays | null | undefined;
+    if (d) {
+      phoneIdle = d;
+      devices = devices.map((x) => (x.persistent && x.lastSeenAt ? { ...x, sessionUntil: x.lastSeenAt + d * 86_400 } : x));
+    }
+    return phoneIdle;
+  },
   cloud_shell_check: (_a, p) =>
     p.get("shell") === "bad"
       ? { published: true, matches: false, servedVersion: "0.1.0-alpha.1", servedSha256: "0".repeat(64), differing: ["assets/index.js"] }
@@ -119,7 +128,7 @@ export const cloudFixtures: Record<string, (a: A, p: URLSearchParams) => unknown
   cloud_pair_confirm: (a, p) => {
     const s = get(p);
     const d = { id: `d${devices.length + 10}`, name: String(a.deviceName), kind: "mobile" as const, pairedAt: now() };
-    devices = [...devices, { id: d.id, kind: d.kind, name: d.name, createdAt: d.pairedAt, lastSeenAt: now(), current: false, presenceRead: false }];
+    devices = [...devices, { id: d.id, kind: d.kind, name: d.name, createdAt: d.pairedAt, lastSeenAt: now(), current: false, presenceRead: false, persistent: d.kind === "mobile", sessionUntil: d.kind === "mobile" ? now() + phoneIdle * 86_400 : null }];
     s.devices = [...s.devices, d];
     return d;
   },

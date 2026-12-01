@@ -57,6 +57,19 @@ struct MeRes {
     fingerprint: String,
 }
 
+#[derive(Deserialize)]
+struct IdleRes {
+    #[serde(default = "default_idle")]
+    phone_idle_days: u32,
+}
+
+fn default_idle() -> u32 {
+    90
+}
+
+/// Inactivity limits a phone's session may have, in days.
+pub const PHONE_IDLE_CHOICES: [u32; 3] = [30, 90, 180];
+
 #[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct DeviceRes {
@@ -68,6 +81,12 @@ pub struct DeviceRes {
     pub current: bool,
     #[serde(default)]
     pub presence_read: bool,
+    /// A phone with a persistent session (bound to its key, refresh family alive).
+    #[serde(default)]
+    pub persistent: bool,
+    /// When that session ends if the phone is not opened before.
+    #[serde(default)]
+    pub session_until: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -1020,6 +1039,18 @@ impl Cloud {
     }
 
     // ───────── devices ─────────
+
+    /// The phones' inactivity limit on the server; with `days`, sets it first. It applies at
+    /// once to every phone of the account.
+    pub fn phone_idle(&self, days: Option<u32>) -> Result<u32> {
+        if let Some(d) = days {
+            if !PHONE_IDLE_CHOICES.contains(&d) {
+                return Err(AppError::new("invalid_idle_days", "Durée possible : 30, 90 ou 180 jours."));
+            }
+            self.with_session(|c| c.ok("PATCH", "/v1/me", Body::Json(json!({ "phone_idle_days": d }))).map(|_| ()))?;
+        }
+        Ok(self.with_session(|c| c.get_json::<IdleRes>("/v1/me"))?.phone_idle_days)
+    }
 
     pub fn devices(&self) -> Result<Vec<DeviceRes>> {
         self.with_session(|c| c.get_json("/v1/devices"))

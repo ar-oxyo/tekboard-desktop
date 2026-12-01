@@ -182,6 +182,19 @@ pub fn cloud_delete_account(state: State<'_, AppState>) -> Result<()> {
     cloud(&state).delete_account()
 }
 
+/// Tests a server address before creating an account: reachable, TekConnect, its version,
+/// the phone's page. No account, nothing written.
+#[tauri::command(async)]
+pub fn cloud_server_check(state: State<'_, AppState>, server: String) -> Result<crate::cloud::client::ServerCheck> {
+    crate::cloud::client::check_server(&server, crate::cloud::guard::Guard::of(&state))
+}
+
+/// The phones' inactivity limit (30, 90 or 180 days): read it, or set it with `days`.
+#[tauri::command(async)]
+pub fn cloud_phone_idle(state: State<'_, AppState>, days: Option<u32>) -> Result<u32> {
+    cloud(&state).phone_idle(days)
+}
+
 /// Compares the phone's page served by the server with the one of this build.
 #[tauri::command(async)]
 pub fn cloud_shell_check(state: State<'_, AppState>) -> Result<service::ShellCheck> {

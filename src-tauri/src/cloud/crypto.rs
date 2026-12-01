@@ -26,6 +26,21 @@ pub fn random<const N: usize>() -> Result<[u8; N]> {
     Ok(b)
 }
 
+/// The message a phone signs to renew its session (`server/src/crypto.rs`,
+/// `mobile/src/crypto.ts`): `"TekConnect refresh v1\0" ‖ origin ‖ 0x00 ‖ SHA-256(refresh
+/// token) ‖ ts (u64 big-endian) ‖ nonce (16)`. Tests only: the desktop never renews a
+/// phone's session, it checks the format against the phone (vectors) and the server (e2e).
+#[cfg(test)]
+pub fn refresh_message(origin: &str, refresh_token: &str, ts: u64, nonce: &[u8; 16]) -> Vec<u8> {
+    let mut m = b"TekConnect refresh v1\0".to_vec();
+    m.extend_from_slice(origin.as_bytes());
+    m.push(0);
+    m.extend_from_slice(&sha256(refresh_token.as_bytes()));
+    m.extend_from_slice(&ts.to_be_bytes());
+    m.extend_from_slice(nonce);
+    m
+}
+
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     Sha256::digest(data).into()
 }

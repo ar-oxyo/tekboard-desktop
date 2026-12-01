@@ -4,6 +4,7 @@
 //! server on this computer (local tests), and the token travels only in `Authorization`.
 
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::Value;
 
 use super::guard::Guard;
@@ -78,12 +79,18 @@ pub struct Client {
 
 impl Client {
     pub fn new(origin: &str, guard: Guard) -> Result<Self> {
+        Self::with_timeout(origin, guard, TIMEOUT_SECS)
+    }
+
+    /// The same client with another overall delay per request.
+    pub fn with_timeout(origin: &str, guard: Guard, secs: u64) -> Result<Self> {
         let origin = normalize_origin(origin)?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .https_only(origin.starts_with("https://"))
             .max_redirects(0)
-            .timeout_global(Some(std::time::Duration::from_secs(TIMEOUT_SECS)))
+            .max_redirects_will_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(secs)))
             .user_agent("TekBoard")
             .build()
             .into();
@@ -128,6 +135,12 @@ impl Client {
     }
 
     pub fn send(&self, method: &str, path: &str, body: Body) -> Result<Answer> {
+        self.exchange(method, path, body)?.map_err(network_error)
+    }
+
+    /// `send`, keeping the network failure as is (the connection test names its kind).
+    /// The guard runs first all the same.
+    fn exchange(&self, method: &str, path: &str, body: Body) -> Result<std::result::Result<Answer, ureq::Error>> {
         let bytes = self.outgoing(path, &body)?;
         let mut req = ureq::http::Request::builder().method(method).uri(format!("{}{}", self.origin, path));
         match &body {
@@ -141,11 +154,13 @@ impl Client {
             req = req.header("Authorization", format!("Bearer {}", t.as_str()));
         }
         let req = req.body(bytes).map_err(|_| AppError::new("cloud_bad_path", "Requête invalide."))?;
-        let mut resp = self.agent.run(req).map_err(network_error)?;
+        let mut resp = match self.agent.run(req) {
+            Ok(r) => r,
+            Err(e) => return Ok(Err(e)),
+        };
         let status = resp.status().as_u16();
         let version = resp.headers().get("x-sync-version").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
-        let bytes = resp.body_mut().with_config().limit(MAX_ANSWER).read_to_vec().map_err(network_error)?;
-        Ok(Answer { status, version, bytes })
+        Ok(resp.body_mut().with_config().limit(MAX_ANSWER).read_to_vec().map(|bytes| Answer { status, version, bytes }))
     }
 
     /// `send`, then an error for anything but 2xx.
@@ -165,6 +180,77 @@ impl Client {
     pub fn post_json<T: DeserializeOwned>(&self, path: &str, body: Value) -> Result<T> {
         self.ok("POST", path, Body::Json(body))?.json()
     }
+}
+
+/// The result of testing a server address, before any account (`cloud_server_check`).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerCheck {
+    /// `ok`, `dns`, `refused`, `timeout`, `tls`, `not_tekconnect` or `http`.
+    pub kind: &'static str,
+    pub http_status: Option<u16>,
+    pub version: Option<String>,
+    /// The server publishes the phone's page (`/m/shell.json`).
+    pub mobile_page: bool,
+    pub latency_ms: Option<u64>,
+}
+
+/// Delay of each request of the connection test.
+pub const CHECK_TIMEOUT_SECS: u64 = 5;
+
+fn failure_kind(e: &ureq::Error, https: bool) -> &'static str {
+    match e {
+        ureq::Error::HostNotFound => "dns",
+        ureq::Error::Timeout(_) => "timeout",
+        ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => "timeout",
+        // rustls reports a failed handshake or a refused certificate as invalid data.
+        ureq::Error::Io(io) if https && io.kind() == std::io::ErrorKind::InvalidData => "tls",
+        ureq::Error::Tls(_) | ureq::Error::TlsRequired | ureq::Error::Rustls(_) | ureq::Error::RequireHttpsOnly(_) => "tls",
+        ureq::Error::ConnectionFailed | ureq::Error::Io(_) => "refused",
+        // A redirect is never followed (the address must be the server itself).
+        ureq::Error::TooManyRedirects | ureq::Error::RedirectFailed => "http",
+        _ => "http",
+    }
+}
+
+/// Tests an address without an account and without writing anything: `GET /v1/version`
+/// (is it TekConnect, which version, how fast), then `GET /m/shell.json` (the phone's
+/// page). Same client as the rest: guard, `https` except on this computer, no redirect,
+/// 5 seconds per request.
+pub fn check_server(server: &str, guard: Guard) -> Result<ServerCheck> {
+    check_server_with(server, guard, CHECK_TIMEOUT_SECS)
+}
+
+pub fn check_server_with(server: &str, guard: Guard, timeout_secs: u64) -> Result<ServerCheck> {
+    let c = Client::with_timeout(server, guard, timeout_secs)?;
+    let fail = |kind, status| ServerCheck { kind, http_status: status, version: None, mobile_page: false, latency_ms: None };
+    let start = std::time::Instant::now();
+    let a = match c.exchange("GET", "/v1/version", Body::None)? {
+        Ok(a) => a,
+        Err(e) => return Ok(fail(failure_kind(&e, c.origin.starts_with("https://")), None)),
+    };
+    let latency = start.elapsed().as_millis() as u64;
+    match a.status {
+        200 => {}
+        404 => return Ok(fail("not_tekconnect", Some(404))),
+        s => return Ok(fail("http", Some(s))),
+    }
+    let v: Option<Value> = serde_json::from_slice(&a.bytes).ok();
+    let is_tek = v.as_ref().is_some_and(|v| v["service"] == "tekconnect");
+    if !is_tek {
+        return Ok(fail("not_tekconnect", Some(200)));
+    }
+    // Shown to the user: a short printable version or nothing.
+    let version = v
+        .as_ref()
+        .and_then(|v| v["version"].as_str())
+        .filter(|s| !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
+        .map(str::to_string);
+    let mobile_page = match c.exchange("GET", "/m/shell.json", Body::None)? {
+        Ok(a) if a.status == 200 => serde_json::from_slice::<Value>(&a.bytes).ok().is_some_and(|v| v["files"].is_object() || v["files"].is_array()),
+        _ => false,
+    };
+    Ok(ServerCheck { kind: "ok", http_status: None, version, mobile_page, latency_ms: Some(latency) })
 }
 
 /// Network failures in plain words, never with the URL (it could carry an id).
@@ -262,6 +348,99 @@ mod tests {
         let c = client();
         let s = Sealed { category: "agenda", version: 1, bytes: format!("TKS1{MY}").into_bytes() };
         assert_eq!(c.send("PUT", "/v1/sync/agenda", Body::Sealed(&s)).unwrap_err().code(), "cloud_blocked");
+    }
+
+    // ---- connection test, against canned answers on 127.0.0.1 ----
+
+    fn answer(status: u16, headers: &str, body: &str) -> String {
+        format!("HTTP/1.1 {status} X\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+    }
+
+    /// A local server that answers each connection with the next canned answer; returns its
+    /// origin and the paths it was asked.
+    fn serve(answers: Vec<String>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", l.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for a in answers {
+                let Ok((mut s, _)) = l.accept() else { return };
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string();
+                log.lock().unwrap().push(line);
+                let _ = s.write_all(a.as_bytes());
+            }
+        });
+        (origin, seen)
+    }
+
+    const VERSION: &str = r#"{"service":"tekconnect","version":"0.1.0-alpha.1","api":1}"#;
+    const JSON: &str = "Content-Type: application/json\r\n";
+
+    #[test]
+    fn the_check_recognises_a_tekconnect_server_and_its_phone_page() {
+        let shell = r#"{"version":"0.1","sha256":"ab","files":{"index.html":"cd"}}"#;
+        let (origin, seen) = serve(vec![answer(200, JSON, VERSION), answer(200, JSON, shell)]);
+        let c = check_server(&origin, client().guard().clone()).unwrap();
+        assert_eq!((c.kind, c.version.as_deref(), c.mobile_page, c.http_status), ("ok", Some("0.1.0-alpha.1"), true, None));
+        assert!(c.latency_ms.is_some());
+        assert_eq!(*seen.lock().unwrap(), vec!["GET /v1/version HTTP/1.1", "GET /m/shell.json HTTP/1.1"], "two reads, nothing else");
+        let json = serde_json::to_value(&c).unwrap();
+        assert_eq!(json["mobilePage"], true, "camelCase for the window");
+        assert!(json.get("httpStatus").is_some() && json.get("latencyMs").is_some());
+
+        // Without the phone's page.
+        let (origin, _) = serve(vec![answer(200, JSON, VERSION), answer(404, JSON, r#"{"error":"not_found"}"#)]);
+        let c = check_server(&origin, client().guard().clone()).unwrap();
+        assert_eq!((c.kind, c.mobile_page), ("ok", false));
+        // A version that is not a plain version is not shown.
+        let (origin, _) = serve(vec![answer(200, JSON, r#"{"service":"tekconnect","version":"<b>x</b>"}"#), answer(404, "", "")]);
+        assert_eq!(check_server(&origin, client().guard().clone()).unwrap().version, None);
+    }
+
+    #[test]
+    fn the_check_names_what_answers_instead() {
+        let cases = [
+            (answer(404, "", "Not Found"), "not_tekconnect", Some(404)),
+            (answer(200, "Content-Type: text/html\r\n", "<html>nginx</html>"), "not_tekconnect", Some(200)),
+            (answer(200, JSON, r#"{"service":"other"}"#), "not_tekconnect", Some(200)),
+            (answer(502, "", "Bad Gateway"), "http", Some(502)),
+            // A redirect is never followed: only this answer is ever asked for.
+            (answer(301, "Location: https://elsewhere.example/v1/version\r\n", ""), "http", Some(301)),
+        ];
+        for (a, kind, status) in cases {
+            let (origin, seen) = serve(vec![a]);
+            let c = check_server(&origin, client().guard().clone()).unwrap();
+            assert_eq!((c.kind, c.http_status, c.mobile_page), (kind, status, false), "{kind} {status:?}");
+            assert_eq!(seen.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn the_check_names_network_failures() {
+        // Nothing listens: refused.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert_eq!(check_server(&format!("http://127.0.0.1:{port}"), client().guard().clone()).unwrap().kind, "refused");
+        // Accepts and never answers: timeout.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", l.local_addr().unwrap());
+        let hold = std::thread::spawn(move || {
+            let s = l.accept();
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            drop(s);
+        });
+        assert_eq!(check_server_with(&origin, client().guard().clone(), 1).unwrap().kind, "timeout");
+        hold.join().unwrap();
+        // https towards a plain HTTP server: the TLS handshake fails.
+        let (origin, _) = serve(vec![answer(200, JSON, VERSION)]);
+        let tls = origin.replace("http://", "https://");
+        assert_eq!(check_server_with(&tls, client().guard().clone(), 2).unwrap().kind, "tls");
+        // http elsewhere than on this computer is refused before any request.
+        assert_eq!(check_server("http://tek.example.org", client().guard().clone()).unwrap_err().code(), "https_required");
+        assert_eq!(failure_kind(&ureq::Error::HostNotFound, true), "dns");
     }
 
     #[test]

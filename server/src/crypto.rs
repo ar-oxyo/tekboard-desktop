@@ -186,6 +186,22 @@ mod tests {
         assert!(parse_proof_key(&raw.as_bytes()[..64]).is_none());
     }
 
+    /// The phone's format, from the vectors the desktop writes for the PWA
+    /// (`mobile/src/vectors.json`): same message, and its signature verifies here.
+    #[test]
+    fn refresh_proof_matches_the_phone_vectors() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mobile/src/vectors.json");
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let r = &v["refresh"];
+        let token = r["token"].as_str().unwrap();
+        let nonce: [u8; 16] = unb64(r["nonce"].as_str().unwrap()).unwrap().try_into().unwrap();
+        let msg = refresh_message(r["origin"].as_str().unwrap(), &sha256(token.as_bytes()), r["ts"].as_u64().unwrap(), &nonce);
+        assert_eq!(b64(&msg), r["message"].as_str().unwrap());
+        let key = parse_proof_key(&unb64(r["proofPub"].as_str().unwrap()).unwrap()).unwrap();
+        assert!(verify_proof(&key, &msg, &unb64(r["signature"].as_str().unwrap()).unwrap()));
+        assert!(is_refresh_token(token));
+    }
+
     #[test]
     fn tokens_are_random_and_hashed() {
         let (a, ha) = new_token();

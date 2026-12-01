@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react";
 import { CopyButton } from "../../components/CopyButton";
 import { Button, cn, Code, Field, Input, Notice } from "../../components/ui";
 import { api, asAppError } from "../../lib/api";
-import { isMissingCommand, serverProblem } from "../../lib/cloud";
+import { serverProblem } from "../../lib/cloud";
 import { t } from "../../lib/i18n";
 import { checkAllowsContinue, diagnose, INSTALL_COMMAND, INSTALL_DOC, PREREQUISITES, SERVER_DOCS_URL } from "../../lib/phone";
 
@@ -28,10 +28,9 @@ export function SelfHostGuide({ initial, onBack, onContinue }: { initial: string
   const [address, setAddress] = useState(initial || "https://");
   const problem = serverProblem(address);
   const check = useMutation({ mutationFn: () => api.cloudServerCheck(address.trim().replace(/\/+$/, "")) });
-  const unsupported = !!check.error && isMissingCommand(check.error);
   const result = check.data;
   const verdict = result ? diagnose(result) : null;
-  const canGo = checkAllowsContinue(result) || unsupported;
+  const canGo = checkAllowsContinue(result);
   const edit = (v: string) => {
     setAddress(v);
     check.reset();
@@ -98,7 +97,7 @@ export function SelfHostGuide({ initial, onBack, onContinue }: { initial: string
         </Step>
 
         <Step n={4} title={t("Vérifie le résultat")}>
-          {!result && !unsupported && !check.error && <p className="text-sm text-faint">{t("Le test dira si le serveur répond, et ce qu'il faut corriger sinon.")}</p>}
+          {!result && !check.error && <p className="text-sm text-faint">{t("Le test dira si le serveur répond, et ce qu'il faut corriger sinon.")}</p>}
           {verdict && (
             <Notice tone={verdict.tone} icon={verdict.tone === "ok" ? <Check /> : verdict.tone === "warn" ? <TriangleAlert /> : <CircleAlert />}>
               <strong className="block">{verdict.title}</strong>
@@ -106,8 +105,7 @@ export function SelfHostGuide({ initial, onBack, onContinue }: { initial: string
               {result && verdict.tone === "ok" && <span className={cn("block text-xs text-faint")}>{result.version ? t("Version {v}, {ms} ms", { v: result.version, ms: result.latencyMs ?? "?" }) : null}</span>}
             </Notice>
           )}
-          {unsupported && <Notice tone="info">{t("Cette version ne sait pas encore tester un serveur. Continue : l'erreur éventuelle s'affichera à la création du compte.")}</Notice>}
-          {check.error && !unsupported && <Notice tone="danger">{asAppError(check.error).message}</Notice>}
+          {check.error && <Notice tone="danger">{asAppError(check.error).message}</Notice>}
           <div className="pt-1">
             <Button variant={canGo ? "primary" : "secondary"} disabled={!canGo} disabledReason={t("Teste d'abord la connexion.")} onClick={() => onContinue(address.trim().replace(/\/+$/, ""))}>
               {t("Continuer")}

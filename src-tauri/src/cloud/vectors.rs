@@ -82,6 +82,14 @@ pub fn vectors() -> Value {
     let wrap2 = crypto::wrap_for_device_with(&phone2.public().try_into().unwrap(), &phone2_dev, 4, &k2, &b, &scalar(7), [4; 12]).unwrap();
     let wrap2_rogue = crypto::wrap_for_device_with(&phone2.public().try_into().unwrap(), &phone2_dev, 5, &k2, &rogue, &scalar(8), [5; 12]).unwrap();
 
+    // A refresh of a persistent session: what the phone signs with its proof key
+    // (ECDSA P-256, deterministic here, random in WebCrypto: both verify the same way).
+    let proof = p256::ecdsa::SigningKey::from_slice(&[0x2b; 32]).unwrap();
+    let proof_pub = proof.verifying_key().to_encoded_point(false);
+    let refresh_token = format!("tkr_{}", "A".repeat(43));
+    let refresh_msg = crypto::refresh_message("https://tekconnect.example", &refresh_token, 1_790_000_000, &[0x33; 16]);
+    let refresh_sig: p256::ecdsa::Signature = p256::ecdsa::signature::Signer::sign(&proof, &refresh_msg);
+
     let mut signers: Vec<String> = view.signers.iter().map(|k| b64(k)).collect();
     signers.sort();
     let trusted: Vec<String> = view.devices.iter().filter(|(_, d)| d.active).map(|(id, _)| id.clone()).collect();
@@ -119,6 +127,15 @@ pub fn vectors() -> Value {
             "epoch": 4,
             "k": b64(k2.bytes()),
             "rogue": b64(&wrap2_rogue),
+        },
+        "refresh": {
+            "origin": "https://tekconnect.example",
+            "token": refresh_token,
+            "ts": 1_790_000_000u64,
+            "nonce": b64(&[0x33; 16]),
+            "message": b64(&refresh_msg),
+            "proofPub": b64(proof_pub.as_bytes()),
+            "signature": b64(&refresh_sig.to_bytes()),
         },
     })
 }

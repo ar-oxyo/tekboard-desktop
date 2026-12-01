@@ -4252,7 +4252,6 @@ export const en: Record<string, string> = {
   "Vérifie le résultat": "Check the result",
   "Le test dira si le serveur répond, et ce qu'il faut corriger sinon.": "The test says whether the server answers, and what to fix if not.",
   "Version {v}, {ms} ms": "Version {v}, {ms} ms",
-  "Cette version ne sait pas encore tester un serveur. Continue : l'erreur éventuelle s'affichera à la création du compte.": "This version cannot test a server yet. Go on: any error will show when the account is created.",
   "Teste d'abord la connexion.": "Test the connection first.",
   "Ce que tu partages": "What you share",
   "Un serveur (VPS)": "A server (VPS)",
@@ -4637,4 +4636,8 @@ export const en: Record<string, string> = {
   "L'envoi réel n'est pas armé pour cette session : tant qu'il ne l'est pas, TekBoard te prévient seulement.": "The real send is not armed for this session: until it is, TekBoard only notifies you.",
   "Rien n'a été enregistré": "Nothing was saved",
   "Séance à créneaux : choisis ton créneau dans Planning, Activités disponibles.": "Session with slots: pick your slot in Planning, Available activities.",
+  "connecté jusqu'au {date}": "connected until {date}",
+  "Un téléphone reste connecté tant qu'il s'ouvre au moins une fois dans ce délai. Au-delà, il faut l'associer de nouveau.": "A phone stays connected as long as it is opened at least once within this delay. Past it, pair it again.",
+  "Délai d'inactivité des téléphones": "Phones' inactivity delay",
+  "Enregistrement…": "Saving…",
 };

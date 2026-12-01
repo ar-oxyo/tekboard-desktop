@@ -127,5 +127,14 @@
     "epoch": 4,
     "k": "EhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhI",
     "rogue": "VEtXMgAAAAAAAAAFsrKysrKysrKysrKysrKysgRe5f7pPGJpdSVu9y9_XngqVeVb4DYqyeCA-PNN-tQ4_hLRUZ2FRhyM2mrdXyK4gNgYZXOemwXJgPbWW4fcoYhABQUFBQUFBQUFBQUFMh28CEFP1eK18MYt-zLXrsjmDEpncg4qeZCEK_4ve29Xt_E8q0dzpTX_Gln-LMdLNLTZBDFWy23PC-sKKUm3VZyUDSvLbb6MU6mzAnjjp0YV6_9h8Em_WsBEPRrhNCTanpvOoiFzwQmRliIIw2A4mKO7wDOI2YzAiPL4TAS0JkFQpuW442asi8ZuhQdRMv4M"
+  },
+  "refresh": {
+    "origin": "https://tekconnect.example",
+    "token": "tkr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "ts": 1790000000,
+    "nonce": "MzMzMzMzMzMzMzMzMzMzMw",
+    "message": "VGVrQ29ubmVjdCByZWZyZXNoIHYxAGh0dHBzOi8vdGVrY29ubmVjdC5leGFtcGxlAC0z-L8XnQJ5CjUxeMDSAvhKJTjrMILsff2jx7uISsi7AAAAAGqxO4AzMzMzMzMzMzMzMzMzMzMz",
+    "proofPub": "BFrLgo0eHo-I6C7TP5YjHaGUjRH39GKbBlZo8h3weDkyZiTOtsrnF52IMGdaoa1_65kpb7TEk8rQrPE_BTn6RRc",
+    "signature": "W2bS8qA5Go_lFEd_hjrG970-FIGPaQxZWQU6iV3OMrk_rR194AxoCFZUPQMNpQDmGyfS-fcikgHkHR5_dnIOKg"
   }
 }
