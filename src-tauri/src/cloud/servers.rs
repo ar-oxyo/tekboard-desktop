@@ -4,7 +4,7 @@
 //! per profile, `<data>/cloud/p/<id>/` (`id` = the first 16 hex characters of the SHA-256 of the
 //! origin), with its `state.json`, `secrets.json` (0600) and `social.db` (0600).
 //!
-//! - `official`: a constant, empty until an address is fixed.
+//! - `official`: a constant, `https://tekboard.eu` (kept equal to `OFFICIAL_SERVER` in `src/lib/phone.ts`).
 //! - `own`: an address in https.
 //! - `dev`: only in the Dev channel, `http://127.0.0.1:8787` or `TEKBOARD_DEV_SERVER`.
 //!
@@ -22,8 +22,8 @@ use super::service::Cloud;
 use super::store::Store;
 use crate::error::{AppError, Result};
 
-/// The official server. Empty until an address is fixed.
-pub const OFFICIAL: &str = "";
+/// The official server (phone page under `/m/`). Kept equal to `OFFICIAL_SERVER` in `src/lib/phone.ts`.
+pub const OFFICIAL: &str = "https://tekboard.eu";
 /// The Dev-channel server on this computer.
 pub const DEV_ORIGIN: &str = "http://127.0.0.1:8787";
 
@@ -297,12 +297,14 @@ mod tests {
     }
 
     #[test]
-    fn an_own_server_needs_https_and_the_official_one_has_no_address_yet() {
+    fn an_own_server_needs_https_and_the_official_one_is_tekboard_eu() {
         let tmp = tempfile::tempdir().unwrap();
         let servers = Servers::new(tmp.path());
         assert_eq!(servers.use_origin(Some("http://tek.example.org")).unwrap_err().code(), "https_required");
         assert_eq!(servers.use_origin(Some("http://127.0.0.1:9")).unwrap_err().code(), "https_required");
-        assert_eq!(servers.use_origin(None).unwrap_err().code(), "no_official_server");
+        let official = servers.use_origin(None).unwrap();
+        assert_eq!((official.origin.as_str(), official.kind.as_str()), ("https://tekboard.eu", "official"));
+        assert_eq!(servers.use_origin(Some("https://TekBoard.eu/")).unwrap(), official, "same profile, whatever the spelling");
         let p = servers.use_origin(Some("https://Tek.Example.org/")).unwrap();
         assert_eq!((p.origin.as_str(), p.kind.as_str()), ("https://tek.example.org", "own"));
         assert_eq!(servers.active().unwrap(), p);

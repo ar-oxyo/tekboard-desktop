@@ -4178,7 +4178,7 @@ export const en: Record<string, string> = {
   "Tu choisis ce qui est partagé": "You choose what is shared",
   "Recommandé": "Recommended",
   "Bientôt disponible": "Coming soon",
-  "Le choix prêt à l'emploi.": "The ready-to-use choice.",
+  "Le choix prêt à l'emploi, sécurisé, sans rien installer.": "The ready-to-use, secure choice, with nothing to install.",
   "La présence et la liste d'amis (TekConnect) passent par le serveur, qui les voit : elles ne sont pas chiffrées de bout en bout.": "Presence and the friends list (TekConnect) go through the server, which can see them: they are not end-to-end encrypted.",
   "Utiliser le serveur officiel": "Use the official server",
   "Le serveur officiel n'est pas encore ouvert. Tu peux déjà héberger le tien, ou rester en local.": "The official server is not open yet. You can already host your own, or stay local.",

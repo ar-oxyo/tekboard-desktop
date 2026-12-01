@@ -4,9 +4,9 @@ import type { CloudServerCheck, CloudStatus } from "./api";
 import { t } from "./i18n";
 import { serverProblem } from "./cloud";
 
-/** The official TekBoard server. Not deployed yet: fill in its https address here (and only here).
- *  While it is empty, the option says "Bientôt disponible" and points to "Mon serveur". */
-export const OFFICIAL_SERVER = "";
+/** The official TekBoard server (its phone page is `https://tekboard.eu/m/`). Keep it equal to
+ *  `OFFICIAL` in `src-tauri/src/cloud/servers.rs`. Emptied, the option says "Bientôt disponible". */
+export const OFFICIAL_SERVER = "https://tekboard.eu";
 
 export const officialAvailable = (official: string = OFFICIAL_SERVER): boolean => serverProblem(official) === null && official.trim().startsWith("https://");
 
@@ -135,6 +135,6 @@ export function deviceState(name: string, untrusted: string[], lastSeenAt: numbe
   return lastSeenAt && now - lastSeenAt < 24 * 3600 ? "active" : "idle";
 }
 
-/** Where the server's documentation can be opened from the app (a web address). Empty until the
- *  repository is public: the screen then shows the file's path to copy. */
-export const SERVER_DOCS_URL = "";
+/** Where the server's documentation can be opened from the app (a web address). Emptied, the
+ *  screen shows the file's path to copy. */
+export const SERVER_DOCS_URL = "https://github.com/ar-oxyo/tekboard-desktop/blob/main/server/INSTALL.md";

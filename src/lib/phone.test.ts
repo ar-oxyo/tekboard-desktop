@@ -29,9 +29,11 @@ const base = { feature: true, status: status(), missing: false, choice: null, se
 const check = (over: Partial<CloudServerCheck>): CloudServerCheck => ({ kind: "ok", httpStatus: null, version: "1", mobilePage: true, latencyMs: 40, ...over });
 
 describe("the official server", () => {
-  it("is not configured yet: an empty address is not available", () => {
-    expect(OFFICIAL_SERVER).toBe("");
-    expect(officialAvailable()).toBe(false);
+  it("is tekboard.eu, in https; an empty or http address is not available", () => {
+    expect(OFFICIAL_SERVER).toBe("https://tekboard.eu");
+    expect(officialAvailable()).toBe(true);
+    expect(hostingOf("https://TekBoard.eu/")).toBe("official");
+    expect(officialAvailable("")).toBe(false);
     expect(officialAvailable("http://x.example")).toBe(false);
     expect(officialAvailable("https://tekboard.example")).toBe(true);
   });
