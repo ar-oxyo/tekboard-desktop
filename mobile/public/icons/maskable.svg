@@ -1,9 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Full bleed for Android's masks: the mark sits inside the 80% safe zone -->
-  <rect width="512" height="512" fill="#f3efe6"/>
-  <g transform="translate(256 256) scale(0.72) translate(-256 -256)">
-    <circle cx="256" cy="256" r="150" fill="none" stroke="#ddd6c7" stroke-width="38"/>
-    <circle cx="256" cy="256" r="150" fill="none" stroke="#006bab" stroke-width="38" stroke-linecap="round" stroke-dasharray="700 243" transform="rotate(-90 256 256)"/>
-    <path d="M190 204H322M256 204V324" fill="none" stroke="#1d1b19" stroke-width="52" stroke-linecap="round"/>
-  </g>
+  <!-- Full bleed (iOS rounds it, Android masks it): the mark sits well inside the 80% safe zone -->
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#25222f"/><stop offset="1" stop-color="#121117"/></linearGradient><linearGradient id="ink" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c3b9ff"/><stop offset="1" stop-color="#7c68f2"/></linearGradient></defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <g transform="translate(256 256) scale(0.92) translate(-256 -256)"><circle cx="256" cy="256" r="150" fill="none" stroke="#9486ff" stroke-opacity=".16" stroke-width="34"/><circle cx="256" cy="256" r="150" fill="none" stroke="url(#ink)" stroke-width="34" stroke-linecap="round" stroke-dasharray="700 243" transform="rotate(-90 256 256)"/><path d="M194 202H318M256 202V318" fill="none" stroke="url(#ink)" stroke-width="50" stroke-linecap="round"/></g>
 </svg>
