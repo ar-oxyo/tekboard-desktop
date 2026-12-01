@@ -49,7 +49,7 @@ export default function SpacePage() {
   };
   if (!st.enabled || !st.running) {
     return (
-      <EmptyState icon={<Users className="size-6" />} title="TekSpace" action={<Button variant="primary" onClick={() => useUi.getState().setPage("connect")}>{t("Ouvrir Connect")}</Button>}>
+      <EmptyState seed="space" icon={<Users className="size-6" />} title="TekSpace" action={<Button variant="primary" onClick={() => useUi.getState().setPage("connect")}>{t("Ouvrir Connect")}</Button>}>
         {t("TekSpace passe par TekBoard Connect : active-le d'abord et appaire-toi avec tes amis.")}
       </EmptyState>
     );

@@ -63,7 +63,7 @@ export function TemplatesPage() {
         <ErrorNote>{asAppError(templates.error).message}</ErrorNote>
       ) : list.length === 0 ? (
         <Card>
-          <EmptyState icon={<LayoutTemplate className="size-6" />} title={t("Aucun modèle")} action={<Button onClick={() => void browse()}>{t("Importer un dossier…")}</Button>}>
+          <EmptyState seed="templates" icon={<LayoutTemplate className="size-6" />} title={t("Aucun modèle")} action={<Button onClick={() => void browse()}>{t("Importer un dossier…")}</Button>}>
             Importe n'importe quel dossier (un ancien projet, ton propre squelette) pour le réutiliser au prochain.
           </EmptyState>
         </Card>

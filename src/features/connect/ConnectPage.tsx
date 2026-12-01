@@ -150,7 +150,7 @@ function People({ state }: { state: ConnectState }) {
         <Radar className="size-4 text-faint" /> {t("Personnes")}
       </CardTitle>
       {empty ? (
-        <EmptyState icon={<Radar className="size-6" />} title={t("Personne pour l'instant")}>
+        <EmptyState seed="connect" icon={<Radar className="size-6" />} title={t("Personne pour l'instant")}>
           {t("Les TekBoard qui ont activé Connect sur ce réseau apparaissent ici. Sinon, échangez vos codes d'invitation (à droite).")}
         </EmptyState>
       ) : (

@@ -90,7 +90,7 @@ export function SubjectsPage() {
       ) : list.length === 0 ? (
         !scanning && (
           <Card>
-            <EmptyState icon={<FileText className="size-6" />} title={t("Aucun sujet")} action={<Button onClick={() => setScanning(true)}>{t("Importer depuis Téléchargements")}</Button>}>
+            <EmptyState seed="subjects" icon={<FileText className="size-6" />} title={t("Aucun sujet")} action={<Button onClick={() => setScanning(true)}>{t("Importer depuis Téléchargements")}</Button>}>
               {t("TekBoard copie les PDF choisis dans sa bibliothèque et propose le projet de chacun. Tes téléchargements restent où ils sont.")}
             </EmptyState>
           </Card>

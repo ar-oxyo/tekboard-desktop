@@ -77,7 +77,7 @@ function Inbox({ initial }: { initial: { view: CaptureView; query: string; focus
             {list.isLoading && <Spinner />}
             {list.error && <p className="text-xs text-danger">{asAppError(list.error).message}</p>}
             {!list.isLoading && items.length === 0 && (
-              <EmptyState icon={<InboxIcon className="size-5" />} title={q ? t("Rien ne correspond") : view === "inbox" ? t("Inbox vide") : t("Rien ici")}>
+              <EmptyState seed="inbox" icon={<InboxIcon className="size-5" />} title={q ? t("Rien ne correspond") : view === "inbox" ? t("Inbox vide") : t("Rien ici")}>
                 {!q && view === "inbox" && t("Ctrl+I depuis TekBoard, ou ton raccourci global, pour noter une idée en deux secondes.")}
               </EmptyState>
             )}

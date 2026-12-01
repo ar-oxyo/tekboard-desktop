@@ -88,7 +88,7 @@ export function ProjectsPage() {
         }
       />
       {!hasRoots ? (
-        <EmptyState icon={<FolderGit2 className="size-6" />} title={t("Pas encore de dossier de projets")} action={<Button onClick={() => setPage("overview")}>{t("Configurer")}</Button>}>
+        <EmptyState seed="projects" icon={<FolderGit2 className="size-6" />} title={t("Pas encore de dossier de projets")} action={<Button onClick={() => setPage("overview")}>{t("Configurer")}</Button>}>
           {t("Dis à TekBoard où sont tes dépôts.")}
         </EmptyState>
       ) : repos.isLoading ? (

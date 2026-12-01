@@ -142,7 +142,7 @@ function BoardList() {
       {!boards.data ? (
         <Spinner />
       ) : list.length === 0 ? (
-        <EmptyState icon={<PenTool className="size-5" />} title={query ? t("Aucun tableau ne correspond") : t("Pas encore de tableau")} action={!query && <Button variant="primary" icon={<Plus className="size-3.5" />} onClick={() => void create()}>{t("Nouveau tableau")}</Button>}>
+        <EmptyState seed="boards" icon={<PenTool className="size-5" />} title={query ? t("Aucun tableau ne correspond") : t("Pas encore de tableau")} action={!query && <Button variant="primary" icon={<Plus className="size-3.5" />} onClick={() => void create()}>{t("Nouveau tableau")}</Button>}>
           {!query && t("Dessine à la main, ajoute des listes chaînées, des arbres ou du code, seul ou avec tes contacts TekBoard.")}
         </EmptyState>
       ) : (
