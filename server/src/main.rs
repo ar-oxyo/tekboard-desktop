@@ -47,6 +47,10 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    if let Err(e) = db::limit_size(&conn, cfg.db_max_bytes) {
+        log.error(&format!("base de données : {e}"));
+        std::process::exit(1);
+    }
     let bind = cfg.bind;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let shell_dir = cfg.shell_dir.clone();

@@ -25,8 +25,13 @@ pub struct Config {
     pub ws_hello_timeout: Duration,
     /// No client message for this long closes the socket (heartbeat every 25 s).
     pub ws_idle_timeout: Duration,
-    /// Every request, per client address.
+    /// Every request without a bearer token, per client address.
     pub rate_global: Rate,
+    /// Requests carrying a bearer token, per client address: only a loose ceiling, since a
+    /// whole campus may share one address. The real budget is `rate_account`.
+    pub rate_ip_authed: Rate,
+    /// Every authenticated request (reads included), per account, all its devices together.
+    pub rate_account: Rate,
     /// Login, pairing offers and claims, invitation pages, per client address.
     pub rate_public: Rate,
     /// Writes, per account.
@@ -42,10 +47,16 @@ pub struct Config {
     pub share_total_max: u64,
     /// Relayed TekSpace rooms (Dev channel, `TEKCONNECT_ROOMS=1`). Off: `/v1/rooms*` is 404.
     pub rooms: bool,
+    /// Largest size of the database file (`TEKCONNECT_DB_MAX_BYTES`, SQLite `max_page_count`):
+    /// beyond, a write that needs room gets 507 `storage_full`, so many accounts together
+    /// cannot fill the disk. Deletions and the purge keep working.
+    pub db_max_bytes: u64,
 }
 
 /// 2 GiB of shared files by default.
 pub const SHARE_TOTAL_MAX_DEFAULT: u64 = 2 << 30;
+/// 8 GiB of database by default.
+pub const DB_MAX_BYTES_DEFAULT: u64 = 8 << 30;
 
 pub const HEARTBEAT_SECS: u64 = 25;
 pub const IDLE_CUTOFF_SECS: u64 = 60;
@@ -72,7 +83,16 @@ impl Config {
                 .ok_or_else(|| "TEKCONNECT_SHARE_TOTAL_MAX : un nombre d'octets est attendu".to_string())?,
         };
         let rooms = matches!(var("TEKCONNECT_ROOMS").as_deref(), Some("1") | Some("true"));
-        Ok(Self { bind, db_path, public_url, trust_proxy, shell_dir, share_total_max, rooms, ..Self::defaults() })
+        let db_max_bytes = match var("TEKCONNECT_DB_MAX_BYTES") {
+            None => DB_MAX_BYTES_DEFAULT,
+            Some(v) => v
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n >= 16 << 20)
+                .ok_or_else(|| "TEKCONNECT_DB_MAX_BYTES : un nombre d'octets (16 Mio au moins) est attendu".to_string())?,
+        };
+        Ok(Self { bind, db_path, public_url, trust_proxy, shell_dir, share_total_max, rooms, db_max_bytes, ..Self::defaults() })
     }
 
     /// Values for tests: generous general limits, short WebSocket timeouts. The message and
@@ -84,6 +104,8 @@ impl Config {
             rate_global: Rate { burst: 10_000, per_minute: 10_000 },
             rate_public: Rate { burst: 10_000, per_minute: 10_000 },
             rate_write: Rate { burst: 10_000, per_minute: 10_000 },
+            rate_ip_authed: Rate { burst: 10_000, per_minute: 10_000 },
+            rate_account: Rate { burst: 10_000, per_minute: 10_000 },
             ..Self::defaults()
         }
     }
@@ -97,6 +119,9 @@ impl Config {
             ws_hello_timeout: Duration::from_secs(5),
             ws_idle_timeout: Duration::from_secs(IDLE_CUTOFF_SECS),
             rate_global: Rate { burst: 120, per_minute: 300 },
+            // About ten times one account's budget: a lecture hall behind one school NAT.
+            rate_ip_authed: Rate { burst: 1_200, per_minute: 3_000 },
+            rate_account: Rate { burst: 120, per_minute: 300 },
             rate_public: Rate { burst: 10, per_minute: 20 },
             rate_write: Rate { burst: 60, per_minute: 120 },
             shell_dir: None,
@@ -104,6 +129,7 @@ impl Config {
             rate_chunk: Rate { burst: 20, per_minute: 120 },
             share_total_max: SHARE_TOTAL_MAX_DEFAULT,
             rooms: false,
+            db_max_bytes: DB_MAX_BYTES_DEFAULT,
         }
     }
 }

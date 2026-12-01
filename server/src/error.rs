@@ -24,7 +24,7 @@ pub enum ApiError {
     Limited(&'static str),
     /// 409 `stale_key`: the named device has a newer message key (an id the server checked).
     StaleKey(String),
-    /// 507: the server-wide room for shared files is used up.
+    /// 507: the server-wide room for shared files, or the database's size limit, is used up.
     StorageFull,
     /// The detail goes to the (redacted) log only, never to the client.
     Internal(String),
@@ -85,6 +85,10 @@ impl IntoResponse for ApiError {
 
 impl From<rusqlite::Error> for ApiError {
     fn from(e: rusqlite::Error) -> Self {
+        // The database reached its size limit (`TEKCONNECT_DB_MAX_BYTES`) or the disk is full.
+        if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+            return Self::StorageFull;
+        }
         Self::Internal(format!("sqlite: {e}"))
     }
 }

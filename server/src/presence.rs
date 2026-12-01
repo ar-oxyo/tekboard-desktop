@@ -8,7 +8,11 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-pub const MAX_CONNECTIONS_PER_ACCOUNT: usize = 4;
+/// Live sockets of one account (its desktops together), and of one device: a device that
+/// reconnects before its dead socket timed out replaces its oldest one instead of taking
+/// the slots of the account's other desktops.
+pub const MAX_CONNECTIONS_PER_ACCOUNT: usize = 8;
+pub const MAX_CONNECTIONS_PER_DEVICE: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -115,7 +119,9 @@ impl Presence {
         self.accounts.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Registers a connection. `None` when the account already has the maximum.
+    /// Registers a connection. A device at its maximum, or of an account at its maximum,
+    /// loses its oldest connection (a reconnection whose dead socket has not timed out
+    /// yet); `None` for a device without a connection when the account has the maximum.
     /// Returns the connection id and whether the visible status changed.
     pub fn register(
         &self,
@@ -141,7 +147,14 @@ impl Presence {
         let mut map = self.lock();
         let before = effective_state(map.get(account));
         let conns = map.entry(account.to_string()).or_default();
-        if conns.len() >= MAX_CONNECTIONS_PER_ACCOUNT {
+        let mine: Vec<u64> = conns.iter().filter(|(_, c)| c.device_id == device_id).map(|(id, _)| *id).collect();
+        let full = conns.len() >= MAX_CONNECTIONS_PER_ACCOUNT;
+        if mine.len() >= MAX_CONNECTIONS_PER_DEVICE || (full && !mine.is_empty()) {
+            // Dropping its sender ends its writer, which closes the socket.
+            if let Some(oldest) = mine.iter().min() {
+                conns.remove(oldest);
+            }
+        } else if full {
             return None;
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -268,9 +281,17 @@ mod tests {
         assert_eq!(p.status_of("a"), Status::Offline, "invisible looks offline");
         assert!(!p.unregister("a", c2));
         for i in 0..MAX_CONNECTIONS_PER_ACCOUNT {
-            assert!(p.register("b", "d", [i as u8; 32], tx(), Status::Online).is_some());
+            assert!(p.register("b", &format!("d{i}"), [i as u8; 32], tx(), Status::Online).is_some());
         }
-        assert!(p.register("b", "d", [9; 32], tx(), Status::Online).is_none());
+        assert!(p.register("b", "new", [9; 32], tx(), Status::Online).is_none(), "the account is full");
+        // A device that reconnects replaces its oldest socket, even when the account is full.
+        let (r1, _) = p.register("c", "d", [1; 32], tx(), Status::Online).unwrap();
+        let (r2, _) = p.register("c", "d", [2; 32], tx(), Status::Online).unwrap();
+        let (r3, _) = p.register("c", "d", [3; 32], tx(), Status::Online).unwrap();
+        assert!(!p.is_registered("c", r1) && p.is_registered("c", r2) && p.is_registered("c", r3));
+        let (b0, _) = p.register("b", "d0", [7; 32], tx(), Status::Online).expect("d0 reconnects into a full account");
+        assert!(p.is_registered("b", b0));
+        assert_eq!(p.lock().get("b").map(|m| m.len()), Some(MAX_CONNECTIONS_PER_ACCOUNT), "its old socket went");
     }
 
     #[test]
