@@ -11,7 +11,6 @@ import { Modal } from "../../components/Modal";
 import { Badge, Button, cn, EmptyState, ErrorNote, Notice, Spinner } from "../../components/ui";
 import { api, asAppError, type CloudFriend, type CloudProfile, type CloudRequests, type ConnectProfile, type ShareCheck } from "../../lib/api";
 import { ACTIVITY_LABEL, badgeText, groupFriends, hexOf, presenceTone } from "../../lib/cloud";
-import { useIsDev } from "../../lib/channel";
 import { formatBytes } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { useUi } from "../../lib/store";
@@ -49,7 +48,6 @@ type Dialog = { kind: "file" | "code" | "remove" | "block"; friend: CloudFriend 
 export function useFriendActions() {
   const toast = useUi((s) => s.toast);
   const qc = useQueryClient();
-  const dev = useIsDev();
   const [dialog, setDialog] = useState<Dialog>(null);
   const refresh = () => void qc.invalidateQueries({ queryKey: CLOUD_KEYS.friends });
   const wave = (f: CloudFriend) =>
@@ -68,11 +66,9 @@ export function useFriendActions() {
       <MenuItem icon={<ShieldCheck className="size-3.5" />} onSelect={() => setDialog({ kind: "code", friend: f })}>
         {t("Vérifier le code")}
       </MenuItem>
-      {dev && (
-        <MenuItem icon={<Rocket className="size-3.5" />} onSelect={() => void inviteToSpace(f)}>
-          {t("Inviter dans mon espace")}
-        </MenuItem>
-      )}
+      <MenuItem icon={<Rocket className="size-3.5" />} onSelect={() => void inviteToSpace(f)}>
+        {t("Inviter dans mon espace")}
+      </MenuItem>
       <MenuItem icon={<Trash2 className="size-3.5" />} onSelect={() => setDialog({ kind: "remove", friend: f })}>
         {t("Retirer")}
       </MenuItem>
