@@ -4462,4 +4462,5 @@ export const en: Record<string, string> = {
   "Seuls les projets Epitech apparaissent. Décoche pour voir aussi les tiens.": "Only Epitech projects appear. Untick to see your own too.",
   "Modifier les fichiers": "Edit the files",
   "Fichier binaire · {s}": "Binary file · {s}",
+  "Un garde de sortie bloque tout envoi qui contiendrait un secret ou un chemin de ton ordinateur.": "An exit guard blocks any upload that would contain a secret or a path from your computer.",
 };

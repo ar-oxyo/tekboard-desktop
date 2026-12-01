@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, HardDrive, Laptop, Link2, LogOut, ShieldCheck, Smartphone, Trash2, UserPlus } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState, type ReactNode } from "react";
+import { CopyButton } from "../../components/CopyButton";
 import { Button, Card, CardTitle, cn, Dot, ErrorNote, Field, Input, Tag } from "../../components/ui";
 import { api, asAppError, type CloudInviteCard, type CloudLive, type CloudStatus } from "../../lib/api";
 import { expiresIn, isMissingCommand, liveLabel, looksLikeInvite, serverProblem, STAYS_LOCAL } from "../../lib/cloud";
@@ -62,9 +63,9 @@ function LocalBlock() {
           <Row key={r.what} {...r} />
         ))}
       </ul>
-      <p className="flex items-start gap-2 border-t border-line px-4 py-3 text-xs text-faint">
+      <p className="flex items-start gap-2 border-t border-line px-4 py-3 text-xs text-faint" title={t("Chaque envoi vers le cloud passe par un garde de sortie : s'il contient le jeton MY, le lien de ton agenda, un cookie, un jeton de connexion ou un chemin de ton ordinateur, il est bloqué et rien ne part.")}>
         <ShieldCheck className="mt-px size-3.5 shrink-0" />
-        {t("Chaque envoi vers le cloud passe par un garde de sortie : s'il contient le jeton MY, le lien de ton agenda, un cookie, un jeton de connexion ou un chemin de ton ordinateur, il est bloqué et rien ne part.")}
+        {t("Un garde de sortie bloque tout envoi qui contiendrait un secret ou un chemin de ton ordinateur.")}
       </p>
     </Card>
   );
@@ -318,6 +319,7 @@ function Account({ status }: { status: CloudStatus }) {
           <span className="text-sm text-fg">{t("Ton code de sécurité")}</span>
           <span className="flex flex-wrap items-center gap-3">
             <span className="selectable font-mono text-sm tracking-wide tabular-nums">{status.safetyCode ?? "—"}</span>
+            {status.safetyCode && <CopyButton text={status.safetyCode} variant="ghost" />}
             <span className="text-xs text-faint">{t("Tes amis le comparent avec celui de leur invitation.")}</span>
           </span>
         </li>
