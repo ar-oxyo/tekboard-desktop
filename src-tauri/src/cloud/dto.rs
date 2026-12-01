@@ -278,7 +278,8 @@ pub fn tasks(list: &[Task], now: i64, m: &mut Masker) -> MobileTasks {
 
 // ───────────────────────────── stats ─────────────────────────────
 
-pub const STATS_FIELDS: &[&str] = &["schema", "generatedAt", "todayMinutes", "weekMinutes", "tasksDoneWeek", "tasksOpen"];
+pub const STATS_FIELDS: &[&str] = &["schema", "generatedAt", "todayMinutes", "weekMinutes", "tasksDoneWeek", "tasksOpen", "rhythm"];
+pub const RHYTHM_FIELDS: &[&str] = &["weekGoalMinutes", "dayMinutes"];
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -290,9 +291,27 @@ pub struct MobileStats {
     pub week_minutes: i64,
     pub tasks_done_week: u32,
     pub tasks_open: u32,
+    /// Logtime of the week: the personal goal and the official minutes of each day (Monday first).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rhythm: Option<MobileRhythm>,
 }
 
-pub fn stats(log: &[WorkLog], list: &[Task], day_start: i64, now: i64) -> MobileStats {
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileRhythm {
+    pub week_goal_minutes: i64,
+    pub day_minutes: Vec<i64>,
+}
+
+/// The week's rhythm from the official logtime (MY Epitech) and the personal goal. Nothing when
+/// the goal is nil (a week off) or the logtime was never read: the phone then shows no rhythm.
+pub fn rhythm(l: &crate::logtime::Logtime) -> Option<MobileRhythm> {
+    let w = l.weeks.first()?;
+    let goal = (l.week.goal_seconds / 60.0).round() as i64;
+    (l.unavailable.is_none() && goal > 0 && w.days.len() == 7).then(|| MobileRhythm { week_goal_minutes: goal, day_minutes: w.days.iter().map(|s| (s / 60.0).round().max(0.0) as i64).collect() })
+}
+
+pub fn stats(log: &[WorkLog], list: &[Task], day_start: i64, now: i64, rhythm: Option<MobileRhythm>) -> MobileStats {
     let mins = |from: i64| log.iter().filter(|l| l.started_at >= from && l.started_at <= now).map(|l| l.seconds.max(0)).sum::<i64>() / 60;
     let week = now - 7 * 86_400;
     let only_tasks = list.iter().filter(|t| t.kind == "task");
@@ -303,6 +322,7 @@ pub fn stats(log: &[WorkLog], list: &[Task], day_start: i64, now: i64) -> Mobile
         week_minutes: mins(week),
         tasks_done_week: only_tasks.clone().filter(|t| t.done_at.is_some_and(|d| d >= week)).count() as u32,
         tasks_open: only_tasks.filter(|t| t.done_at.is_none()).count() as u32,
+        rhythm,
     }
 }
 
@@ -504,11 +524,39 @@ mod tests {
             WorkLog { started_at: NOW - 30 * 86_400, seconds: 3600, ..Default::default() },
         ];
         let list = vec![task(1, "a", None), task(2, "b", Some(NOW - 100)), task(3, "c", Some(NOW - 20 * 86_400))];
-        let s = stats(&log, &list, NOW - 3600, NOW);
+        let s = stats(&log, &list, NOW - 3600, NOW, None);
         let v = serde_json::to_value(&s).unwrap();
         assert_whitelist(&v, STATS_FIELDS, &[]);
+        assert!(v.get("rhythm").is_none(), "no rhythm without logtime");
         assert_clean(&v.to_string());
         assert_eq!((s.today_minutes, s.week_minutes, s.tasks_done_week, s.tasks_open), (30, 90, 1, 1));
+    }
+
+    #[test]
+    fn rhythm_is_numbers_only_and_follows_the_personal_goal() {
+        use crate::logplan::{plan_week, LogtimePlan, Vacation};
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
+        let days = vec![6.0 * 3600.0, 3.5 * 3600.0, 0.0, 0.0, 0.0, 3600.0, 0.0];
+        let mk = |plan: LogtimePlan| {
+            let week = plan_week(&plan, &days, today);
+            crate::logtime::Logtime { weeks: vec![crate::logtime::Week { start: "2026-11-23".into(), end: "2026-11-29".into(), seconds: 37_800.0, days: days.clone(), promo_seconds: None }], week, plan, ..Default::default() }
+        };
+        let r = rhythm(&mk(LogtimePlan::default())).unwrap();
+        assert_eq!((r.week_goal_minutes, r.day_minutes.clone()), (1800, vec![360, 210, 0, 0, 0, 60, 0]));
+        let s = stats(&[], &[], NOW - 3600, NOW, Some(r));
+        let v = serde_json::to_value(&s).unwrap();
+        assert_whitelist(&v, STATS_FIELDS, &[]);
+        for k in v["rhythm"].as_object().unwrap().keys() {
+            assert!(RHYTHM_FIELDS.contains(&k.as_str()), "field `rhythm.{k}` is not whitelisted");
+        }
+        assert_eq!(v["rhythm"]["dayMinutes"].as_array().unwrap().len(), 7);
+        assert_clean(&v.to_string());
+        // Two days of absence: a smaller goal. A week off or no logtime: no rhythm at all.
+        let away = LogtimePlan { vacations: vec![Vacation { from: "2026-11-25".into(), to: "2026-11-26".into(), label: Some("secret".into()) }], ..Default::default() };
+        assert_eq!(rhythm(&mk(away)).unwrap().week_goal_minutes, 1080);
+        let off = LogtimePlan { vacations: vec![Vacation { from: "2026-11-01".into(), to: "2026-12-31".into(), label: None }], ..Default::default() };
+        assert!(rhythm(&mk(off)).is_none());
+        assert!(rhythm(&crate::logtime::Logtime::default()).is_none());
     }
 
     #[test]

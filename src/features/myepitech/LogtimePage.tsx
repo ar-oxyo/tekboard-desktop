@@ -2,11 +2,13 @@
 // glance; the days and the previous weeks are underneath. Everything comes from MY Epitech
 // (`/students/logtime`, read at each sync): nothing is estimated, a missing sync is said.
 import { useQuery } from "@tanstack/react-query";
-import { CircleCheck, Clock, RefreshCw } from "lucide-react";
-import { Button, Card, CardTitle, cn, EmptyState, ErrorNote, PageHeader, Spinner } from "../../components/ui";
-import { api, type Logtime } from "../../lib/api";
+import { BadgeCheck, CircleCheck, Clock, Moon, Plane, RefreshCw, SlidersHorizontal, Target } from "lucide-react";
+import { useState } from "react";
+import { Badge, Button, Card, CardTitle, cn, EmptyState, ErrorNote, Notice, PageHeader, Spinner } from "../../components/ui";
+import { api, type DayPlan, type Logtime, type WeekPlan } from "../../lib/api";
 import { timeAgo } from "../../lib/format";
 import { locale, t } from "../../lib/i18n";
+import { LogtimePlanEditor } from "./LogtimePlanEditor";
 import { useMySync } from "./useMySync";
 
 const HOUR = 3600;
@@ -38,9 +40,11 @@ export function LogtimePage() {
     </Button>
   );
   const l = data.data;
+  const [editing, setEditing] = useState(false);
   return (
     <>
-      <PageHeader title="Logtime" subtitle={t("Objectif Epitech : {h} h de présence par semaine. Chiffres de MY Epitech.", { h: l?.goalHours ?? 30 })} actions={action} />
+      <PageHeader title="Logtime" subtitle={t("Un suivi personnel : les chiffres officiels restent ceux de MY Epitech.")} actions={action} />
+      {l && <LogtimePlanEditor open={editing} onClose={() => setEditing(false)} plan={l.plan} />}
       {data.isLoading ? (
         <p className="flex items-center gap-2 py-16 text-muted">
           <Spinner /> {t("Chargement…")}
@@ -55,7 +59,7 @@ export function LogtimePage() {
         <ErrorNote title={t("Logtime indisponible")}>{l.unavailable === "no_answer" ? t("MY Epitech n'a pas répondu à la dernière synchronisation. Réessaie avec « Sync ».") : t("MY Epitech a refusé cette information ({why}). Rien n'est affiché plutôt qu'un chiffre faux.", { why: l.unavailable.replace("http_", "HTTP ") })}</ErrorNote>
       ) : (
         <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-          <ThisWeek l={l} />
+          <ThisWeek l={l} onEdit={() => setEditing(true)} />
           <History l={l} />
         </div>
       )}
@@ -63,65 +67,108 @@ export function LogtimePage() {
   );
 }
 
-function ThisWeek({ l }: { l: Logtime }) {
+/** The pace in a few words: how far ahead of, or behind, what was planned up to now. */
+export function paceOf(w: WeekPlan): { tone: "ok" | "neutral" | "warn"; text: string } | null {
+  if (w.pace === "none") return null;
+  if (w.pace === "ahead") return { tone: "ok", text: t("En avance de {d}", { d: hours(w.doneSeconds - w.expectedThroughToday) }) };
+  if (w.pace === "behind") return { tone: "warn", text: t("En retard de {d}", { d: hours(w.expectedBeforeToday - w.doneSeconds) }) };
+  return { tone: "neutral", text: t("Dans les temps") };
+}
+
+const KIND_ICON = { rest: Moon, off: Moon, vacation: Plane } as const;
+
+function DayColumn({ d, name, max }: { d: DayPlan; name: string; max: number }) {
+  const off = d.kind !== "work";
+  const Icon = off ? KIND_ICON[d.kind as "rest" | "off" | "vacation"] : null;
+  const title = off ? (d.kind === "vacation" ? t("Vacances") : t("Repos")) + (d.done > 0 ? ` · ${hours(d.done)}` : "") : d.future ? t("Attendu {h}", { h: hours(d.expected) }) : `${hours(d.done)} / ${hours(d.expected)}`;
+  return (
+    <div className={cn("flex flex-col items-center gap-1.5", off && !d.done && "opacity-70")} title={title}>
+      <div className={cn("relative flex h-24 w-full items-end justify-center rounded-md px-2", off ? "bg-ink/2" : "bg-ink/3")}>
+        {d.due && d.expected > 0 && <div className="absolute inset-x-1 border-t border-dashed border-ink/30" style={{ bottom: `${Math.min(100, (d.expected / max) * 100)}%` }} />}
+        {d.done > 0 && <div className={cn("w-full max-w-7 rounded-t-[4px]", d.today ? "bg-accent" : "bg-accent/55")} style={{ height: `${Math.max(4, Math.min(100, (d.done / max) * 100))}%` }} />}
+      </div>
+      <span className={cn("flex items-center gap-1 text-2xs capitalize", d.today ? "font-medium text-fg" : off ? "text-faint/70" : "text-faint")}>
+        {Icon && <Icon className="size-3" aria-hidden />}
+        {name}
+      </span>
+      <span className={cn("text-2xs tabular-nums", d.late ? "text-warn" : "text-muted")}>{off ? (d.done > 0 ? hours(d.done) : "") : d.future ? hours(d.expected) : hours(d.done)}</span>
+    </div>
+  );
+}
+
+function ThisWeek({ l, onEdit }: { l: Logtime; onEdit: () => void }) {
   const w = l.weeks[0];
-  const goal = l.goalHours * HOUR;
-  const done = w?.seconds ?? 0;
-  const left = Math.max(0, goal - done);
-  const reached = done >= goal;
-  const pct = Math.min(100, (done / goal) * 100);
-  // Days still ahead in the week, today included.
-  const daysLeft = 7 - l.weekday;
-  const perDay = left / daysLeft;
+  const wk = l.week;
+  const pace = paceOf(wk);
+  const today = wk.days.find((d) => d.today);
   const stale = l.lastDay !== null && l.lastDay < l.today;
-  const max = Math.max(goal / 5, ...(w?.days ?? [0]));
+  const max = Math.max(wk.goalSeconds / 4, ...wk.days.map((d) => Math.max(d.done, d.expected)), 1);
   const names = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(locale(), { weekday: "short" }));
+  const pct = wk.goalSeconds > 0 ? Math.min(100, (wk.doneSeconds / wk.goalSeconds) * 100) : 0;
+  const planned = wk.goalSeconds > 0 ? Math.min(100, (wk.expectedBeforeToday / wk.goalSeconds) * 100) : 0;
+  const differs = Math.abs(wk.goalSeconds - l.goalHours * HOUR) > 60;
+  // What today asks: the hours left, or why nothing is asked.
+  const todayLine = wk.allOff
+    ? { big: t("Repos"), sub: t("Semaine libre : rien n'est dû.") }
+    : wk.reached
+      ? { big: t("Atteint"), sub: t("Objectif de la semaine rempli.") }
+      : today?.kind === "vacation"
+        ? { big: t("Vacances"), sub: wk.daysLeft > 0 ? t("{h} à répartir sur {n} jours", { h: hours(wk.remainingSeconds), n: wk.daysLeft }) : "" }
+        : today && today.kind !== "work"
+          ? { big: t("Repos"), sub: wk.daysLeft > 0 ? t("{h} à répartir sur {n} jours", { h: hours(wk.remainingSeconds), n: wk.daysLeft }) : t("Plus de jour prévu cette semaine.") }
+          : { big: hours(wk.todayLeftSeconds), sub: wk.daysLeft > 1 ? t("à faire aujourd'hui, {n} jours restants", { n: wk.daysLeft }) : t("à faire aujourd'hui, dernier jour") };
   return (
     <Card>
-      <CardTitle right={w && <span className="text-xs font-normal text-faint">{weekLabel(w)}</span>}>{t("Cette semaine")}</CardTitle>
+      <CardTitle
+        right={
+          <span className="flex items-center gap-2">
+            {w && <span className="text-xs font-normal text-faint">{weekLabel(w)}</span>}
+            <Button size="sm" variant="ghost" icon={<SlidersHorizontal className="size-3.5" />} onClick={onEdit}>
+              {t("Mon plan")}
+            </Button>
+          </span>
+        }
+      >
+        {t("Cette semaine")}
+      </CardTitle>
       <div className="flex flex-col gap-5 p-5">
-        <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
-          <div>
-            {reached ? (
-              <p className="display flex items-center gap-2 text-3xl font-medium text-ok">
-                <CircleCheck className="size-7" /> {t("Objectif atteint")}
-              </p>
-            ) : (
-              <p className="display text-4xl font-medium tabular-nums">{hours(left)}</p>
-            )}
-            <p className="mt-1 text-sm text-muted">{reached ? t("{d} faites cette semaine, sur {g}.", { d: hours(done), g: hours(goal) }) : t("restantes pour atteindre {g}", { g: hours(goal) })}</p>
-          </div>
-          <div className="text-sm text-muted">
-            <p>
-              <span className="font-medium text-fg tabular-nums">{hours(done)}</span> {t("faites")}
+        <div className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-3">
+          <div title={t("Chiffre officiel, d'après MY Epitech")}>
+            <p className="display text-3xl font-medium tabular-nums">{hours(wk.doneSeconds)}</p>
+            <p className="mt-1 flex items-center gap-1.5 text-xs text-muted">
+              <BadgeCheck className="size-3.5 text-accent" aria-hidden /> {t("Officiel · MY Epitech")}
             </p>
-            {!reached && <p>{daysLeft > 1 ? t("≈ {h} par jour sur les {n} jours restants", { h: hours(perDay), n: daysLeft }) : t("≈ {h} aujourd'hui", { h: hours(perDay) })}</p>}
+          </div>
+          <div title={t("Ton objectif personnel, calculé d'après ton plan")}>
+            <p className="display text-3xl font-medium tabular-nums text-muted">{wk.allOff ? "0 h" : hours(wk.goalSeconds)}</p>
+            <p className="mt-1 flex items-center gap-1.5 text-xs text-muted">
+              <Target className="size-3.5" aria-hidden /> {differs ? t("Ton objectif · Epitech {h}", { h: hours(l.goalHours * HOUR) }) : t("Ton objectif · celui d'Epitech")}
+            </p>
+          </div>
+          <div>
+            <p className={cn("display text-3xl font-medium tabular-nums", wk.reached && "text-ok")}>{todayLine.big}</p>
+            <p className="mt-1 text-xs text-muted">{todayLine.sub}</p>
           </div>
         </div>
         <div>
-          <div className="h-2.5 overflow-hidden rounded-full bg-ink/6" role="progressbar" aria-valuemin={0} aria-valuemax={l.goalHours} aria-valuenow={Math.round((done / HOUR) * 10) / 10} aria-label={t("Logtime de la semaine")}>
-            <div className={cn("h-full rounded-full transition-[width] duration-500", reached ? "bg-ok" : "bg-accent")} style={{ width: `${pct}%` }} />
+          <div className="relative h-2.5 overflow-hidden rounded-full bg-ink/6" role="progressbar" aria-valuemin={0} aria-valuemax={Math.round(wk.goalSeconds / HOUR)} aria-valuenow={Math.round((wk.doneSeconds / HOUR) * 10) / 10} aria-label={t("Logtime de la semaine")}>
+            <div className={cn("h-full rounded-full transition-[width] duration-500", wk.reached ? "bg-ok" : "bg-accent")} style={{ width: `${pct}%` }} />
+            {planned > 0 && planned < 100 && <div className="absolute inset-y-0 w-px bg-ink/50" style={{ left: `${planned}%` }} title={t("Prévu jusqu'à hier : {h}", { h: hours(wk.expectedBeforeToday) })} />}
           </div>
-          <div className="mt-1 flex justify-between text-2xs text-faint tabular-nums">
+          <div className="mt-1.5 flex items-center justify-between gap-3 text-2xs text-faint tabular-nums">
             <span>0 h</span>
-            <span>{hours(goal)}</span>
+            {pace && (
+              <Badge tone={pace.tone}>{pace.text}</Badge>
+            )}
+            <span>{wk.allOff ? "" : hours(wk.goalSeconds)}</span>
           </div>
         </div>
         <div className="grid grid-cols-7 gap-2" aria-label={t("Logtime par jour")}>
-          {names.map((name, i) => {
-            const sec = w?.days[i] ?? 0;
-            const future = i > l.weekday;
-            return (
-              <div key={name} className="flex flex-col items-center gap-1.5" title={future ? t("à venir") : hours(sec)}>
-                <div className="flex h-24 w-full items-end justify-center rounded-md bg-ink/3 px-2">
-                  {sec > 0 && <div className={cn("w-full max-w-7 rounded-t-[4px]", i === l.weekday ? "bg-accent" : "bg-accent/55")} style={{ height: `${Math.max(4, (sec / max) * 100)}%` }} />}
-                </div>
-                <span className={cn("text-2xs capitalize", i === l.weekday ? "font-medium text-fg" : future ? "text-faint/60" : "text-faint")}>{name}</span>
-                <span className="text-2xs text-muted tabular-nums">{future ? "" : hours(sec)}</span>
-              </div>
-            );
-          })}
+          {wk.days.map((d, i) => (
+            <DayColumn key={d.date} d={d} name={names[i]} max={max} />
+          ))}
         </div>
+        {wk.unallocated && !wk.reached && <Notice tone="info">{t("Il reste {h}, mais aucun jour actif n'est prévu avant la fin de la semaine.", { h: hours(wk.remainingSeconds) })}</Notice>}
         <p className={cn("text-xs", stale && w && l.lastDay! < w.start ? "text-warn" : "text-faint")}>
           {stale && l.lastDay ? t("Dernier jour transmis par MY Epitech : {d}. Les jours suivants arrivent avec une prochaine synchronisation.", { d: short(l.lastDay, { weekday: "long", day: "numeric", month: "long" }) }) + " " : ""}
           {l.fetchedAt ? t("Synchronisé {when}.", { when: timeAgo(l.fetchedAt) }) : ""}

@@ -2,12 +2,13 @@
 //! (`/students/logtime`, read at each sync); nothing is estimated or filled in here. A day the
 //! site does not list counts as zero, except after the last day it reported, which is said.
 
+use crate::logplan::{plan_week, LogtimePlan, WeekPlan};
 use crate::mydata::{duration_secs, LogDay};
 use chrono::{Datelike, Duration, NaiveDate};
 use rusqlite::Connection;
 use serde::Serialize;
 
-/// Weekly goal, in hours.
+/// Epitech's weekly goal, in hours: the official one. The personal goal is in `plan`.
 pub const GOAL_HOURS: f64 = 30.0;
 const ROUTE: &str = "/students/logtime";
 
@@ -39,6 +40,11 @@ pub struct Logtime {
     /// Today (`YYYY-MM-DD`) and its index in the week (0 = Monday), as computed here.
     pub today: String,
     pub weekday: u32,
+    /// The personal plan (default when none was saved) and what it makes of this week.
+    pub plan: LogtimePlan,
+    /// Whether the plan was saved by the user or is the default one.
+    pub plan_saved: bool,
+    pub week: WeekPlan,
 }
 
 fn monday(d: NaiveDate) -> NaiveDate {
@@ -76,7 +82,9 @@ pub fn weeks(days: &[LogDay], today: NaiveDate) -> Vec<Week> {
 }
 
 pub fn read(conn: &Connection, today: NaiveDate) -> Logtime {
-    let mut l = Logtime { goal_hours: GOAL_HOURS, today: today.format("%Y-%m-%d").to_string(), weekday: today.weekday().num_days_from_monday(), ..Default::default() };
+    let stored = LogtimePlan::load(conn);
+    let mut l = Logtime { goal_hours: GOAL_HOURS, today: today.format("%Y-%m-%d").to_string(), weekday: today.weekday().num_days_from_monday(), plan_saved: stored.is_some(), plan: stored.unwrap_or_default(), ..Default::default() };
+    l.week = plan_week(&l.plan, &[], today);
     let row: Option<(i64, i64, String)> = conn.query_row("SELECT status, fetched_at, body FROM my_cache WHERE route = ?1", [ROUTE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok();
     let Some((status, fetched_at, body)) = row else {
         l.unavailable = Some("never_synced".into());
@@ -94,6 +102,9 @@ pub fn read(conn: &Connection, today: NaiveDate) -> Logtime {
     let days: Vec<LogDay> = v.as_array().into_iter().flatten().filter_map(|d| Some(LogDay { date: d["date"].as_str()?.to_string(), mine: d["log_time"].as_str().and_then(duration_secs)?, promo: d["promo_log_time"].as_str().and_then(duration_secs) })).collect();
     l.last_day = days.iter().map(|d| d.date.clone()).max();
     l.weeks = weeks(&days, today);
+    if let Some(w) = l.weeks.first() {
+        l.week = plan_week(&l.plan, &w.days, today);
+    }
     l
 }
 

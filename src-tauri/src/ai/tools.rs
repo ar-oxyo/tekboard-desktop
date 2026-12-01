@@ -69,6 +69,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "get_calendar", label: "Lecture du calendrier", risk: Risk::Read, description: "Le calendrier jour par jour : entrées (avec leur id pour move_event), cours, rendus, et la charge de chaque jour (travail, école, plafond, temps libre).", schema: || obj(json!({"from": s("Premier jour AAAA-MM-JJ (aujourd'hui par défaut)"), "days": n("Nombre de jours, 1 à 14 (7 par défaut)")}), &[]) },
     Spec { name: "find_free_time", label: "Recherche de temps libre", risk: Risk::Read, description: "Créneaux libres dans les horaires de travail, pauses avant et après chaque bloc déjà comptées, repas protégés exclus. Indique aussi ce qu'il reste sous le plafond de chaque jour.", schema: || obj(json!({"from": s("Premier jour AAAA-MM-JJ (aujourd'hui)"), "days": n("1 à 14 (3)"), "minMinutes": n("Durée minimale (30)")}), &[]) },
     Spec { name: "get_rhythm", label: "Lecture du rythme", risk: Risk::Read, description: "Le rythme de travail choisi : mode, horaires, jours, plafond quotidien, longueur des sessions, pauses, temps libre gardé, marge avant rendu.", schema: none },
+    Spec { name: "get_logtime", label: "Lecture du logtime", risk: Risk::Read, description: "Le logtime de la semaine : le fait officiel (MY Epitech), l'objectif personnel de l'utilisateur, le rythme (en avance, dans les temps, en retard), ce qu'il reste à faire aujourd'hui et par jour, jours de repos, vacances et exceptions prévus. L'objectif personnel n'est pas une exigence d'Epitech.", schema: none },
     Spec { name: "recall", label: "Recherche dans ma mémoire", risk: Risk::Read, description: "Cherche dans la mémoire durable (préférences, décisions, difficultés, prochaines étapes, rapports). À utiliser avant de redemander une information à l'utilisateur.", schema: || obj(json!({"query": s("Mots-clés"), "project": s("Clé de projet pour limiter la recherche")}), &["query"]) },
     Spec { name: "remember", label: "Mémorisation", risk: Risk::Reversible, description: "Garde un fait utile pour les prochaines conversations (une phrase courte, jamais de secret). Types : preference, goal, constraint, decision, difficulty, next_step (expire après 14 jours), fact, test_report. Si un souvenir proche existe, l'outil le renvoie : mets-le à jour avec update_memory plutôt que d'en créer un autre.", schema: || obj(json!({"kind": s("Type"), "content": s("Le fait, en une phrase"), "project": s("Clé du projet concerné (sinon global)"), "pinned": b("Toujours présent dans le contexte"), "force": b("Créer même si un souvenir proche existe")}), &["kind", "content"]) },
     Spec { name: "update_memory", label: "Mise à jour d'un souvenir", risk: Risk::Reversible, description: "Corrige ou complète un souvenir existant (son numéro est donné par recall ou le contexte).", schema: || obj(json!({"id": n("Numéro du souvenir"), "content": s("Nouveau texte"), "pinned": b("Épinglé")}), &["id"]) },
@@ -235,7 +236,7 @@ fn calendar_items(w: &World, from: i64, to: i64) -> Vec<Value> {
 }
 
 fn rhythm_json(r: &Rhythm) -> Value {
-    json!({"mode": schedule::mode_label(&r.mode), "horaires": r.hours_label(), "horairesNote": if r.night() > 0 { "La journée de travail finit le lendemain matin : c'est une disponibilité, pas une obligation. Garde des pauses et du repos." } else { "" }, "joursTravailles": r.work_days, "plafondParJour": schedule::dur(r.max_minutes_per_day), "session": schedule::dur(r.session_minutes), "pause": schedule::dur(r.break_minutes), "pauseLongue": format!("{} après {} blocs", schedule::dur(r.long_break_minutes), r.blocks_before_long_break), "tempsLibreGarde": schedule::dur(r.flex_minutes), "pausesProtegees": r.protected.iter().map(|[a, b]| format!("{:02}:{:02}–{:02}:{:02}", a / 60, a % 60, b / 60, b % 60)).collect::<Vec<_>>(), "margeAvantRendu": format!("{} jour(s)", r.buffer_days)})
+    json!({"mode": schedule::mode_label(&r.mode), "horaires": r.hours_label(), "horairesNote": if r.night() > 0 { "La journée de travail finit le lendemain matin : c'est une disponibilité, pas une obligation. Garde des pauses et du repos." } else { "" }, "joursTravailles": r.work_days, "plafondParJour": schedule::dur(r.max_minutes_per_day), "session": schedule::dur(r.session_minutes), "pause": schedule::dur(r.break_minutes), "pauseLongue": format!("{} après {} blocs", schedule::dur(r.long_break_minutes), r.blocks_before_long_break), "tempsLibreGarde": schedule::dur(r.flex_minutes), "pausesProtegees": r.protected.iter().map(|[a, b]| format!("{:02}:{:02}–{:02}:{:02}", a / 60, a % 60, b / 60, b % 60)).collect::<Vec<_>>(), "margeAvantRendu": format!("{} jour(s)", r.buffer_days), "vacancesPrevues": r.logtime.as_ref().map(|p| p.upcoming_vacations(chrono::Local::now().date_naive()).iter().map(|v| json!({"du": v.from, "au": v.to})).collect::<Vec<_>>()).unwrap_or_default(), "joursSelonLogtime": r.logtime.is_some()})
 }
 
 fn planned_minutes(w: &World, key: &str, from: i64) -> i64 {
@@ -345,6 +346,15 @@ fn run(state: &AppState, caller: &Caller, name: &str, a: &Value) -> Result<Out> 
             read(json!({"creneaux": slots, "parJour": caps, "rappel": "Ne remplis pas tout : garde le temps libre prévu par le rythme et des pauses entre les blocs."}))
         }
         "get_rhythm" => read(rhythm_json(&Rhythm::load(&state.conn()))),
+        "get_logtime" => {
+            let today = chrono::Local::now().date_naive();
+            let l = crate::logtime::read(&state.conn(), today);
+            let mut v = crate::logplan::artix_json(&l.plan, &l.week, today);
+            v["planPersonnelEnregistre"] = json!(l.plan_saved);
+            v["officielLuLe"] = json!(l.fetched_at.map(schedule::local_iso));
+            v["attention"] = json!(l.unavailable.as_ref().map(|u| format!("Le logtime de MY Epitech n'a pas pu être lu ({u}) : le fait est inconnu, pas nul. Propose sync_my_epitech.")));
+            read(v)
+        }
         "recall" => {
             let q = need(a, "query")?;
             let scope = arg(a, "project").map(memory::project_scope);

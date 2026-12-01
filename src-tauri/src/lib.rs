@@ -47,6 +47,7 @@ pub mod hub_ideas;
 pub mod github;
 pub mod jobs;
 pub mod launcher;
+pub mod logplan;
 pub mod logtime;
 pub mod look;
 pub mod library;
@@ -460,6 +461,7 @@ pub fn run() {
             commands_my::my_import_subjects,
             commands_my::my_academic,
             commands_my::my_logtime,
+            commands_my::logtime_plan_set,
             commands_my::my_free_slots,
             #[cfg(feature = "my-write")]
             commands_mywrite::my_write_status,

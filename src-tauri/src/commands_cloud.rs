@@ -42,7 +42,7 @@ pub(crate) fn build(state: &AppState, cat: &'static str, m: &mut Masker) -> Resu
         "tasks" => serde_json::to_vec(&dto::tasks(&plan.tasks, now, m))?,
         "stats" => {
             let midnight = today.and_hms_opt(0, 0, 0).and_then(|d| d.and_local_timezone(chrono::Local).earliest()).map(|d| d.timestamp()).unwrap_or(now - 86_400);
-            serde_json::to_vec(&dto::stats(&plan.log, &plan.tasks, midnight, now))?
+            serde_json::to_vec(&dto::stats(&plan.log, &plan.tasks, midnight, now, dto::rhythm(&crate::logtime::read(&state.conn(), today))))?
         }
         _ => return Err(crate::error::AppError::new("invalid_category", "Catégorie inconnue.")),
     };

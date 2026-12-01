@@ -566,6 +566,15 @@ pub fn my_logtime(state: State<'_, AppState>) -> crate::logtime::Logtime {
     crate::logtime::read(&state.conn(), chrono::Local::now().date_naive())
 }
 
+/// Saves the personal logtime plan (checked and bounded here) and gives the week back. It only
+/// changes the user's own preferences: MY Epitech's figures are never touched.
+#[tauri::command(async)]
+pub fn logtime_plan_set(state: State<'_, AppState>, plan: crate::logplan::LogtimePlan) -> Result<crate::logtime::Logtime> {
+    let conn = state.conn();
+    crate::logplan::LogtimePlan::save(&conn, plan)?;
+    Ok(crate::logtime::read(&conn, chrono::Local::now().date_naive()))
+}
+
 /// Credits, units, skills, log time and automated test results, for Analytics.
 #[tauri::command(async)]
 pub fn my_academic(state: State<'_, AppState>) -> Result<crate::mydata::Academic> {
