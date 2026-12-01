@@ -1,5 +1,5 @@
-//! In-memory presence: open WebSocket connections per account and the status each
-//! one announced. Nothing about presence is written to disk.
+//! In-memory presence: open WebSocket connections per account and the status and
+//! activity each one announced. Nothing about presence is written to disk.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,11 +39,56 @@ impl Status {
     }
 }
 
+/// What a friend is doing, from a fixed list (anything else is ignored). Kept in memory only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Activity {
+    Available,
+    Coding,
+    Session,
+    Dnd,
+    Helping,
+    Break,
+}
+
+impl Activity {
+    /// The whitelist: an unknown value is `None`, never an error that echoes it.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "available" => Some(Self::Available),
+            "coding" => Some(Self::Coding),
+            "session" => Some(Self::Session),
+            "dnd" => Some(Self::Dnd),
+            "helping" => Some(Self::Helping),
+            "break" => Some(Self::Break),
+            _ => None,
+        }
+    }
+}
+
+/// The status friends see for an announced status and activity: `dnd` reads as busy and
+/// `break` as away, for an online connection.
+pub fn apply_activity(status: Status, activity: Option<Activity>) -> Status {
+    match (status, activity) {
+        (Status::Online, Some(Activity::Dnd)) => Status::Busy,
+        (Status::Online, Some(Activity::Break)) => Status::Away,
+        (s, _) => s,
+    }
+}
+
 struct Conn {
     tx: mpsc::Sender<String>,
-    status: Status,
+    /// The status announced by the client.
+    base: Status,
+    activity: Option<Activity>,
     device_id: String,
     token_hash: [u8; 32],
+}
+
+impl Conn {
+    fn status(&self) -> Status {
+        apply_activity(self.base, self.activity)
+    }
 }
 
 #[derive(Default)]
@@ -52,11 +97,17 @@ pub struct Presence {
     next: AtomicU64,
 }
 
-fn effective(conns: Option<&HashMap<u64, Conn>>) -> Status {
+/// The visible status and activity of an account: those of its best connection. An
+/// invisible or offline account shows no activity.
+fn effective_state(conns: Option<&HashMap<u64, Conn>>) -> (Status, Option<Activity>) {
     conns
-        .and_then(|m| m.values().map(|c| c.status.visible()).max_by_key(|s| s.rank()))
-        .filter(|s| s.rank() > 0)
-        .unwrap_or(Status::Offline)
+        .and_then(|m| m.values().map(|c| (c.status().visible(), c.activity)).max_by_key(|(s, _)| s.rank()))
+        .filter(|(s, _)| s.rank() > 0)
+        .unwrap_or((Status::Offline, None))
+}
+
+fn effective(conns: Option<&HashMap<u64, Conn>>) -> Status {
+    effective_state(conns).0
 }
 
 impl Presence {
@@ -74,26 +125,50 @@ impl Presence {
         tx: mpsc::Sender<String>,
         status: Status,
     ) -> Option<(u64, bool)> {
+        self.register_with(account, device_id, token_hash, tx, status, None)
+    }
+
+    /// `register` with the activity announced in the `hello`.
+    pub fn register_with(
+        &self,
+        account: &str,
+        device_id: &str,
+        token_hash: [u8; 32],
+        tx: mpsc::Sender<String>,
+        status: Status,
+        activity: Option<Activity>,
+    ) -> Option<(u64, bool)> {
         let mut map = self.lock();
-        let before = effective(map.get(account));
+        let before = effective_state(map.get(account));
         let conns = map.entry(account.to_string()).or_default();
         if conns.len() >= MAX_CONNECTIONS_PER_ACCOUNT {
             return None;
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        conns.insert(id, Conn { tx, status, device_id: device_id.to_string(), token_hash });
-        let after = effective(map.get(account));
+        conns.insert(id, Conn { tx, base: status, activity, device_id: device_id.to_string(), token_hash });
+        let after = effective_state(map.get(account));
         Some((id, before != after))
     }
 
     /// Updates a connection's status; true when the visible status changed.
     pub fn set_status(&self, account: &str, conn: u64, status: Status) -> bool {
+        self.set_ping(account, conn, Some(status), None)
+    }
+
+    /// A `ping`: the status and/or the activity it carries (absent: unchanged). True when
+    /// what friends see (status or activity) changed.
+    pub fn set_ping(&self, account: &str, conn: u64, status: Option<Status>, activity: Option<Activity>) -> bool {
         let mut map = self.lock();
-        let before = effective(map.get(account));
+        let before = effective_state(map.get(account));
         if let Some(c) = map.get_mut(account).and_then(|m| m.get_mut(&conn)) {
-            c.status = status;
+            if let Some(s) = status {
+                c.base = s;
+            }
+            if activity.is_some() {
+                c.activity = activity;
+            }
         }
-        before != effective(map.get(account))
+        before != effective_state(map.get(account))
     }
 
     /// True when the connection is still registered (not kicked).
@@ -104,14 +179,14 @@ impl Presence {
     /// Removes a connection; true when the visible status changed.
     pub fn unregister(&self, account: &str, conn: u64) -> bool {
         let mut map = self.lock();
-        let before = effective(map.get(account));
+        let before = effective_state(map.get(account));
         if let Some(m) = map.get_mut(account) {
             m.remove(&conn);
             if m.is_empty() {
                 map.remove(account);
             }
         }
-        before != effective(map.get(account))
+        before != effective_state(map.get(account))
     }
 
     /// Drops connections of an account (all, one device, or one session). Their
@@ -119,7 +194,7 @@ impl Presence {
     /// True when the visible status changed.
     pub fn kick(&self, account: &str, device_id: Option<&str>, token_hash: Option<&[u8; 32]>) -> bool {
         let mut map = self.lock();
-        let before = effective(map.get(account));
+        let before = effective_state(map.get(account));
         if let Some(m) = map.get_mut(account) {
             m.retain(|_, c| {
                 let dev = device_id.is_some_and(|d| d == c.device_id);
@@ -131,11 +206,25 @@ impl Presence {
                 map.remove(account);
             }
         }
-        before != effective(map.get(account))
+        before != effective_state(map.get(account))
     }
 
     pub fn status_of(&self, account: &str) -> Status {
         effective(self.lock().get(account))
+    }
+
+    /// Visible status and activity (no activity when offline or invisible).
+    pub fn state_of(&self, account: &str) -> (Status, Option<Activity>) {
+        effective_state(self.lock().get(account))
+    }
+
+    /// Best-effort delivery to the connections of one device of an account.
+    pub fn send_device(&self, account: &str, device_id: &str, msg: &str) {
+        if let Some(m) = self.lock().get(account) {
+            for c in m.values().filter(|c| c.device_id == device_id) {
+                let _ = c.tx.try_send(msg.to_string());
+            }
+        }
     }
 
     /// Best-effort delivery to every open connection of an account.
@@ -182,6 +271,23 @@ mod tests {
             assert!(p.register("b", "d", [i as u8; 32], tx(), Status::Online).is_some());
         }
         assert!(p.register("b", "d", [9; 32], tx(), Status::Online).is_none());
+    }
+
+    #[test]
+    fn activity_is_whitelisted_and_hidden_when_invisible() {
+        let p = Presence::default();
+        assert_eq!(Activity::parse("coding"), Some(Activity::Coding));
+        assert_eq!(Activity::parse("<script>"), None);
+        let (c, _) = p.register("a", "d", [1; 32], tx(), Status::Online).unwrap();
+        assert!(p.set_ping("a", c, None, Some(Activity::Coding)));
+        assert_eq!(p.state_of("a"), (Status::Online, Some(Activity::Coding)));
+        assert!(!p.set_ping("a", c, None, None), "nothing new");
+        assert!(p.set_ping("a", c, None, Some(Activity::Dnd)));
+        assert_eq!(p.state_of("a"), (Status::Busy, Some(Activity::Dnd)));
+        assert!(p.set_ping("a", c, None, Some(Activity::Break)));
+        assert_eq!(p.status_of("a"), Status::Away);
+        assert!(p.set_ping("a", c, Some(Status::Invisible), None));
+        assert_eq!(p.state_of("a"), (Status::Offline, None), "an invisible account shows no activity");
     }
 
     #[test]

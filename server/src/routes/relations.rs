@@ -18,22 +18,34 @@ use crate::social::{self, are_friends, befriend, blocked_either, has_blocked, no
 use crate::AppState;
 
 pub async fn friends(State(st): State<AppState>, Full(s): Full) -> ApiResult<Json<FriendsRes>> {
-    let res = st
+    let now = st.clock.now();
+    let mut res = st
         .db
         .call(move |c| {
             let me = s.account_id;
+            // Friendships only exist without a block, the filter keeps the rule explicit:
+            // the profile and the activity are for friends that are not blocked.
             let mut q = c.prepare(
-                "SELECT x.id, x.display_name, x.pubkey, f.created_at FROM friendships f
+                "SELECT x.id, x.display_name, x.pubkey, f.created_at, x.avatar, x.status_text, x.status_until FROM friendships f
                  JOIN accounts x ON x.id = CASE WHEN f.a = ?1 THEN f.b ELSE f.a END
-                 WHERE f.a = ?1 OR f.b = ?1 ORDER BY x.display_name",
+                 WHERE (f.a = ?1 OR f.b = ?1)
+                   AND NOT EXISTS (SELECT 1 FROM blocks k WHERE (k.blocker = ?1 AND k.blocked = x.id) OR (k.blocker = x.id AND k.blocked = ?1))
+                 ORDER BY x.display_name",
             )?;
             let friends = q
                 .query_map([&me], |r| {
+                    let until: Option<i64> = r.get(6)?;
+                    let live = until.is_none_or(|u| u > now);
                     Ok(PersonRes {
                         account_id: r.get(0)?,
                         display_name: r.get(1)?,
                         fingerprint: crypto::fingerprint(&r.get::<_, Vec<u8>>(2)?),
                         since: r.get(3)?,
+                        avatar: r.get(4)?,
+                        status_text: if live { r.get(5)? } else { None },
+                        status_until: if live { until } else { None },
+                        status: Status::Offline,
+                        activity: None,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -61,6 +73,9 @@ pub async fn friends(State(st): State<AppState>, Full(s): Full) -> ApiResult<Jso
             Ok(FriendsRes { friends, incoming, outgoing })
         })
         .await?;
+    for f in &mut res.friends {
+        (f.status, f.activity) = st.presence.state_of(&f.account_id);
+    }
     Ok(Json(res))
 }
 
@@ -185,16 +200,23 @@ pub async fn remove_friend(State(st): State<AppState>, Full(s): Full, Path(other
     check_id(&other)?;
     let me = s.account_id.clone();
     let o = other.clone();
-    st.db
+    let gone = st
+        .db
         .call(move |c| {
+            let tx = c.transaction()?;
             let (a, b) = social::ordered(&me, &o);
-            let n = c.execute("DELETE FROM friendships WHERE a = ?1 AND b = ?2", [a, b])?;
+            let n = tx.execute("DELETE FROM friendships WHERE a = ?1 AND b = ?2", [a, b])?;
             if n == 0 {
                 return Err(ApiError::NotFound);
             }
-            Ok(())
+            let gone = social::sever(&tx, &me, &o)?;
+            tx.commit()?;
+            Ok(gone)
         })
         .await?;
+    for (room, acc) in gone {
+        st.rooms.kick_member(&room, &acc);
+    }
     st.presence.send(&other, &social::presence_msg(&s.account_id, Status::Offline));
     Ok(StatusCode::NO_CONTENT)
 }
@@ -219,7 +241,8 @@ pub async fn block(State(st): State<AppState>, Full(s): Full, ApiJson(req): ApiJ
     }
     let now = st.clock.now();
     let (me, other) = (s.account_id.clone(), req.account_id.clone());
-    st.db
+    let gone = st
+        .db
         .call(move |c| {
             let tx = c.transaction()?;
             if !social::account_exists(&tx, &other)? {
@@ -232,10 +255,14 @@ pub async fn block(State(st): State<AppState>, Full(s): Full, ApiJson(req): ApiJ
                 "DELETE FROM friend_requests WHERE (from_account = ?1 AND to_account = ?2) OR (from_account = ?2 AND to_account = ?1)",
                 [&me, &other],
             )?;
+            let gone = social::sever(&tx, &me, &other)?;
             tx.commit()?;
-            Ok(())
+            Ok(gone)
         })
         .await?;
+    for (room, acc) in gone {
+        st.rooms.kick_member(&room, &acc);
+    }
     st.presence.send(&req.account_id, &social::presence_msg(&s.account_id, Status::Offline));
     Ok(StatusCode::NO_CONTENT)
 }
@@ -342,7 +369,10 @@ pub async fn presence(State(st): State<AppState>, PresenceReader(s): PresenceRea
     Ok(Json(
         friends
             .into_iter()
-            .map(|f| PresenceRes { status: st.presence.status_of(&f), account_id: f })
+            .map(|f| {
+                let (status, activity) = st.presence.state_of(&f);
+                PresenceRes { status, activity, account_id: f }
+            })
             .collect(),
     ))
 }

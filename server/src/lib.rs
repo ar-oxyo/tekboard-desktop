@@ -13,7 +13,9 @@ pub mod guard;
 pub mod log;
 pub mod presence;
 pub mod purge;
+pub mod msgkey;
 pub mod ratelimit;
+pub mod rooms;
 pub mod routes;
 pub mod shell;
 pub mod social;
@@ -32,7 +34,7 @@ use crate::db::Db;
 use crate::log::Logger;
 use crate::presence::Presence;
 use crate::ratelimit::{Limiters, RateLimiter};
-use crate::routes::{account, auth, devlog as devlog_routes, invites, pair, relations, session, sync, ws};
+use crate::routes::{account, auth, devlog as devlog_routes, invites, keys, messages, pair, relations, session, sync, ws};
 
 /// Largest JSON body accepted anywhere.
 pub const JSON_LIMIT: usize = 16 * 1024;
@@ -45,6 +47,8 @@ pub struct AppState {
     pub log: Logger,
     pub presence: Arc<Presence>,
     pub limits: Arc<Limiters>,
+    /// Live connections of the relayed rooms (Dev channel).
+    pub rooms: Arc<rooms::Hub>,
     /// The phone's page under `/m/`, when `TEKCONNECT_SHELL_DIR` is set and checks out.
     pub shell: Arc<Option<shell::Shell>>,
 }
@@ -55,10 +59,13 @@ impl AppState {
             global: RateLimiter::new(&cfg.rate_global, clock.clone()),
             public: RateLimiter::new(&cfg.rate_public, clock.clone()),
             write: RateLimiter::new(&cfg.rate_write, clock.clone()),
+            msg: RateLimiter::new(&cfg.rate_msg, clock.clone()),
+            chunk: RateLimiter::new(&cfg.rate_chunk, clock.clone()),
         };
         Self {
             db,
             cfg: Arc::new(cfg),
+            rooms: Arc::new(rooms::Hub::new(clock.clone())),
             clock,
             log,
             presence: Arc::new(Presence::default()),
@@ -113,6 +120,11 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/notifications/read", post(relations::read_notifications))
         .route("/v1/presence", get(relations::presence))
         .route("/v1/ws", get(ws::upgrade))
+        .route("/v1/keys/msg", put(keys::put_msg_key))
+        .route("/v1/accounts/{id}/keys", get(keys::account_keys))
+        .route("/v1/messages", post(messages::send.layer(DefaultBodyLimit::max(messages::MAX_SEND_BODY))))
+        .route("/v1/mailbox", get(messages::mailbox))
+        .route("/v1/mailbox/ack", post(messages::ack))
         .route("/v1/invites", get(invites::list).post(invites::create))
         .route("/v1/invites/{id}", get(invites::details).delete(invites::revoke))
         .route("/v1/invites/{id}/accept", post(invites::accept))

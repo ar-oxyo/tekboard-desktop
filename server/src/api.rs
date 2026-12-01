@@ -134,27 +134,12 @@ pub struct FriendRequestRes {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct PersonRes {
-    pub account_id: String,
-    pub display_name: String,
-    pub fingerprint: String,
-    pub since: i64,
-}
-
-#[derive(Serialize, Deserialize)]
 pub struct RequestRes {
     pub id: String,
     pub account_id: String,
     pub display_name: String,
     pub fingerprint: String,
     pub created_at: i64,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct FriendsRes {
-    pub friends: Vec<PersonRes>,
-    pub incoming: Vec<RequestRes>,
-    pub outgoing: Vec<RequestRes>,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +176,8 @@ pub struct ReadReq {
 pub struct PresenceRes {
     pub account_id: String,
     pub status: crate::presence::Status,
+    #[serde(default)]
+    pub activity: Option<crate::presence::Activity>,
 }
 
 // ---- invitations ----
@@ -461,4 +448,164 @@ pub struct SyncItemRes {
 pub struct SyncKeyRes {
     pub device_id: String,
     pub wrapped_key: String,
+}
+
+// ---- Lot 4: profile, message keys, mailbox, shares, rooms ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileReq {
+    /// Avatar descriptor (`^([a-z][0-9]{1,2}){1,8}$`, 24 characters at most); null clears it.
+    pub avatar: Option<String>,
+    /// 60 characters at most, checked like any clear-text field; null or empty clears it.
+    pub status_text: Option<String>,
+    /// Unix seconds, at most 7 days ahead; absent or null: no end date.
+    #[serde(default)]
+    pub status_until: Option<i64>,
+}
+
+/// `GET /v1/friends`: a friend, with the profile and activity only friends see.
+#[derive(Serialize, Deserialize)]
+pub struct PersonRes {
+    pub account_id: String,
+    pub display_name: String,
+    pub fingerprint: String,
+    pub since: i64,
+    pub avatar: Option<String>,
+    pub status_text: Option<String>,
+    pub status_until: Option<i64>,
+    pub status: crate::presence::Status,
+    pub activity: Option<crate::presence::Activity>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct FriendsRes {
+    pub friends: Vec<PersonRes>,
+    pub incoming: Vec<RequestRes>,
+    pub outgoing: Vec<RequestRes>,
+}
+
+/// `PUT /v1/keys/msg`: a TKK1 of the session's desktop (the device comes from the session).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MsgKeyReq {
+    pub epoch: u64,
+    #[serde(rename = "pub")]
+    pub public: String,
+    pub not_after: i64,
+    pub sig: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct AccountKeysRes {
+    /// The account key (Ed25519, base64url) and its fingerprint (hex SHA-256).
+    pub pubkey: String,
+    pub fingerprint: String,
+    pub log: Vec<crate::devlog::LogEntry>,
+    pub msg_keys: Vec<crate::msgkey::MsgKey>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendItem {
+    /// A recipient desktop (hex id).
+    pub device: String,
+    /// The recipient key epoch the item is sealed to.
+    pub epoch: u64,
+    /// The TKM1 envelope, base64url (12 KiB at most once decoded).
+    pub body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendReq {
+    pub to: String,
+    pub msg_id: String,
+    pub items: Vec<SendItem>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SendRes {
+    pub msg_id: String,
+    /// False when this `msg_id` was already stored (the answer is then 200).
+    pub created: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct MailItemRes {
+    pub seq: i64,
+    pub from: String,
+    pub from_device: String,
+    pub msg_id: String,
+    pub body: String,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct MailboxRes {
+    pub items: Vec<MailItemRes>,
+    /// More items wait after the last one returned.
+    pub more: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AckReq {
+    pub upto: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShareCreateReq {
+    pub to: String,
+    /// Size of the file in clear (the zip), 25 MiB at most.
+    pub size: u64,
+    /// `ceil(size / 1 MiB)`, 1 for an empty file.
+    pub chunks: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ShareCreateRes {
+    pub share_id: String,
+    pub expires_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ShareRes {
+    pub share_id: String,
+    /// The other account: the recipient in `out`, the sender in `in`.
+    pub account_id: String,
+    pub size: u64,
+    pub chunks: u32,
+    /// `uploading` or `ready`.
+    pub state: String,
+    /// Chunk numbers already stored.
+    pub present: Vec<u32>,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SharesRes {
+    pub out: Vec<ShareRes>,
+    #[serde(rename = "in")]
+    pub incoming: Vec<ShareRes>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct RoomRes {
+    pub room_id: String,
+    pub owner: String,
+    /// True when the caller owns (hosts) the room.
+    pub host: bool,
+    /// The owner sees every member; a member sees only the owner and itself.
+    pub members: Vec<String>,
+    pub created_at: i64,
+    pub active_at: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoomMemberReq {
+    pub account_id: String,
 }

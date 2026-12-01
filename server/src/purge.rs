@@ -12,6 +12,11 @@ pub const SPENT_REFRESH_RETENTION: i64 = 30 * 24 * 3600;
 /// A phone's expired access token is kept a day, to answer `session_expired`.
 pub const EXPIRED_ACCESS_RETENTION: i64 = 24 * 3600;
 
+/// A message key stays this long past its `not_after` (late messages still open).
+pub const EXPIRED_MSG_KEY_RETENTION: i64 = 15 * 24 * 3600;
+/// A share still uploading after this long is abandoned.
+pub const ABANDONED_UPLOAD: i64 = 24 * 3600;
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Purged {
     pub challenges: usize,
@@ -22,6 +27,10 @@ pub struct Purged {
     pub devices: usize,
     pub refresh: usize,
     pub nonces: usize,
+    pub mailbox: usize,
+    pub msg_keys: usize,
+    pub shares: usize,
+    pub rooms: usize,
 }
 
 pub fn purge(c: &mut Connection, now: i64) -> rusqlite::Result<Purged> {
@@ -62,6 +71,22 @@ pub fn purge(c: &mut Connection, now: i64) -> rusqlite::Result<Purged> {
         "DELETE FROM devices WHERE kind = 'mobile' AND revoked_at IS NOT NULL AND revoked_at <= ?1",
         params![now - REVOKED_PHONE_RETENTION],
     )?;
+    // Lot 4. The mailbox: items older than 14 days (`expires_at`), and anything addressed to
+    // a revoked desktop (its keys too).
+    p.mailbox = tx.execute(
+        "DELETE FROM mailbox WHERE expires_at <= ?1 OR to_device IN (SELECT id FROM devices WHERE revoked_at IS NOT NULL)",
+        [now],
+    )?;
+    p.msg_keys = tx.execute(
+        "DELETE FROM msg_keys WHERE not_after <= ?1 OR device_id IN (SELECT id FROM devices WHERE revoked_at IS NOT NULL)",
+        [now - EXPIRED_MSG_KEY_RETENTION],
+    )?;
+    // Shares: past their 7 days, or still uploading after 24 hours (chunks by cascade).
+    p.shares = tx.execute(
+        "DELETE FROM shares WHERE expires_at <= ?1 OR (state = 'uploading' AND created_at <= ?2)",
+        params![now, now - ABANDONED_UPLOAD],
+    )?;
+    p.rooms = tx.execute("DELETE FROM rooms WHERE active_at <= ?1", [now - crate::rooms::IDLE_ROOM_SECS])?;
     tx.commit()?;
     Ok(p)
 }

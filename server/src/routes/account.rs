@@ -114,7 +114,8 @@ pub async fn revoke_device(State(st): State<AppState>, Full(s): Full, Path(id): 
     }
     let now = st.clock.now();
     let (acc, dev) = (s.account_id.clone(), id.clone());
-    st.db
+    let keys_gone = st
+        .db
         .call(move |c| {
             let tx = c.transaction()?;
             let n = tx.execute(
@@ -125,17 +126,24 @@ pub async fn revoke_device(State(st): State<AppState>, Full(s): Full, Path(id): 
                 return Err(ApiError::NotFound);
             }
             tx.execute("DELETE FROM sessions WHERE device_id = ?1", [&dev])?;
+            // A revoked desktop receives nothing more: its message keys and its mailbox go now.
+            let keys = tx.execute("DELETE FROM msg_keys WHERE device_id = ?1", [&dev])?;
+            tx.execute("DELETE FROM mailbox WHERE to_device = ?1", [&dev])?;
             // A phone's refresh family ends with it: its next refresh says `device_revoked`.
             tx.execute(
                 "UPDATE refresh_families SET revoked_at = ?1, revoked_reason = 'device' WHERE device_id = ?2 AND revoked_at IS NULL",
                 params![now, dev],
             )?;
             tx.commit()?;
-            Ok(())
+            Ok(keys > 0)
         })
         .await?;
+    st.rooms.kick_account(&s.account_id, Some(&id));
     if st.presence.kick(&s.account_id, Some(&id), None) {
         social::broadcast_presence(&st, &s.account_id).await;
+    }
+    if keys_gone {
+        social::broadcast_to_circle(&st, &s.account_id, social::keys_msg(&s.account_id)).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -194,10 +202,14 @@ pub async fn put_wrapped_key(
 /// WAL so the rows do not linger in it. Backups follow their own rotation (DEPLOY.md).
 pub async fn delete_account(State(st): State<AppState>, Full(s): Full) -> ApiResult<StatusCode> {
     let acc = s.account_id.clone();
-    let friends = st
+    let (friends, rooms) = st
         .db
         .call(move |c| {
             let friends = social::friends_of(c, &acc)?;
+            let rooms: Vec<String> = c
+                .prepare("SELECT id FROM rooms WHERE owner = ?1")?
+                .query_map([&acc], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
             let tx = c.transaction()?;
             // Pending challenges of every key of the account: device keys and recovery key.
             tx.execute(
@@ -207,15 +219,21 @@ pub async fn delete_account(State(st): State<AppState>, Full(s): Full) -> ApiRes
                 [&acc],
             )?;
             tx.execute("DELETE FROM accounts WHERE id = ?1", [&acc])?;
+            // Everything of Lot 4 goes by cascade with the account: profile, message keys,
+            // mailbox (both ways), shares and their chunks, rooms and memberships.
             // Notifications of other people that name this account (ids are random
             // 32-hex strings, so the match cannot hit anything else).
             tx.execute("DELETE FROM notifications WHERE instr(payload, ?1) > 0", [&acc])?;
             tx.commit()?;
             let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
-            Ok(friends)
+            Ok((friends, rooms))
         })
         .await?;
     st.presence.kick(&s.account_id, None, None);
+    st.rooms.kick_account(&s.account_id, None);
+    for room in rooms {
+        st.rooms.kick_room(&room);
+    }
     let msg = social::presence_msg(&s.account_id, crate::presence::Status::Offline);
     for f in friends {
         st.presence.send(&f, &msg);
