@@ -12,7 +12,7 @@ use serde_json::json;
 
 use common::{blob, key, phone_key, User, H};
 use tekconnect_server::config::{Config, Rate};
-use tekconnect_server::crypto;
+use tekconnect_server::{crypto, db};
 
 /// One device of an account: its token and id.
 #[derive(Clone)]
@@ -251,3 +251,104 @@ async fn a_phone_polls_its_claim_beyond_the_public_limit() {
     assert_eq!(h.post(&format!("/v1/pair/{id}/claim"), None, json!({ "claim": wrong })).await.status, StatusCode::FORBIDDEN);
 }
 
+#[tokio::test]
+async fn an_account_has_at_most_ten_active_devices() {
+    let h = H::new();
+    let a = h.signup("Alice").await;
+    let mut phones = Vec::new();
+    for _ in 0..8 {
+        phones.push(h.pair_phone(&a).await);
+    }
+    // Nine devices: two pairings may open, only one may be confirmed.
+    let open = || {
+        let (h, t) = (&h, a.token.clone());
+        async move {
+            let p = h.post("/v1/pair", Some(&t), json!({})).await;
+            assert_eq!(p.status, StatusCode::CREATED, "{}", p.text());
+            let id = p.json()["pair_id"].as_str().unwrap().to_string();
+            h.post(&format!("/v1/pair/{id}/offer"), None, json!({ "phone_pubkey": phone_key(), "mac": crypto::b64(&[7u8; 32]) })).await;
+            id
+        }
+    };
+    let (p1, p2) = (open().await, open().await);
+    let confirm = |id: String| {
+        let (h, t) = (&h, a.token.clone());
+        async move {
+            h.post(&format!("/v1/pair/{id}/confirm"), Some(&t), json!({ "wrapped_key": crypto::b64(&[9u8; 92]), "device_name": "Téléphone" })).await
+        }
+    };
+    assert_eq!(confirm(p1).await.status, StatusCode::OK);
+    let r = confirm(p2).await;
+    assert_eq!((r.status, r.json()["error"].as_str()), (StatusCode::CONFLICT, Some("too_many_devices")));
+    let r = h.post("/v1/pair", Some(&a.token), json!({})).await;
+    assert_eq!((r.status, r.json()["error"].as_str()), (StatusCode::CONFLICT, Some("too_many_devices")));
+    assert_eq!(h.count(&format!("SELECT COUNT(*) FROM devices WHERE account_id = '{}' AND revoked_at IS NULL", a.account_id)), 10);
+    // Revoking one makes room again; another account is not concerned.
+    assert_eq!(h.delete(&format!("/v1/devices/{}", phones[0].1), Some(&a.token)).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(h.post("/v1/pair", Some(&a.token), json!({})).await.status, StatusCode::CREATED);
+    let b = h.signup("Bob").await;
+    h.pair_phone(&b).await;
+}
+
+#[tokio::test]
+async fn a_create_and_revoke_loop_keeps_few_invitations() {
+    let h = H::new();
+    let a = h.signup("Alice").await;
+    let b = h.signup("Bob").await;
+    let kept = h.post("/v1/invites", Some(&b.token), json!({ "kind": "friend" })).await.json()["id"].as_str().unwrap().to_string();
+    h.delete(&format!("/v1/invites/{kept}"), Some(&b.token)).await;
+    let mut last = String::new();
+    for _ in 0..150 {
+        let r = h.post("/v1/invites", Some(&a.token), json!({ "kind": "friend" })).await;
+        assert_eq!(r.status, StatusCode::CREATED);
+        last = r.json()["id"].as_str().unwrap().to_string();
+        assert_eq!(h.delete(&format!("/v1/invites/{last}"), Some(&a.token)).await.status, StatusCode::NO_CONTENT);
+        h.clock.advance(1);
+    }
+    let rows = h.count(&format!("SELECT COUNT(*) FROM invites WHERE account_id = '{}'", a.account_id));
+    assert!(rows <= 101, "{rows} rows");
+    let list = h.get("/v1/invites", Some(&a.token)).await.json();
+    assert_eq!(list[0]["id"], last.as_str(), "the newest are kept");
+    assert_eq!(h.count(&format!("SELECT COUNT(*) FROM invites WHERE id = '{kept}'")), 1, "another account's rows are not touched");
+}
+
+#[tokio::test]
+async fn logging_in_again_and_again_keeps_five_sessions() {
+    let h = H::new();
+    let mut a = h.signup("Alice").await;
+    let origin = h.state.cfg.public_url.clone();
+    let mut tokens = vec![a.token.clone()];
+    for _ in 0..7 {
+        let r = h.login_with(&a.key, &origin, "Alice").await;
+        assert_eq!(r.status, StatusCode::OK);
+        tokens.push(r.json()["token"].as_str().unwrap().to_string());
+    }
+    assert_eq!(h.count(&format!("SELECT COUNT(*) FROM sessions WHERE device_id = '{}'", a.device_id)), 5);
+    assert_eq!(h.get("/v1/me", Some(&tokens[0])).await.status, StatusCode::UNAUTHORIZED, "the oldest went");
+    for t in &tokens[3..] {
+        assert_eq!(h.get("/v1/me", Some(t)).await.status, StatusCode::OK);
+    }
+    // A phone's session is not counted with the desktop's.
+    a.token = tokens.last().unwrap().clone();
+    let (phone, _) = h.pair_phone(&a).await;
+    h.login_with(&a.key, &origin, "Alice").await;
+    assert_eq!(h.get("/v1/sync", Some(&phone)).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_full_database_answers_507_and_deletions_still_work() {
+    let h = H::new();
+    let a = h.signup("Alice").await;
+    let b = h.signup("Bob").await;
+    assert_eq!(h.put_blob_v("agenda", &a.token, blob(300 * 1024), Some(1)).await.status, StatusCode::OK);
+    let pages = h.count("PRAGMA page_count") as u64;
+    let page = h.count("PRAGMA page_size") as u64;
+    h.state.db.with(|c| db::limit_size(c, (pages + 8) * page)).unwrap();
+
+    let r = h.put_blob_v("projects", &b.token, blob(300 * 1024), Some(1)).await;
+    assert_eq!((r.status, r.json()["error"].as_str()), (StatusCode::INSUFFICIENT_STORAGE, Some("storage_full")));
+    assert_eq!(h.get("/v1/me", Some(&b.token)).await.status, StatusCode::OK, "reads go on");
+    // The owner frees room; the other account can write again.
+    assert_eq!(h.delete("/v1/sync/agenda", Some(&a.token)).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(h.put_blob_v("projects", &b.token, blob(300 * 1024), Some(1)).await.status, StatusCode::OK);
+}

@@ -911,3 +911,27 @@ async fn purge_follows_the_injected_clock() {
     h.clock.advance(20);
     assert_eq!(run(&h).msg_keys, 1);
 }
+
+#[tokio::test]
+async fn t15_a_recovery_drops_the_old_desktops_keys_and_mail_and_tells_friends() {
+    let h = H::new();
+    let (a, rec) = common::signup_with_recovery(&h, "Alice").await;
+    let b = h.signup("Bob").await;
+    h.befriend(&a, &b).await;
+    assert_eq!(put_key(&h, &desk(&a), 1).await.status, StatusCode::NO_CONTENT);
+    let r = send_msg(&h, &desk(&b), &a.account_id, &crypto::new_id(), &[(&a.device_id, 1)]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
+    let addr = serve(&h).await;
+    let mut bws = presence_ws(addr, &b.token, None).await;
+
+    let new_key = key();
+    let r = common::recover(&h, &rec, &rec, &new_key, &new_key).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+    let acc = &a.account_id;
+    assert_eq!(h.count(&format!("SELECT COUNT(*) FROM msg_keys WHERE account_id = '{acc}'")), 0);
+    assert_eq!(h.count(&format!("SELECT COUNT(*) FROM mailbox WHERE to_account = '{acc}'")), 0);
+    let keys = h.get(&format!("/v1/accounts/{acc}/keys"), Some(&b.token)).await.json();
+    assert_eq!(keys["msg_keys"].as_array().map(Vec::len), Some(0));
+    let pushed = until(&mut bws, "keys").await.expect("the friend is told to fetch the keys again");
+    assert_eq!(pushed["account_id"], acc.as_str());
+}

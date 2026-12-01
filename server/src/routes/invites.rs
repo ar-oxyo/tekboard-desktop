@@ -18,6 +18,9 @@ pub const DEFAULT_TTL_DAYS: u32 = 7;
 pub const MAX_TTL_DAYS: u32 = 30;
 pub const MAX_USES: u32 = 50;
 pub const MAX_ACTIVE_INVITES: i64 = 50;
+/// Revoked, expired or used-up invitations an account keeps (the newest); older ones go
+/// when it creates a new one, so a create-and-revoke loop cannot pile up rows.
+pub const MAX_DEAD_INVITES: i64 = 100;
 const DAY: i64 = 24 * 3600;
 
 struct Invite {
@@ -151,6 +154,13 @@ pub async fn create(State(st): State<AppState>, Full(s): Full, ApiJson(req): Api
             if active >= MAX_ACTIVE_INVITES {
                 return Err(ApiError::Conflict("too_many_invites"));
             }
+            c.execute(
+                "DELETE FROM invites WHERE id IN
+                   (SELECT id FROM invites WHERE account_id = ?1
+                      AND NOT (revoked_at IS NULL AND expires_at > ?2 AND uses < max_uses)
+                    ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?3)",
+                params![inv.owner, now, MAX_DEAD_INVITES],
+            )?;
             c.execute(
                 "INSERT INTO invites (id, account_id, kind, permissions, target, show_name, preview_title, preview_message,
                                       max_uses, uses, created_at, expires_at)

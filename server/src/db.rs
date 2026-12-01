@@ -290,6 +290,15 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+/// Caps the database file at about `bytes` (SQLite `max_page_count`): past it, a write that
+/// needs a new page fails with `SQLITE_FULL` (507 `storage_full` for the client) instead of
+/// filling the disk. A database already larger keeps its size as the cap.
+pub fn limit_size(conn: &Connection, bytes: u64) -> rusqlite::Result<u64> {
+    let page: u64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+    let pages = (bytes / page.max(512)).max(1);
+    conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| r.get(0))
+}
+
 pub fn open_memory() -> rusqlite::Result<Connection> {
     let mut conn = Connection::open_in_memory()?;
     configure(&conn, false)?;
