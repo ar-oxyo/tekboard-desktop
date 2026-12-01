@@ -3,7 +3,7 @@
 // Loaded by main.tsx only when `import.meta.env.DEV` and outside the Tauri webview; never
 // part of a production bundle.
 //
-// URL parameters: `?page=projects&theme=aurora&mode=light&sheet=<path>&empty=1&fail=cmd1,cmd2&lite=1&dev=1`
+// URL parameters: `?hubopen=1` opens that HUB project; `?page=projects&theme=aurora&mode=light&sheet=<path>&empty=1&fail=cmd1,cmd2&lite=1&dev=1`
 //   empty  every list comes back empty (empty states)
 //   fail   these commands reject (error states)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
@@ -45,7 +45,7 @@ export function installMock() {
   if (mode) localStorage.setItem("tekboard.colorMode", mode);
   const seeded = fixtures.ui_prefs_get;
   // ?lite=1 starts in light mode, ?dev=1 with the developer mode on.
-  const prefs: Record<string, unknown> = { ...((typeof seeded === "function" ? seeded({}, params) : seeded) as object), ...(mode ? { colorMode: mode } : {}), ...(params.has("lite") ? { lite: params.get("lite") !== "0" } : {}), ...(params.has("dev") ? { devMode: true } : {}) };
+  const prefs: Record<string, unknown> = { ...((typeof seeded === "function" ? seeded({}, params) : seeded) as object), ...(mode ? { colorMode: mode } : {}), ...(params.get("hubopen") ? { "hub.open": Number(params.get("hubopen")) } : {}), ...(params.has("lite") ? { lite: params.get("lite") !== "0" } : {}), ...(params.has("dev") ? { devMode: true } : {}) };
   if (params.has("lite")) localStorage.setItem("tekboard.lite", params.get("lite") !== "0" ? "on" : "off");
 
   // ?open=artix|inbox|palette|shortcuts|capture|share|share-note|received|invite|pair opens an overlay once the app has started.

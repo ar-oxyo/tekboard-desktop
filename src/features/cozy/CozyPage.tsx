@@ -35,7 +35,7 @@ const PREVIEW: Array<{ cmd: string; label: string }> = [
   { cmd: "season-auto", label: t("Saison réelle") },
 ];
 
-export function CozyPage() {
+export function CozyPage({ embedded }: { embedded?: boolean } = {}) {
   const qc = useQueryClient();
   const home = useHome();
   const toast = useUi((s) => s.toast);
@@ -64,11 +64,12 @@ export function CozyPage() {
   }
   if (status.error || !status.data) return <ErrorNote>{asAppError(status.error).message}</ErrorNote>;
   const s = status.data;
+  const intro = t("Ton compagnon de bureau. Les changements s'appliquent tout de suite ; la configuration précédente est sauvegardée à chaque fois.");
 
   if (!s.installed) {
     return (
       <>
-        <PageHeader title="Cozy Fox" />
+        {!embedded && <PageHeader title="Cozy Fox" />}
         <Card>
           <EmptyState icon={<PawPrint className="size-6" />} title={t("Cozy Fox n'est pas installé ici")}>
             <span className="selectable">
@@ -85,7 +86,8 @@ export function CozyPage() {
 
   return (
     <>
-      <PageHeader title="Cozy Fox" subtitle={t("Ton compagnon de bureau. Les changements s'appliquent tout de suite ; la configuration précédente est sauvegardée à chaque fois.")} />
+      {!embedded && <PageHeader title="Cozy Fox" subtitle={intro} />}
+      {embedded && <p className="mb-4 max-w-3xl text-sm text-muted">{intro}</p>}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <div className="flex flex-col gap-4">
           <Card>

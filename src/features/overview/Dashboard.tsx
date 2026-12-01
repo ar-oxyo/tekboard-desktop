@@ -139,10 +139,10 @@ export function HeroNow() {
 
   return (
     <div className="flex flex-col gap-3">
-      <section aria-label={t("Maintenant")} className="flex flex-col gap-4 rounded-[14px] border border-line bg-surface px-7 py-6">
+      <section aria-label={t("Maintenant")} className="flex flex-col gap-4 rounded-(--radius-card) border border-line bg-surface px-7 py-6">
         <div className="flex items-center justify-between gap-4">
           <span className="flex items-center gap-2 text-sm font-semibold text-accent-strong">
-            <span aria-hidden className="size-2 rounded-full bg-accent shadow-[0_0_0_4px_var(--color-accent-soft)]" />
+            <span aria-hidden className="size-1.5 rounded-full bg-accent" />
             {status}
             {data.loading && <Spinner />}
           </span>

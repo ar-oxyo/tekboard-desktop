@@ -4456,4 +4456,10 @@ export const en: Record<string, string> = {
   "Vérifie le code avant de lui écrire.": "Check the code before writing to them.",
   "{n} te propose un fichier": "{n} offers you a file",
   "{n} t'invite dans son espace": "{n} invites you to their space",
+  "Estimations personnelles : jamais une validation officielle. Les crédits obtenus restent ceux de MY Epitech.": "Personal estimates, never an official validation. Credits earned remain those of MY Epitech.",
+  "{n} sans estimation": "{n} without an estimate",
+  "Appliquée dès l'enregistrement.": "Applied as soon as you save.",
+  "Seuls les projets Epitech apparaissent. Décoche pour voir aussi les tiens.": "Only Epitech projects appear. Untick to see your own too.",
+  "Modifier les fichiers": "Edit the files",
+  "Fichier binaire · {s}": "Binary file · {s}",
 };

@@ -609,11 +609,11 @@ function TablePanel({ space, meFp, def, state, dndInFocus, setDndInFocus }: { sp
         </ul>
 
         {/* The three main actions */}
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-[1.25fr_1fr_1fr] gap-1.5">
           {state.focus ? (
             <Button size="sm" variant="secondary" icon={<Square className="size-3.5" />} onClick={() => send({ t: "space.focus", space: space.id, table: def.id, action: "stop" })}>{t("Fin du focus")}</Button>
           ) : (
-            <Button size="sm" variant="secondary" icon={<Timer className="size-3.5" />} onClick={() => send({ t: "space.focus", space: space.id, table: def.id, action: "start", workMin: work, breakMin: rest })} title={t("{w} min de travail, {r} min de pause, pour toute la table", { w: work, r: rest })}>{t("Focus")}</Button>
+            <Button size="sm" variant="primary" icon={<Timer className="size-3.5" />} onClick={() => send({ t: "space.focus", space: space.id, table: def.id, action: "start", workMin: work, breakMin: rest })} title={t("{w} min de travail, {r} min de pause, pour toute la table", { w: work, r: rest })}>{t("Focus")}</Button>
           )}
           <Menu trigger={<Button size="sm" variant="secondary" className="w-full" icon={<Music className="size-3.5" />}>{source ? t("Partagée") : t("Ma musique")}</Button>} label={t("Ma musique")}>
             <MenuLabel>{t("Partager ce que j'écoute")}</MenuLabel>

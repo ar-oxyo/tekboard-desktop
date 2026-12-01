@@ -5,6 +5,7 @@ import { LoaderCircle } from "lucide-react";
 import { useLite } from "./lite";
 import { CoverArt } from "./print";
 import { defaultCover } from "../lib/cover";
+import { t } from "../lib/i18n";
 
 export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
@@ -80,6 +81,39 @@ export function IconButton({ label, active, children, className, ...rest }: Icon
 
 export function Spinner({ className }: { className?: string }) {
   return <LoaderCircle aria-hidden className={cn("anim-spin size-3.5", className)} />;
+}
+
+/**
+ * What a screen looks like before it has data: still blocks in the final layout (no shimmer,
+ * nothing that moves), so the content lands where the placeholder was. `covers`: the portfolio's
+ * grid of prints; `rows`: a list.
+ */
+export function Skeleton({ shape = "rows", count }: { shape?: "covers" | "rows"; count?: number }) {
+  const n = count ?? (shape === "covers" ? 3 : 5);
+  return (
+    <div role="status" aria-busy="true" aria-label={t("Lecture…")}>
+      {shape === "covers" ? (
+        <div className="grid grid-cols-1 gap-x-5 gap-y-7 @2xl:grid-cols-2 @5xl:grid-cols-3">
+          {Array.from({ length: n }, (_, i) => (
+            <div key={i} className="flex flex-col gap-2.5">
+              <div className="aspect-[16/10] rounded-sm border border-line bg-well" />
+              <div className="h-3.5 w-1/2 rounded-sm bg-ink/5" />
+              <div className="h-3 w-5/6 rounded-sm bg-ink/5" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="flex flex-col">
+          {Array.from({ length: n }, (_, i) => (
+            <div key={i} className="flex h-11 items-center gap-3 border-b border-line">
+              <div className="size-3.5 rounded-full bg-ink/5" />
+              <div className="h-3 rounded-sm bg-ink/5" style={{ width: `${70 - ((i * 13) % 30)}%` }} />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function Card({ children, className, hero }: { children: ReactNode; className?: string; hero?: boolean }) {

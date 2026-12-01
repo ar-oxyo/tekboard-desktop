@@ -4,9 +4,9 @@
 // credits as the student's own estimate, never an official figure. Light mode keeps rows.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Plus, Rocket, Users, X } from "lucide-react";
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { Detail, Hint, useLite } from "../../components/lite";
-import { Button, cn, EmptyState, ErrorNote, IconButton, Input, Meter, PageHeader, Spinner } from "../../components/ui";
+import { Button, cn, EmptyState, ErrorNote, IconButton, Input, Meter, PageHeader, Skeleton } from "../../components/ui";
 import { api, asAppError, type HubFacts, type HubProject } from "../../lib/api";
 import { usePref } from "../../lib/hooks";
 import { creditTotals, stageIndex, stageLabel, text, WORK_STAGES } from "../../lib/hub";
@@ -81,9 +81,7 @@ function HubList({ rows, loading, error, onOpen }: { rows?: Array<{ project: Hub
       {error ? (
         <ErrorNote title={t("Projets HUB illisibles")}>{asAppError(error).message}</ErrorNote>
       ) : loading ? (
-        <p className="flex items-center gap-2 py-16 text-muted">
-          <Spinner /> {t("Lecture…")}
-        </p>
+        <Skeleton shape="covers" />
       ) : all.length === 0 && !creating ? (
         <EmptyState icon={<Rocket className="size-6" />} title={t("Aucun projet HUB")} action={<Button onClick={() => setCreating(true)}>{t("Créer un projet")}</Button>}>
           {t("Une idée suffit pour commencer : TekBoard t'accompagne jusqu'à la présentation.")}
@@ -132,8 +130,8 @@ function Shelf({ rows, lite, onOpen }: { rows: Row[]; lite: boolean; onOpen: (id
     );
   return (
     <ul className="grid grid-cols-1 gap-x-5 gap-y-7 @2xl:grid-cols-2 @5xl:grid-cols-3">
-      {rows.map((r) => (
-        <CoverCard key={r.project.id} project={r.project} facts={r.facts} onOpen={() => onOpen(r.project.id)} />
+      {rows.map((r, n) => (
+        <CoverCard key={r.project.id} rank={n} project={r.project} facts={r.facts} onOpen={() => onOpen(r.project.id)} />
       ))}
     </ul>
   );
@@ -143,12 +141,12 @@ const factsOf = (f: HubFacts, lite: boolean) =>
   [f.milestones > 0 ? t("{a}/{b} jalons", { a: f.milestonesDone, b: f.milestones }) : null, f.tasks > 0 && !lite ? t("{a}/{b} tâches", { a: f.tasksDone, b: f.tasks }) : null, f.minutesWorked > 0 ? t("{d} travaillées", { d: fmtDur(f.minutesWorked) }) : null].filter(Boolean) as string[];
 
 /** One project in the portfolio: its print, its name, where it stands. */
-function CoverCard({ project: p, facts: f, onOpen }: { project: HubProject; facts: HubFacts; onOpen: () => void }) {
+function CoverCard({ project: p, facts: f, rank, onOpen }: { project: HubProject; facts: HubFacts; rank: number; onOpen: () => void }) {
   const step = stageIndex(p.stage);
   const facts = factsOf(f, false);
   const pitch = text(p, "pitch");
   return (
-    <li>
+    <li className="item-in" style={{ "--i": rank } as CSSProperties}>
       <button type="button" onClick={onOpen} className="group lift flex w-full flex-col gap-2.5 text-left">
         <span className="relative block aspect-[16/10] w-full overflow-hidden rounded-sm border border-line group-hover:border-line-strong">
           <Cover bare seed={`project:${p.id}`} value={text(p, "cover")} className="size-full" />
@@ -258,16 +256,12 @@ function Credits({ projects }: { projects: HubProject[] }) {
             </button>
           )}
         </span>
-        <span className="text-sm text-muted tabular-nums" title={t("Somme des fourchettes que tu as estimées : basse, au milieu, haute.")}>
-          {t("Estimé : {lo} à {hi}", { lo: totals.low, hi: totals.high })}
+        <span className="text-sm text-muted tabular-nums" title={`${t("Somme des fourchettes que tu as estimées : basse, au milieu, haute.")} ${t("Estimations personnelles : jamais une validation officielle. Les crédits obtenus restent ceux de MY Epitech.")}${totals.unestimated > 0 ? ` ${plural(totals.unestimated, "{n} projet sans estimation.", "{n} projets sans estimation.")}` : ""}`}>
+          {t("Estimé : {lo} à {hi}", { lo: totals.low, hi: totals.high })}{totals.unestimated > 0 && <span className="text-faint"> · {t("{n} sans estimation", { n: totals.unestimated })}</span>}
           {totals.finished > 0 && <span className="text-faint"> · {t("{n} sur des projets terminés", { n: totals.finished })}</span>}
         </span>
       </div>
       {goal !== null && goal > 0 && <Meter className="mt-2" value={totals.likely} max={goal} label={t("Estimation probable par rapport à l'objectif")} />}
-      <Hint className="mt-1.5">
-        {t("Estimations personnelles, à partir des fourchettes de tes projets : jamais une validation officielle. Les crédits obtenus restent ceux de MY Epitech.")}
-        {totals.unestimated > 0 ? ` ${plural(totals.unestimated, "{n} projet sans estimation.", "{n} projets sans estimation.")}` : ""}
-      </Hint>
     </section>
   );
 }

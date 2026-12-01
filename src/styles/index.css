@@ -948,6 +948,47 @@ code,
     fill 200ms var(--ease) !important;
 }
 
+/* Native checkboxes, drawn with the design's tokens so they sit with the rest of the controls.
+   The tick is a plain border, no image: it follows light, dark and every ambiance. */
+input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 4px;
+  background: var(--color-surface);
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+input[type="checkbox"]:enabled:hover {
+  border-color: var(--color-accent);
+}
+input[type="checkbox"]:checked {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+input[type="checkbox"]:checked::after {
+  content: "";
+  width: 0.5rem;
+  height: 0.25rem;
+  margin-top: -0.1rem;
+  border-left: 2px solid var(--color-on-accent);
+  border-bottom: 2px solid var(--color-on-accent);
+  transform: rotate(-45deg);
+}
+input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
 /* Animations switched off in Settings: everything lands at once. */
 :root[data-motion="off"] *,
 :root[data-motion="off"] *::before,
@@ -1108,6 +1149,16 @@ code,
 }
 .anim-spin {
   animation: spin 0.7s linear infinite;
+}
+/* A list item or a panel that arrives: it rises a few pixels, one after the other (`--i` is its
+   rank, capped at 8). Once, never in a loop; off in lite mode, with animations off and under
+   prefers-reduced-motion (the global rules above and below). */
+.item-in {
+  animation: rise-in var(--dur-base) var(--ease) both;
+  animation-delay: calc(min(var(--i, 0), 8) * 28ms);
+}
+:root[data-lite] .item-in {
+  animation: none;
 }
 /* A tap that counts (the version in Settings → About): the text gives a little. */
 @keyframes tap-pop {
