@@ -212,6 +212,10 @@ unique) et par activité.
   avant, jamais sur une séance fermée, complète ou dont tous les créneaux voulus sont pris. Une
   demande donne au plus une inscription : dès qu'un créneau passe, les autres sont abandonnés ;
   au plus deux envois par demande, le second seulement après une relecture « pas inscrit ».
+- **État relu avant chaque envoi** : l'annulation, le retrait du consentement, le désarmement ou
+  l'interrupteur coupé pendant un tour empêchent le POST (relecture de la ligne juste après
+  `reserve_write` et juste avant l'envoi). Les états `registered`, `expired`, `failed` et
+  `cancelled` sont définitifs : chaque `UPDATE` d'un tour exige un état actif.
 - **Écriture réelle** : toujours soumise à l'envoi réel armé pour la session en cours. Non armé,
   une demande automatique ne fait que notifier.
 - **Résultat** : relecture, journal, notification système (`notify-send` sous Linux, `osascript`

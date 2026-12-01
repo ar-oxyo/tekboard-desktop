@@ -117,8 +117,18 @@ pub fn get(conn: &Connection, id: i64) -> Option<Prereg> {
     conn.query_row(&format!("SELECT {COLUMNS} FROM my_prereg WHERE id = ?1"), [id], row).optional().ok().flatten()
 }
 
-fn set_state(conn: &Connection, id: i64, state: &str, result: Option<&str>, now: i64) {
-    let _ = conn.execute("UPDATE my_prereg SET state = ?2, result = COALESCE(?3, result), updated_at = ?4 WHERE id = ?1", params![id, state, result, now]);
+/// Moves an active request to `state`. Finished states (`registered`, `expired`, `failed`,
+/// `cancelled`) are final: `false` when the request is no longer active, nothing changed.
+fn set_state(conn: &Connection, id: i64, state: &str, result: Option<&str>, now: i64) -> bool {
+    conn.execute(&format!("UPDATE my_prereg SET state = ?2, result = COALESCE(?3, result), updated_at = ?4 WHERE id = ?1 AND state IN {ACTIVE}"), params![id, state, result, now]).is_ok_and(|n| n > 0)
+}
+
+/// The request as it is in the database right now, fit for an automatic write: still active,
+/// consent given, function on, real send armed for this session, not registered yet.
+fn may_write(state: &WriteState, conn: &Connection, token: &Token, id: i64) -> bool {
+    get(conn, id).is_some_and(|p| ["waiting", "available", "registering", "full"].contains(&p.state.as_str()) && p.auto && p.consent_at.is_some())
+        && mywrite::enabled(conn)
+        && state.armed_for(Some(token))
 }
 
 /// A registration confirmed by hand (or by the scheduler) fulfils the request on that session.
@@ -460,8 +470,9 @@ pub fn tick(state: &WriteState, ctx: &Ctx, jitter: &mut dyn FnMut() -> i64) -> T
     let mut live = Vec::new();
     for p in items {
         if now >= p.closes_at {
-            set_state(&ctx.conn(), p.id, "expired", Some("deadline"), now);
-            t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "expired", title: p.title.clone(), reason: Some("deadline".into()) });
+            if set_state(&ctx.conn(), p.id, "expired", Some("deadline"), now) {
+                t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "expired", title: p.title.clone(), reason: Some("deadline".into()) });
+            }
         } else {
             live.push(p);
         }
@@ -485,11 +496,14 @@ pub fn tick(state: &WriteState, ctx: &Ctx, jitter: &mut dyn FnMut() -> i64) -> T
         }
         let found = look(ctx, token, p, &mut t.reads);
         let conn = || ctx.conn();
+        // `false`: the request is no longer active (cancelled meanwhile…): this round leaves it alone.
         let tried = |state: &str, result: &str, next: Option<i64>, errors: i64| {
-            let _ = conn().execute(
-                "UPDATE my_prereg SET state = ?2, result = ?3, next_try_at = ?4, errors = ?5, attempts = attempts + 1, last_try_at = ?6, updated_at = ?6 WHERE id = ?1",
-                params![p.id, state, result, next, errors, now],
-            );
+            conn()
+                .execute(
+                    &format!("UPDATE my_prereg SET state = ?2, result = ?3, next_try_at = ?4, errors = ?5, attempts = attempts + 1, last_try_at = ?6, updated_at = ?6 WHERE id = ?1 AND state IN {ACTIVE}"),
+                    params![p.id, state, result, next, errors, now],
+                )
+                .is_ok_and(|n| n > 0)
         };
         match found {
             Found::Session => {
@@ -498,33 +512,42 @@ pub fn tick(state: &WriteState, ctx: &Ctx, jitter: &mut dyn FnMut() -> i64) -> T
                 t.next_at = Some(now + 60);
                 return t;
             }
-            Found::Error(kind) => tried(if p.state == "registering" { "registering" } else { "waiting" }, kind, Some(backoff(now, p.errors + 1, jitter)), p.errors + 1),
+            Found::Error(kind) => {
+                tried(if p.state == "registering" { "registering" } else { "waiting" }, kind, Some(backoff(now, p.errors + 1, jitter)), p.errors + 1);
+            }
             Found::Registered(at) => {
                 let slot = at.and_then(|at| myactivities::known_slots_of(p.event_id, None, None, now).and_then(|v| v.into_iter().find(|s| chrono::DateTime::parse_from_rfc3339(&s.start).ok().map(|d| d.timestamp()) == Some(at))).map(|s| s.id));
-                tried("registered", if p.sends > 0 { "registered" } else { "already" }, None, 0);
-                let _ = conn().execute("UPDATE my_prereg SET slot_id = COALESCE(?2, slot_id) WHERE id = ?1", params![p.id, slot]);
+                let _ = conn().execute("UPDATE my_prereg SET slot_id = COALESCE(?2, slot_id) WHERE id = ?1 AND state IN ('registering','waiting','available','full')", params![p.id, slot]);
+                if !tried("registered", if p.sends > 0 { "registered" } else { "already" }, None, 0) {
+                    continue;
+                }
                 t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "registered", title: p.title.clone(), reason: None });
             }
             Found::Closed => {
-                tried("expired", "deadline", None, 0);
-                t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "expired", title: p.title.clone(), reason: Some("deadline".into()) });
+                if tried("expired", "deadline", None, 0) {
+                    t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "expired", title: p.title.clone(), reason: Some("deadline".into()) });
+                }
             }
-            Found::Full => tried("full", "full", Some(next_poll(now, jitter)), 0),
+            Found::Full => {
+                tried("full", "full", Some(next_poll(now, jitter)), 0);
+            }
             Found::OtherSession => {
-                tried("failed", "other_session", None, 0);
+                if !tried("failed", "other_session", None, 0) {
+                    continue;
+                }
                 t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "failed", title: p.title.clone(), reason: Some("other_session".into()) });
             }
             Found::Free(target, slot_start) => {
                 if !p.auto || !armed {
-                    tried("available", "seat_free", Some(next_poll(now, jitter)), 0);
-                    if p.state != "available" {
+                    if tried("available", "seat_free", Some(next_poll(now, jitter)), 0) && p.state != "available" {
                         t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "available", title: p.title.clone(), reason: Some(if p.auto { "disarmed" } else { "no_consent" }.into()) });
                     }
                     continue;
                 }
                 if p.sends >= MAX_SENDS {
-                    tried("failed", "too_many_sends", None, 0);
-                    t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "failed", title: p.title.clone(), reason: Some("too_many_sends".into()) });
+                    if tried("failed", "too_many_sends", None, 0) {
+                        t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "failed", title: p.title.clone(), reason: Some("too_many_sends".into()) });
+                    }
                     continue;
                 }
                 if state.reserve_write(now).is_err() {
@@ -532,8 +555,26 @@ pub fn tick(state: &WriteState, ctx: &Ctx, jitter: &mut dyn FnMut() -> i64) -> T
                     tried(&p.state, "busy", Some(now + mywrite::MIN_INTERVAL_SECS + jitter().clamp(0, 30)), p.errors);
                     continue;
                 }
-                let _ = conn().execute("UPDATE my_prereg SET state = 'registering', sends = sends + 1, attempts = attempts + 1, last_try_at = ?2, updated_at = ?2 WHERE id = ?1", params![p.id, now]);
+                // The snapshot may be old (a look takes seconds): read the request again, right after
+                // taking the right to write, and once more right before the POST.
+                if !may_write(state, &conn(), token, p.id) {
+                    state.release_write();
+                    continue;
+                }
                 ctx.transport.pause();
+                let go = {
+                    let c = conn();
+                    may_write(state, &c, token, p.id)
+                        && c.execute(
+                            &format!("UPDATE my_prereg SET state = 'registering', sends = sends + 1, attempts = attempts + 1, last_try_at = ?2, updated_at = ?2 WHERE id = ?1 AND state IN {ACTIVE} AND auto = 1 AND consent_at IS NOT NULL"),
+                            params![p.id, now],
+                        )
+                        .is_ok_and(|n| n > 0)
+                };
+                if !go {
+                    state.release_write();
+                    continue;
+                }
                 let w = mywrite::Write { action: Action::Register, target, slot_start, around: around_of(p), request: Request::for_target(Action::Register, target) };
                 let out = mywrite::perform(ctx, token, &w);
                 state.release_write();
@@ -541,29 +582,29 @@ pub fn tick(state: &WriteState, ctx: &Ctx, jitter: &mut dyn FnMut() -> i64) -> T
                 mywrite::settle(state, ctx, "auto", &p.title, &out);
                 let kind = out.error.as_ref().map(|e| e.kind);
                 if out.confirmed {
-                    let _ = conn().execute("UPDATE my_prereg SET errors = 0, next_try_at = NULL, slot_id = ?2 WHERE id = ?1", params![p.id, target.slot_id]);
+                    // `settle` may already have made it `registered`; a cancel during the POST stays cancelled.
+                    let _ = conn().execute("UPDATE my_prereg SET errors = 0, next_try_at = NULL, slot_id = ?2 WHERE id = ?1 AND state IN ('registering','registered')", params![p.id, target.slot_id]);
                     t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "registered", title: p.title.clone(), reason: None });
                 } else if kind == Some("unauthorized") {
-                    let _ = conn().execute("UPDATE my_prereg SET state = 'waiting', result = 'unauthorized', next_try_at = ?2 WHERE id = ?1", params![p.id, now + 60]);
+                    let _ = conn().execute(&format!("UPDATE my_prereg SET state = 'waiting', result = 'unauthorized', next_try_at = ?2 WHERE id = ?1 AND state IN {ACTIVE}"), params![p.id, now + 60]);
                     t.wait = Some("session");
                     t.unauthorized = true;
                     t.next_at = Some(now + 60);
                     return t;
                 } else if matches!(kind, Some("full")) {
-                    let _ = conn().execute("UPDATE my_prereg SET state = 'full', result = 'full', next_try_at = ?2 WHERE id = ?1", params![p.id, next_poll(now, jitter)]);
+                    let _ = conn().execute(&format!("UPDATE my_prereg SET state = 'full', result = 'full', next_try_at = ?2 WHERE id = ?1 AND state IN {ACTIVE}"), params![p.id, next_poll(now, jitter)]);
                 } else if matches!(kind, Some("closed" | "past")) {
                     set_state(&conn(), p.id, "expired", kind, now);
                     t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "expired", title: p.title.clone(), reason: kind.map(str::to_string) });
                 } else if matches!(kind, Some("network" | "server" | "rate_limited")) || (kind.is_none() && out.registered.is_none()) {
                     // Maybe sent, maybe not: the next round reads the state before anything else.
                     let _ = conn().execute(
-                        "UPDATE my_prereg SET state = 'registering', result = ?2, errors = errors + 1, next_try_at = ?3 WHERE id = ?1",
+                        &format!("UPDATE my_prereg SET state = 'registering', result = ?2, errors = errors + 1, next_try_at = ?3 WHERE id = ?1 AND state IN {ACTIVE}"),
                         params![p.id, kind.unwrap_or("unknown"), backoff(now, p.errors + 1, jitter)],
                     );
                 } else {
                     let reason = kind.unwrap_or("mismatch");
-                    set_state(&conn(), p.id, "failed", Some(reason), now);
-                    let _ = conn().execute("UPDATE my_prereg SET next_try_at = NULL WHERE id = ?1", [p.id]);
+                    let _ = conn().execute(&format!("UPDATE my_prereg SET state = 'failed', result = ?2, next_try_at = NULL, updated_at = ?3 WHERE id = ?1 AND state IN {ACTIVE}"), params![p.id, reason, now]);
                     t.notices.push(Notice { id: p.id, event_id: p.event_id, state: "failed", title: p.title.clone(), reason: Some(reason.into()) });
                 }
             }
@@ -590,7 +631,7 @@ mod tests {
     use crate::db;
     use crate::myactivities::tests::{iso, NOW};
     use crate::mywrite::{Response, Transport};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     const FAKE: &str = "eyJhbGciOiJub25lIn0.eyJsb2dpbiI6ImNhbWlsbGUubWFydGluQGVwaXRlY2guZXUifQ.ZmFrZS1zaWduYXR1cmU";
 
@@ -599,6 +640,8 @@ mod tests {
     struct Site {
         routes: Mutex<Vec<(String, &'static str, u16, String)>>,
         calls: Mutex<Vec<(String, String)>>,
+        /// Runs once, at the first read of a session (the student acts while a round looks).
+        hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     impl Site {
@@ -623,6 +666,12 @@ mod tests {
     impl Transport for Site {
         fn send(&self, _token: &Token, req: &Request) -> Response {
             self.calls.lock().unwrap().push((req.method.to_string(), req.route.clone()));
+            if req.method == "GET" && req.route.starts_with("/events/") {
+                let hook = self.hook.lock().unwrap().take();
+                if let Some(h) = hook {
+                    h();
+                }
+            }
             let mut routes = self.routes.lock().unwrap();
             let fits = |r: &String, m: &str| m == req.method && (req.route == *r || (r.ends_with('*') && req.route.starts_with(r.trim_end_matches('*'))));
             let Some(key) = routes.iter().filter(|(r, m, _, _)| fits(r, m)).map(|(r, _, _, _)| r.clone()).max_by_key(String::len) else {
@@ -677,6 +726,66 @@ mod tests {
         let w = WriteState::default();
         mywrite::arm(&db.lock().unwrap(), &w, Some(token), true).unwrap();
         w
+    }
+
+    /// The student acts (`act`) during the first read of a round; the site answers `get` for the session.
+    fn interrupted(get: (u16, String), act: impl FnOnce(&Mutex<Connection>, &WriteState, i64) + Send + 'static) -> (Arc<Mutex<Connection>>, Site, i64) {
+        let db = Arc::new(setup());
+        let token = Token::new(FAKE);
+        let w = Arc::new(armed(&db, &token));
+        let site = Site::default();
+        let p = create(&db, &w, &site, 801, &[], true);
+        site.on("GET", "/events/801", get.0, &get.1);
+        site.on("GET", "/events/801/registrations/me", 200, "null");
+        site.on("POST", "/events/801/registrations", 201, r#"{"id":5,"eventId":801}"#);
+        let (d, ww) = (db.clone(), w.clone());
+        *site.hook.lock().unwrap() = Some(Box::new(move || act(&d, &ww, p.id)));
+        let t = tick(&w, &ctx(&db, Some(&token), NOW, &site), &mut zero());
+        assert_eq!(t.writes, 0);
+        for k in 1..4 {
+            tick(&w, &ctx(&db, Some(&token), NOW + k * 600, &site), &mut zero());
+        }
+        (db, site, p.id)
+    }
+
+    fn free() -> (u16, String) {
+        (200, event(801, 29, 30, false))
+    }
+
+    #[test]
+    fn a_request_cancelled_during_the_round_is_never_written_nor_revived() {
+        let sites = [free(), (200, event(801, 30, 30, false)), (503, String::new()), (200, "garbage".into())];
+        for get in sites {
+            let (db, site, id) = interrupted(get.clone(), |d, _, id| cancel(&d.lock().unwrap(), id, NOW).unwrap());
+            assert!(site.writes().is_empty(), "no POST after a cancel ({})", get.0);
+            let p = state_of(&db, id);
+            assert_eq!((p.state.as_str(), p.next_try_at), ("cancelled", None), "stays cancelled ({})", get.0);
+        }
+    }
+
+    #[test]
+    fn withdrawing_consent_disarming_or_switching_off_during_the_round_sends_nothing() {
+        type Act = Box<dyn FnOnce(&Mutex<Connection>, &WriteState, i64) + Send>;
+        let acts: Vec<(&str, Act)> = vec![
+            ("revoke", Box::new(|d, _, id| revoke_auto(&d.lock().unwrap(), id, NOW).unwrap())),
+            ("disarm", Box::new(|d, w, _| mywrite::arm(&d.lock().unwrap(), w, None, false).unwrap())),
+            ("switch off", Box::new(|d, w, _| mywrite::set_enabled(&d.lock().unwrap(), w, false).unwrap())),
+        ];
+        for (name, act) in acts {
+            let (db, site, id) = interrupted(free(), act);
+            assert!(site.writes().is_empty(), "{name}: no POST");
+            let p = state_of(&db, id);
+            assert!(!["registered", "registering", "cancelled"].contains(&p.state.as_str()), "{name}: {}", p.state);
+            assert_eq!(p.sends, 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_manual_registration_during_the_round_gives_no_second_write() {
+        let (db, site, id) = interrupted(free(), |d, _, _| fulfilled(&d.lock().unwrap(), 801, None, "manual", NOW));
+        assert!(site.writes().is_empty());
+        let p = state_of(&db, id);
+        assert_eq!((p.state.as_str(), p.result.as_deref()), ("registered", Some("registered_by_hand")));
     }
 
     #[test]
