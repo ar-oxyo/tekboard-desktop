@@ -113,6 +113,28 @@ export async function rawPublic(key: CryptoKey): Promise<Bytes> {
   return new Uint8Array(await subtle().exportKey("raw", key));
 }
 
+// ───────────── persistent session: proof of the phone's key ─────────────
+
+/** The phone's proof key: ECDSA P-256, private half non-extractable. Every refresh of the
+ *  session is signed by it, so the refresh token kept in IndexedDB is useless alone. */
+export async function generateProofKey(): Promise<CryptoKeyPair> {
+  return (await subtle().generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])) as CryptoKeyPair;
+}
+
+const REFRESH_DOMAIN = enc.encode("TekConnect refresh v1\0");
+
+/** `"TekConnect refresh v1\0" ‖ origin ‖ 0x00 ‖ SHA-256(refresh token) ‖ ts (u64 BE) ‖ nonce (16)`,
+ *  as the server (`server/src/crypto.rs`) rebuilds it. */
+export async function refreshMessage(origin: string, refreshToken: string, ts: number, nonce: Uint8Array): Promise<Bytes> {
+  if (nonce.length !== 16) throw new CryptoError("bad_nonce", "Nonce invalide.");
+  return concat(REFRESH_DOMAIN, enc.encode(origin), new Uint8Array([0]), await sha256(enc.encode(refreshToken)), u64(ts), nonce);
+}
+
+/** ECDSA P-256 / SHA-256; WebCrypto gives `r ‖ s` (64 bytes), the format the server reads. */
+export async function signProof(key: CryptoKey, msg: Uint8Array): Promise<Bytes> {
+  return new Uint8Array(await subtle().sign({ name: "ECDSA", hash: "SHA-256" }, key, msg.slice()));
+}
+
 export function offerMessage(pairId: string, phonePub: Uint8Array): Bytes {
   return concat(enc.encode("tekboard-pair-offer-v1"), enc.encode(pairId), phonePub);
 }

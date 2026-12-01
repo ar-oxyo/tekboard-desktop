@@ -6,6 +6,7 @@ import {
   checkNotRolledBack,
   CryptoError,
   generateDeviceKey,
+  generateProofKey,
   hex,
   offerMac,
   offerMessage,
@@ -14,6 +15,8 @@ import {
   openSync,
   pairingCode,
   pairingKey,
+  refreshMessage,
+  signProof,
   parsePairFragment,
   rawPublic,
   syncAad,
@@ -166,6 +169,32 @@ function concat65(jwk: { x: string; y: string }): Uint8Array {
   out.set(unb64u(jwk.y), 33);
   return out;
 }
+
+describe("persistent session", () => {
+  const r = v.refresh;
+  it("builds the same refresh message as the desktop and the server", async () => {
+    const msg = await refreshMessage(r.origin, r.token, r.ts, unb64u(r.nonce));
+    expect(b64u(msg)).toBe(r.message);
+  });
+
+  it("reads a P-256 signature in the server's format (r ‖ s), and signs in it", async () => {
+    const pub = await crypto.subtle.importKey("raw", unb64u(r.proofPub), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    const msg = unb64u(r.message);
+    expect(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, unb64u(r.signature), msg)).toBe(true);
+    msg[msg.length - 1] ^= 1;
+    expect(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, unb64u(r.signature), msg)).toBe(false);
+    const mine = await generateProofKey();
+    const sig = await signProof(mine.privateKey, unb64u(r.message));
+    expect(sig).toHaveLength(64);
+  });
+
+  it("creates a proof key whose private half cannot be exported", async () => {
+    const k = await generateProofKey();
+    expect(k.privateKey.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey("pkcs8", k.privateKey)).rejects.toThrow();
+    expect(await rawPublic(k.publicKey)).toHaveLength(65);
+  });
+});
 
 describe("device log shape", () => {
   it("refuses an operation or a kind outside the list, even an inherited property name", async () => {

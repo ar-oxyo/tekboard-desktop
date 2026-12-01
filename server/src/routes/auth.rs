@@ -202,6 +202,10 @@ pub async fn recover(State(st): State<AppState>, ApiJson(req): ApiJson<RecoverRe
                 params![now, account_id],
             )?;
             tx.execute("DELETE FROM sessions WHERE account_id = ?1", [&account_id])?;
+            tx.execute(
+                "UPDATE refresh_families SET revoked_at = ?1, revoked_reason = 'device' WHERE account_id = ?2 AND revoked_at IS NULL",
+                params![now, account_id],
+            )?;
             tx.execute("DELETE FROM pairings WHERE account_id = ?1", [&account_id])?;
             tx.execute("DELETE FROM sync_blobs WHERE account_id = ?1", [&account_id])?;
             // The device log was rooted in the lost key: the new desktop starts a new one.
@@ -232,9 +236,14 @@ pub async fn recover(State(st): State<AppState>, ApiJson(req): ApiJson<RecoverRe
 /// Ends the current session (desktop or phone). Its WebSocket is closed too.
 pub async fn logout(State(st): State<AppState>, AnySession(s): AnySession) -> ApiResult<StatusCode> {
     let hash = s.token_hash;
+    let now = st.clock.now();
     st.db
         .call(move |c| {
-            c.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash.as_slice()])?;
+            let tx = c.transaction()?;
+            // A phone bound to its key: its whole refresh family ends too.
+            crate::routes::session::end_family_of_access(&tx, &hash, now)?;
+            tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash.as_slice()])?;
+            tx.commit()?;
             Ok(())
         })
         .await?;

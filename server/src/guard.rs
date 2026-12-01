@@ -7,7 +7,7 @@
 use crate::error::ApiError;
 
 /// Lowercase markers that never belong in a clear-text field.
-pub const FORBIDDEN_MARKERS: [&str; 13] = [
+pub const FORBIDDEN_MARKERS: [&str; 14] = [
     "cookie:",
     "set-cookie",
     "authorization:",
@@ -21,6 +21,7 @@ pub const FORBIDDEN_MARKERS: [&str; 13] = [
     "/home/",
     "c:\\users\\",
     "tkc_",
+    "tkr_",
 ];
 
 /// True when the text looks like it carries a secret.

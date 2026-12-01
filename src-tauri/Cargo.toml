@@ -92,6 +92,9 @@ channel-dev = ["cloud", "my-write"]
 
 [dev-dependencies]
 tempfile = "3"
+# Tests only (cross vectors, end-to-end): the phone's refresh proof (ECDSA P-256), signed here
+# as the PWA signs it with WebCrypto. The app itself never signs one.
+p256 = { version = "0.13.2", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 
 [profile.release]
 codegen-units = 1

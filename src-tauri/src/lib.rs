@@ -659,6 +659,10 @@ pub fn run() {
             commands_cloud::cloud_presence,
             #[cfg(feature = "cloud")]
             commands_cloud::cloud_shell_check,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_server_check,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_phone_idle,
         ])
         .build(tauri::generate_context!())
         .expect("error while building TekBoard")

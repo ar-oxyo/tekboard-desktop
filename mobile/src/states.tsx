@@ -58,10 +58,16 @@ export function Pairing() {
   );
 }
 
-/** The server answers 401 the same way for a finished session and a revoked device; `revoked`
- *  is shown when the answer says so, else the session is the likelier cause. */
-export function endKind(code: string): EndKind {
-  return /revok/i.test(code) ? "revoked" : "expired";
+/** Which end screen an error leads to, from the server's code; `null` when the phone is
+ *  still paired (network, clock, a refusal of one request). The session client already
+ *  renewed on `session_expired`: one that comes back here could not be renewed.
+ *  - `device_revoked` (403): revoked from the computer;
+ *  - `reauth_required` (inactivity, a reused session, a lost proof key), `session_expired`
+ *    or `unauthorized` (a sliding session of an older pairing that ended): pair again. */
+export function endKind(status: number, code: string): EndKind | null {
+  if (code === "device_revoked") return "revoked";
+  if (status !== 401 || code === "clock_skew") return null;
+  return "expired";
 }
 
 export function EndScreen({ kind, onRestart }: { kind: EndKind; onRestart: () => void }) {

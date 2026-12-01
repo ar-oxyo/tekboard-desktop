@@ -62,6 +62,18 @@ fn contains(hay: &[u8], needle: &str) -> bool {
 
 /// Pairs a phone the way the PWA does it; returns its receiving key, token, device and K.
 fn pair_phone(server: &str, desk: &Cloud, name: &str, account_fp: &[u8; 32]) -> (Ephemeral, String, crate::cloud::store::KnownDevice, crypto::DataKey) {
+    let (phone, claimed, dev, k) = pair_phone_with(server, desk, name, account_fp, None);
+    (phone, claimed["token"].as_str().unwrap().to_string(), dev, k)
+}
+
+/// The same, with a proof key offered (a persistent session); returns the claim answer.
+fn pair_phone_with(
+    server: &str,
+    desk: &Cloud,
+    name: &str,
+    account_fp: &[u8; 32],
+    proof: Option<&p256::ecdsa::SigningKey>,
+) -> (Ephemeral, Value, crate::cloud::store::KnownDevice, crypto::DataKey) {
     let start = desk.pair_start("mobile").unwrap();
     let frag = start.link.split_once('#').unwrap().1.to_string();
     let parts: Vec<&str> = frag.split('.').collect();
@@ -73,7 +85,14 @@ fn pair_phone(server: &str, desk: &Cloud, name: &str, account_fp: &[u8; 32]) -> 
         "POST",
         &format!("{server}/v1/pair/{}/offer", start.pair_id),
         None,
-        Some(json!({ "phone_pubkey": URL_SAFE_NO_PAD.encode(phone.public()), "mac": URL_SAFE_NO_PAD.encode(mac) })),
+        Some({
+            let mut b = json!({ "phone_pubkey": URL_SAFE_NO_PAD.encode(phone.public()), "mac": URL_SAFE_NO_PAD.encode(mac) });
+            if let Some(p) = proof {
+                let raw = p.verifying_key().to_encoded_point(false);
+                b["proof_pubkey"] = json!(URL_SAFE_NO_PAD.encode(raw.as_bytes()));
+            }
+            b
+        }),
     );
     assert_eq!(st, 200);
     let claim = serde_json::from_slice::<Value>(&offer).unwrap()["claim"].as_str().unwrap().to_string();
@@ -83,11 +102,109 @@ fn pair_phone(server: &str, desk: &Cloud, name: &str, account_fp: &[u8; 32]) -> 
     let (st, claimed) = http("POST", &format!("{server}/v1/pair/{}/claim", start.pair_id), None, Some(json!({ "claim": claim })));
     assert_eq!(st, 200);
     let claimed: Value = serde_json::from_slice(&claimed).unwrap();
-    let token = claimed["token"].as_str().unwrap().to_string();
     let w = phone.wrap_key_as_peer(&start.pair_id, &desktop_pub).unwrap();
     let (_, k, meta) = crypto::open_pair_envelope(&w, &URL_SAFE_NO_PAD.decode(claimed["wrapped_key"].as_str().unwrap()).unwrap()).unwrap();
     assert_eq!(&meta.account_fp, account_fp, "the account fingerprint travels in the envelope");
-    (phone, token, dev, k)
+    (phone, claimed, dev, k)
+}
+
+/// A refresh signed by `key` for `token`, as the PWA sends it; (status, answer).
+fn refresh(server: &str, origin: &str, key: &p256::ecdsa::SigningKey, token: &str) -> (u16, Value) {
+    let ts = chrono::Utc::now().timestamp() as u64;
+    let nonce = crypto::random::<16>().unwrap();
+    let msg = crypto::refresh_message(origin, token, ts, &nonce);
+    let sig: p256::ecdsa::Signature = p256::ecdsa::signature::Signer::sign(key, &msg);
+    let body = json!({ "refresh_token": token, "ts": ts, "nonce": URL_SAFE_NO_PAD.encode(nonce), "signature": URL_SAFE_NO_PAD.encode(sig.to_bytes()) });
+    let (st, bytes) = http("POST", &format!("{server}/v1/session/refresh"), None, Some(body));
+    (st, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+fn proof_key() -> p256::ecdsa::SigningKey {
+    p256::ecdsa::SigningKey::from_slice(&crypto::random::<32>().unwrap()).unwrap()
+}
+
+/// Lot 3b: a phone keeps its session without pairing again (refresh bound to its key,
+/// rotation), a reused refresh token ends it, a revocation stops it at once; and the
+/// connection test sees the server.
+#[test]
+#[ignore]
+fn persistent_phone_session_and_server_check_against_a_local_server() {
+    let Ok(server) = std::env::var("TEKCONNECT_E2E") else { return };
+    assert!(server.starts_with("http://127.0.0.1:"), "local server only");
+    let db = std::env::var("TEKCONNECT_E2E_DB").expect("TEKCONNECT_E2E_DB");
+
+    // 0. The connection test, without an account.
+    let check = super::client::check_server(&server, guard()).unwrap();
+    assert_eq!(check.kind, "ok");
+    assert!(check.version.is_some() && check.latency_ms.is_some());
+    println!("0. test de connexion : {:?}", check);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let a = Cloud::new(Store::new(&tmp.path().join("a")), guard());
+    a.create_account(&server, "Alice", "Poste A").unwrap();
+    a.set_category("tasks", true, false).unwrap();
+    a.sync(None, &tasks_json).unwrap();
+    let account_fp: [u8; 32] = crypto::sha256(&a.store.device_key().unwrap().verifying_key().to_bytes());
+    assert_eq!(a.phone_idle(None).unwrap(), 90, "90 days by default");
+
+    // 1. Pairing with a proof key: a short access token and a refresh token.
+    let key = proof_key();
+    let (_phone, claimed, dev, _k) = pair_phone_with(&server, &a, "Téléphone", &account_fp, Some(&key));
+    let origin = claimed["origin"].as_str().unwrap().to_string();
+    assert_eq!(origin, server);
+    let access = claimed["token"].as_str().unwrap().to_string();
+    let r1 = claimed["refresh_token"].as_str().expect("a refresh token").to_string();
+    let ttl = claimed["expires_at"].as_i64().unwrap() - chrono::Utc::now().timestamp();
+    assert!((800..=900).contains(&ttl), "a 15-minute access token ({ttl} s)");
+    assert_eq!(http("GET", &format!("{server}/v1/sync"), Some(&access), None).0, 200);
+    let devices = a.devices().unwrap();
+    let d = devices.iter().find(|d| d.id == dev.id).unwrap();
+    assert!(d.persistent && d.session_until.is_some());
+    println!("1. téléphone associé avec sa clé de preuve : accès de {ttl} s, session persistante");
+
+    // 2. Refresh and rotation; a stranger's key or no proof gets nothing.
+    let (st, _) = refresh(&server, &origin, &proof_key(), &r1);
+    assert_eq!(st, 401, "the key of another phone");
+    let (st, v2) = refresh(&server, &origin, &key, &r1);
+    assert_eq!(st, 200, "{v2}");
+    let r2 = v2["refresh_token"].as_str().unwrap().to_string();
+    assert_ne!(r2, r1);
+    assert_eq!(http("GET", &format!("{server}/v1/sync"), Some(v2["access_token"].as_str().unwrap()), None).0, 200);
+    let (st, v3) = refresh(&server, &origin, &key, &r2);
+    assert_eq!(st, 200);
+    let r3 = v3["refresh_token"].as_str().unwrap().to_string();
+    let disk = server_db(&db);
+    for t in [&r1, &r2, &r3, &access] {
+        assert!(!contains(&disk, t), "a token in clear in the server's database");
+    }
+    println!("2. deux renouvellements, jeton tourné à chaque fois, clé étrangère refusée, aucun jeton en clair en base");
+
+    // 3. Reuse of R1 (spent two rotations ago): the whole family ends, the account is told.
+    let (st, e) = refresh(&server, &origin, &key, &r1);
+    assert_eq!((st, e["error"].as_str()), (401, Some("reauth_required")));
+    let (st, _) = refresh(&server, &origin, &key, &r3);
+    assert_eq!(st, 401, "the live token went with the family");
+    assert_eq!(http("GET", &format!("{server}/v1/sync"), Some(v3["access_token"].as_str().unwrap()), None).0, 401);
+    let token = a.store.token().unwrap();
+    let (_, n) = http("GET", &format!("{server}/v1/notifications"), Some(&token), None);
+    assert!(contains(&n, "device_reuse"), "the account is told");
+    println!("3. réutilisation de R1 : famille révoquée, accès coupé, notification device_reuse");
+
+    // 4. Another phone; the account chooses 30 days; revoking it stops it at once.
+    let key2 = proof_key();
+    let (_p2, c2, dev2, _) = pair_phone_with(&server, &a, "Téléphone 2", &account_fp, Some(&key2));
+    assert_eq!(a.phone_idle(Some(30)).unwrap(), 30);
+    assert_eq!(a.phone_idle(Some(45)).unwrap_err().code(), "invalid_idle_days");
+    let (st, v) = refresh(&server, &origin, &key2, c2["refresh_token"].as_str().unwrap());
+    assert_eq!(st, 200);
+    assert_eq!(v["idle_days"], 30);
+    a.revoke(&dev2.id, &tasks_json).unwrap();
+    assert_eq!(http("GET", &format!("{server}/v1/sync"), Some(v["access_token"].as_str().unwrap()), None).0, 401);
+    let (st, e) = refresh(&server, &origin, &key2, v["refresh_token"].as_str().unwrap());
+    assert_eq!((st, e["error"].as_str()), (403, Some("device_revoked")));
+    println!("4. inactivité réglée à 30 jours ; téléphone révoqué : accès coupé, renouvellement 403 device_revoked");
+
+    a.delete_account().unwrap();
 }
 
 fn phone_log(server: &str, token: &str) -> Vec<devlog::LogEntry> {

@@ -22,12 +22,13 @@ pub fn decode_wrapped_key(s: &str) -> ApiResult<Vec<u8>> {
 
 pub async fn me(State(st): State<AppState>, AnySession(s): AnySession) -> ApiResult<Json<MeRes>> {
     let acc = s.account_id.clone();
-    let ((display_name, fingerprint), has_recovery) = st
+    let ((display_name, fingerprint), has_recovery, phone_idle_days) = st
         .db
         .call(move |c| {
             let card = social::card(c, &acc)?;
-            let rec: Option<Vec<u8>> = c.query_row("SELECT recovery_pubkey FROM accounts WHERE id = ?1", [&acc], |r| r.get(0))?;
-            Ok((card, rec.is_some()))
+            let (rec, idle): (Option<Vec<u8>>, i64) =
+                c.query_row("SELECT recovery_pubkey, phone_idle_days FROM accounts WHERE id = ?1", [&acc], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok((card, rec.is_some(), idle))
         })
         .await?;
     let scopes = s.scopes();
@@ -39,14 +40,33 @@ pub async fn me(State(st): State<AppState>, AnySession(s): AnySession) -> ApiRes
         scope: s.scope.as_str().into(),
         scopes,
         has_recovery,
+        phone_idle_days,
     }))
 }
 
+/// Phone inactivity limits the account may choose, in days.
+pub const PHONE_IDLE_CHOICES: [i64; 3] = [30, 90, 180];
+
+/// Display name and/or the phones' inactivity limit (applies at once to every phone).
 pub async fn patch_me(State(st): State<AppState>, Full(s): Full, ApiJson(req): ApiJson<PatchMeReq>) -> ApiResult<StatusCode> {
-    let name = guard::clean_name(&req.display_name)?;
+    let name = req.display_name.as_deref().map(guard::clean_name).transpose()?;
+    let idle = req.phone_idle_days;
+    if idle.is_some_and(|d| !PHONE_IDLE_CHOICES.contains(&d)) {
+        return Err(ApiError::BadRequest("invalid_idle_days"));
+    }
+    if name.is_none() && idle.is_none() {
+        return Err(ApiError::BadRequest("invalid_body"));
+    }
     st.db
         .call(move |c| {
-            c.execute("UPDATE accounts SET display_name = ?1 WHERE id = ?2", params![name, s.account_id])?;
+            let tx = c.transaction()?;
+            if let Some(name) = name {
+                tx.execute("UPDATE accounts SET display_name = ?1 WHERE id = ?2", params![name, s.account_id])?;
+            }
+            if let Some(days) = idle {
+                tx.execute("UPDATE accounts SET phone_idle_days = ?1 WHERE id = ?2", params![days, s.account_id])?;
+            }
+            tx.commit()?;
             Ok(())
         })
         .await?;
@@ -58,12 +78,18 @@ pub async fn devices(State(st): State<AppState>, Full(s): Full) -> ApiResult<Jso
         .db
         .call(move |c| {
             let mut q = c.prepare(
-                "SELECT id, kind, name, created_at, last_seen_at, presence_read FROM devices
-                 WHERE account_id = ?1 AND revoked_at IS NULL ORDER BY created_at",
+                "SELECT d.id, d.kind, d.name, d.created_at, d.last_seen_at, d.presence_read,
+                        f.last_used_at + a.phone_idle_days * 86400
+                 FROM devices d JOIN accounts a ON a.id = d.account_id
+                 LEFT JOIN refresh_families f ON f.device_id = d.id AND f.revoked_at IS NULL
+                 WHERE d.account_id = ?1 AND d.revoked_at IS NULL ORDER BY d.created_at",
             )?;
             let rows = q.query_map([&s.account_id], |r| {
                 let id: String = r.get(0)?;
+                let until: Option<i64> = r.get(6)?;
                 Ok(DeviceRes {
+                    persistent: until.is_some(),
+                    session_until: until,
                     current: id == s.device_id,
                     id,
                     kind: r.get(1)?,
@@ -99,6 +125,11 @@ pub async fn revoke_device(State(st): State<AppState>, Full(s): Full, Path(id): 
                 return Err(ApiError::NotFound);
             }
             tx.execute("DELETE FROM sessions WHERE device_id = ?1", [&dev])?;
+            // A phone's refresh family ends with it: its next refresh says `device_revoked`.
+            tx.execute(
+                "UPDATE refresh_families SET revoked_at = ?1, revoked_reason = 'device' WHERE device_id = ?2 AND revoked_at IS NULL",
+                params![now, dev],
+            )?;
             tx.commit()?;
             Ok(())
         })

@@ -4252,7 +4252,6 @@ export const en: Record<string, string> = {
   "Vérifie le résultat": "Check the result",
   "Le test dira si le serveur répond, et ce qu'il faut corriger sinon.": "The test says whether the server answers, and what to fix if not.",
   "Version {v}, {ms} ms": "Version {v}, {ms} ms",
-  "Cette version ne sait pas encore tester un serveur. Continue : l'erreur éventuelle s'affichera à la création du compte.": "This version cannot test a server yet. Go on: any error will show when the account is created.",
   "Teste d'abord la connexion.": "Test the connection first.",
   "Ce que tu partages": "What you share",
   "Un serveur (VPS)": "A server (VPS)",
@@ -4644,4 +4643,8 @@ export const en: Record<string, string> = {
   "Modifier les fichiers": "Edit the files",
   "Fichier binaire · {s}": "Binary file · {s}",
   "Un garde de sortie bloque tout envoi qui contiendrait un secret ou un chemin de ton ordinateur.": "An exit guard blocks any upload that would contain a secret or a path from your computer.",
+  "connecté jusqu'au {date}": "connected until {date}",
+  "Un téléphone reste connecté tant qu'il s'ouvre au moins une fois dans ce délai. Au-delà, il faut l'associer de nouveau.": "A phone stays connected as long as it is opened at least once within this delay. Past it, pair it again.",
+  "Délai d'inactivité des téléphones": "Phones' inactivity delay",
+  "Enregistrement…": "Saving…",
 };

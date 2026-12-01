@@ -32,7 +32,7 @@ use crate::db::Db;
 use crate::log::Logger;
 use crate::presence::Presence;
 use crate::ratelimit::{Limiters, RateLimiter};
-use crate::routes::{account, auth, devlog as devlog_routes, invites, pair, relations, sync, ws};
+use crate::routes::{account, auth, devlog as devlog_routes, invites, pair, relations, session, sync, ws};
 
 /// Largest JSON body accepted anywhere.
 pub const JSON_LIMIT: usize = 16 * 1024;
@@ -86,6 +86,11 @@ pub fn router(state: AppState) -> Router {
 
     let api = Router::new()
         .route("/healthz", get(|| async { "ok" }))
+        .route("/v1/version", get(session::version))
+        // Public, but under the general limit only: a refresh needs a 256-bit token and a
+        // signature of the phone's key (nothing to guess), and the phones of a whole campus
+        // may share one address.
+        .route("/v1/session/refresh", post(session::refresh))
         .route("/m", get(shell::root))
         .route("/m/", get(shell::index))
         .route("/m/{*path}", get(shell::file))

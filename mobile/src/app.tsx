@@ -125,9 +125,10 @@ function Main({ dev: initial, demo, onSignedOut }: { dev?: Device; demo?: Demo; 
       setProblems(r.problems);
       setFriends(r.copies.presence && !r.offline ? await presence(r.dev) : null);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
+      const why = e instanceof ApiError ? endKind(e.status, e.code) : null;
+      if (why) {
         await forget(null);
-        return onSignedOut(endKind(e.code));
+        return onSignedOut(why);
       }
       setProblems([e instanceof Error ? e.message : String(e)]);
     } finally {

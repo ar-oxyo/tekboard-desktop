@@ -65,8 +65,9 @@ impl Session {
     }
 }
 
-/// Sliding session: each use pushes the expiry to 30 days from now, never past the
-/// absolute limit of 90 days after the login.
+/// Sliding session (desktop, and a phone paired without a proof key): each use pushes
+/// the expiry to 30 days from now, never past the absolute limit of 90 days after the
+/// login. A phone bound to its key gets short access tokens instead (`routes::session`).
 pub const SESSION_IDLE: i64 = 30 * 24 * 3600;
 pub const SESSION_MAX: i64 = 90 * 24 * 3600;
 /// The expiry is pushed at most once an hour, to keep writes low.
@@ -86,8 +87,8 @@ pub async fn session_from_token(st: &AppState, token: &str) -> ApiResult<Session
                 .query_row(
                     "SELECT s.account_id, s.device_id, s.scope, d.last_seen_at, s.expires_at, s.absolute_expires_at, d.presence_read
                      FROM sessions s JOIN devices d ON d.id = s.device_id
-                     WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND s.absolute_expires_at > ?2 AND d.revoked_at IS NULL",
-                    params![hash.as_slice(), now],
+                     WHERE s.token_hash = ?1 AND d.revoked_at IS NULL",
+                    params![hash.as_slice()],
                     |r| {
                         Ok((
                             r.get::<_, String>(0)?,
@@ -102,6 +103,11 @@ pub async fn session_from_token(st: &AppState, token: &str) -> ApiResult<Session
                 )
                 .optional()?;
             let (account_id, device_id, scope, last_seen, expires_at, absolute, presence) = row.ok_or(ApiError::Unauthorized)?;
+            // Known but over: the holder learns only that its own token expired (a phone
+            // then refreshes, a desktop logs in again by challenge).
+            if expires_at <= now || absolute <= now {
+                return Err(ApiError::Auth("session_expired"));
+            }
             let slid = (now + SESSION_IDLE).min(absolute);
             if slid - expires_at >= SESSION_RENEW_STEP {
                 c.execute("UPDATE sessions SET expires_at = ?1 WHERE token_hash = ?2", params![slid, hash.as_slice()])?;
