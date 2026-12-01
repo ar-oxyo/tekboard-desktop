@@ -173,4 +173,6 @@ export const en: Record<string, string> = {
   "1 événement": "1 item",
   "{n} événements": "{n} items",
   "{d} / 1 tâche": "{d} / 1 task",
+  "Ce téléphone a été révoqué depuis ton ordinateur.": "This phone was revoked from your computer.",
+  "L'heure de ce téléphone est décalée : règle-la sur l'heure automatique, puis réessaie.": "This phone's clock is off: set it to automatic time, then try again.",
 };

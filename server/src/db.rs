@@ -164,7 +164,7 @@ pub const MIGRATIONS: &[&str] = &[
         rotated_at     INTEGER NOT NULL,
         prev_hash      BLOB,
         revoked_at     INTEGER,
-        revoked_reason TEXT CHECK (revoked_reason IN ('reuse', 'idle', 'device'))
+        revoked_reason TEXT CHECK (revoked_reason IN ('reuse', 'idle', 'device', 'logout'))
     );
     CREATE INDEX refresh_families_account ON refresh_families(account_id);
     CREATE TABLE refresh_tokens (

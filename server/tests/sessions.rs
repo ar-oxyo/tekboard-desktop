@@ -276,6 +276,18 @@ async fn revocation_is_immediate_during_a_session() {
 }
 
 #[tokio::test]
+async fn a_phone_that_signs_out_ends_its_family() {
+    let h = H::new();
+    let a = h.signup("Alice").await;
+    let mut p = pair_bound(&h, &a).await;
+    refresh(&h, &mut p).await;
+    assert_eq!(h.post("/v1/auth/logout", Some(&p.access), json!({})).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(error(&refresh_with(&h, &p.key, &p.refresh).await), "reauth_required");
+    assert_eq!(h.count("SELECT COUNT(*) FROM refresh_families WHERE revoked_reason = 'logout'"), 1);
+    assert_eq!(h.count("SELECT COUNT(*) FROM sessions WHERE family_id IS NOT NULL"), 0);
+}
+
+#[tokio::test]
 async fn two_phones_are_independent_and_cannot_renew_each_other() {
     let h = H::new();
     let a = h.signup("Alice").await;

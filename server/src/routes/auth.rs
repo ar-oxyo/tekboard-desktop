@@ -236,9 +236,14 @@ pub async fn recover(State(st): State<AppState>, ApiJson(req): ApiJson<RecoverRe
 /// Ends the current session (desktop or phone). Its WebSocket is closed too.
 pub async fn logout(State(st): State<AppState>, AnySession(s): AnySession) -> ApiResult<StatusCode> {
     let hash = s.token_hash;
+    let now = st.clock.now();
     st.db
         .call(move |c| {
-            c.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash.as_slice()])?;
+            let tx = c.transaction()?;
+            // A phone bound to its key: its whole refresh family ends too.
+            crate::routes::session::end_family_of_access(&tx, &hash, now)?;
+            tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [hash.as_slice()])?;
+            tx.commit()?;
             Ok(())
         })
         .await?;

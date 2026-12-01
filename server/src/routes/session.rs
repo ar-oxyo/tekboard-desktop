@@ -96,6 +96,18 @@ fn end_family(c: &Connection, family: &str, reason: &str, now: i64) -> ApiResult
     Ok(())
 }
 
+/// The phone signs out (it forgets its keys): the family of its access token ends with it.
+pub fn end_family_of_access(c: &Connection, access_hash: &[u8; 32], now: i64) -> ApiResult<()> {
+    let family: Option<String> = c
+        .query_row("SELECT family_id FROM sessions WHERE token_hash = ?1", [access_hash.as_slice()], |r| r.get(0))
+        .optional()?
+        .flatten();
+    if let Some(f) = family {
+        end_family(c, &f, "logout", now)?;
+    }
+    Ok(())
+}
+
 struct Found {
     family: String,
     used_at: Option<i64>,
