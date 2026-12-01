@@ -6,7 +6,7 @@ TekBoard fonctionne sans serveur. Celui-ci ajoute TekConnect (amis, présence, i
 
 - Un VPS Linux (Debian 12 ou Ubuntu 24.04 conviennent), 1 Go de RAM, 5 Go de disque, processeur x86_64 ou arm64.
 - Docker avec Compose v2, `openssl`, `curl` et `age` (pour les sauvegardes). Le script **n'installe rien** : s'il manque quelque chose, il affiche la commande à lancer toi-même.
-- Les ports 80 et 443 libres, et ouverts chez ton hébergeur. Le script ne touche jamais au pare-feu ni à SSH.
+- Les ports 80 et 443 libres, et ouverts chez ton hébergeur. Le script ne touche jamais au pare-feu ni à SSH. (Pour un simple essai local à côté d'un autre service : `TEKCONNECT_HTTP_PORT=18080 TEKCONNECT_HTTPS_PORT=18443 server/install.sh …` avec un domaine en `.localhost` ; les ports sont notés dans `deploy/.env`. Un vrai certificat exige les ports 80 et 443.)
 - Un nom de domaine dont l'enregistrement **A** (et **AAAA** en IPv6) pointe vers le VPS, déjà propagé : sans lui, pas de certificat.
 - Une adresse de contact (certificat, demandes de suppression de données).
 
@@ -41,7 +41,7 @@ server/tekboard-server uninstall         # retire conteneurs et images, garde le
 server/tekboard-server uninstall --purge # efface aussi les données (il faut taper le domaine)
 ```
 
-Les sauvegardes sont dans `deploy/backups/` (une par jour, 14 jours gardés). Copie ce dossier hors du VPS de temps en temps.
+Les sauvegardes sont dans `deploy/backups/` (une par jour, 14 jours gardés ; dossier à l'identifiant 65532, groupe de ton utilisateur, lisible sans `sudo`). L'installation prépare ce dossier toute seule, via Docker (pas de `sudo`). Une mise à jour supprime les images plus anciennes que la version précédente. Copie ce dossier hors du VPS de temps en temps.
 
 ## En cas de problème
 

@@ -7,9 +7,11 @@ services:
     image: caddy:2.10-alpine
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      # 80 and 443 by default; TEKCONNECT_HTTP_PORT / TEKCONNECT_HTTPS_PORT (deploy/.env) only
+      # serve a local try next to another service (a real certificate needs 80 and 443).
+      - "${TEKCONNECT_HTTP_PORT:-80}:80"
+      - "${TEKCONNECT_HTTPS_PORT:-443}:443"
+      - "${TEKCONNECT_HTTPS_PORT:-443}:443/udp"
     environment:
       TEKCONNECT_DOMAIN: ${TEKCONNECT_DOMAIN:?TEKCONNECT_DOMAIN manquant (voir .env.example)}
       TEKCONNECT_TLS_MODE: ${TEKCONNECT_TLS_MODE:-auto}
@@ -91,7 +93,7 @@ services:
     network_mode: none
     user: "65532:65532"
     read_only: true
-    tmpfs: ["/tmp:size=512m,mode=0700"]
+    tmpfs: ["/tmp:size=512m,mode=0700,uid=65532,gid=65532"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64

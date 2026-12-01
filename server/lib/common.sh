@@ -86,13 +86,29 @@ compute_tag() { # compute_tag [prebuilt-binary]
   version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$ROOT/server/Cargo.toml" | head -n 1)
   version=${version:-0}
   if [ -n "${1:-}" ]; then
-    sum=$(sha256sum "$1" | cut -c1-7)
+    # The binary, plus everything else that goes into the images (phone page, Dockerfiles, backup script).
+    sum=$({ sha256sum "$1"; (cd "$ROOT" && find mobile/src mobile/package.json mobile/package-lock.json deploy/Dockerfile deploy/backup -type f -print0 2> /dev/null \
+      | sort -z | xargs -0 sha256sum 2> /dev/null); } | sha256sum | cut -c1-7)
     printf 'v%s-pre%s' "$version" "$sum"
     return 0
   fi
-  sum=$(cd "$ROOT" && find server/src server/Cargo.toml server/Cargo.lock mobile/src mobile/package.json deploy/Dockerfile -type f -print0 2> /dev/null \
+  sum=$(cd "$ROOT" && find server/src server/Cargo.toml server/Cargo.lock mobile/src mobile/package.json mobile/package-lock.json deploy/Dockerfile deploy/backup -type f -print0 2> /dev/null \
     | sort -z | xargs -0 sha256sum 2> /dev/null | sha256sum | cut -c1-7)
   printf 'v%s-%s' "$version" "$sum"
+}
+
+# prune_images: removes the tekconnect images of versions older than TAG and PREVIOUS
+# (each update leaves two images behind; the disk of a small VPS is not for old ones).
+prune_images() {
+  local cur prev img
+  cur=$(release_get TAG)
+  prev=$(release_get PREVIOUS)
+  while IFS= read -r img; do
+    case $img in
+      *":$cur" | *":$prev") ;;
+      *) docker rmi "$img" > /dev/null 2>&1 || true ;;
+    esac
+  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^tekconnect-(server|backup):' || true)
 }
 
 # Waits until the tekconnect container reports "healthy" (seconds).
@@ -110,6 +126,17 @@ wait_healthy() {
   return 1
 }
 
+# The published ports (80 and 443 unless deploy/.env says otherwise, for a local try).
+http_port() { local p; p=$(env_get TEKCONNECT_HTTP_PORT); printf '%s' "${p:-80}"; }
+https_port() { local p; p=$(env_get TEKCONNECT_HTTPS_PORT); printf '%s' "${p:-443}"; }
+
+# The public host as curl writes it: the domain, plus :port when HTTPS is not on 443.
+public_host() {
+  local port
+  port=$(https_port)
+  if [ "$port" = 443 ]; then env_get TEKCONNECT_DOMAIN; else printf '%s:%s' "$(env_get TEKCONNECT_DOMAIN)" "$port"; fi
+}
+
 # curl options for the public address (Caddy's own CA is not trusted by this machine).
 curl_tls_opts() {
   if [ "$(env_get TEKCONNECT_TLS_MODE)" = internal ]; then printf '%s' '--insecure'; fi
@@ -117,22 +144,23 @@ curl_tls_opts() {
 
 # https_get PATH: the body of https://<domain>PATH, empty on failure.
 https_get() {
-  local domain opts
-  domain=$(env_get TEKCONNECT_DOMAIN)
+  local host opts
+  host=$(public_host)
   opts=$(curl_tls_opts)
   # shellcheck disable=SC2086 # opts is empty or one option
-  curl -fsS --max-time 8 $opts "https://$domain$1" 2> /dev/null || true
+  curl -fsS --max-time 8 $opts "https://$host$1" 2> /dev/null || true
 }
 
 # ws_code: the HTTP status of a WebSocket handshake on /v1/ws (101 when it goes through).
+# HTTP/1.1 is forced: curl would negotiate HTTP/2 with Caddy, where this Upgrade is refused (400).
 ws_code() {
-  local domain opts code
-  domain=$(env_get TEKCONNECT_DOMAIN)
+  local host opts code
+  host=$(public_host)
   opts=$(curl_tls_opts)
   # shellcheck disable=SC2086 # opts is empty or one option
-  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 4 $opts \
+  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 4 --http1.1 $opts \
     -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "https://$domain/v1/ws" 2> /dev/null || true)
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "https://$host/v1/ws" 2> /dev/null || true)
   printf '%s' "${code:-000}"
 }
 

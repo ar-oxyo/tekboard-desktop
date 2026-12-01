@@ -9,7 +9,9 @@ OUT=${BACKUP_DIR:-/backups}
 KEEP=${BACKUP_KEEP_DAYS:-14}
 EVERY=$(( ${BACKUP_INTERVAL_HOURS:-24} * 3600 ))
 case "$AGE_RECIPIENT" in age1*) ;; *) echo "AGE_RECIPIENT doit être une clé publique age (age1…)" >&2; exit 2 ;; esac
-umask 077
+# Group-readable (the folder is setgid to the host user's group): the host user can copy
+# these files off the server; they are age-encrypted anyway. The clear copy stays in the 0700 tmpfs.
+umask 027
 while :; do
   if [ -f "$DB" ]; then
     stamp=$(date -u +%Y%m%dT%H%M%SZ)

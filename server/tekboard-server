@@ -140,7 +140,8 @@ cmd_update() {
   dc up -d
   if wait_healthy 120; then
     ok "Version $tag en service (précédente gardée : ${old:-aucune})."
-    [ "$(https_get /healthz)" = ok ] || warn "https://$(env_get TEKCONNECT_DOMAIN)/healthz ne répond pas encore : tekboard-server doctor"
+    prune_images
+    [ "$(https_get /healthz)" = ok ] || warn "https://$(public_host)/healthz ne répond pas encore : tekboard-server doctor"
     return 0
   fi
   warn "La nouvelle version n'est pas healthy."
@@ -213,7 +214,9 @@ cmd_restore() {
   docker run --rm --network none --user 0 --entrypoint sh \
     -v tekconnect_data:/data -v "$tmpdir":/in:ro "tekconnect-backup:$tag" -c \
     'set -e
-     [ "$(sqlite3 /in/tekconnect.db "PRAGMA integrity_check")" = ok ]
+     # Checked on a copy: SQLite wants to write next to a WAL database, and /in is read-only.
+     cp /in/tekconnect.db /tmp/check.db
+     [ "$(sqlite3 /tmp/check.db "PRAGMA integrity_check")" = ok ]
      rm -f /data/tekconnect.db-wal /data/tekconnect.db-shm
      cp /in/tekconnect.db /data/tekconnect.db
      chown 65532:65532 /data/tekconnect.db
@@ -286,15 +289,15 @@ cmd_doctor() {
   if [ "$(env_get TEKCONNECT_TLS_MODE)" = internal ]; then
     info "  Mode internal : certificat de l'autorité locale de Caddy, pas de contrôle de date."
   elif command -v openssl > /dev/null 2>&1; then
-    end=$(echo | openssl s_client -connect "$domain:443" -servername "$domain" 2> /dev/null | openssl x509 -noout -enddate 2> /dev/null | sed 's/^notAfter=//' || true)
+    end=$(echo | openssl s_client -connect "$domain:$(https_port)" -servername "$domain" 2> /dev/null | openssl x509 -noout -enddate 2> /dev/null | sed 's/^notAfter=//' || true)
     if [ -z "$end" ]; then
-      bad "Aucun certificat lu sur $domain:443 (DNS, pare-feu, ou Caddy n'a pas encore obtenu le certificat)."
+      bad "Aucun certificat lu sur $domain:$(https_port) (DNS, pare-feu, ou Caddy n'a pas encore obtenu le certificat)."
     else
       days=$((($(date -d "$end" +%s) - $(date +%s)) / 86400))
       if [ "$days" -ge 15 ]; then ok "Certificat valable encore $days jours"; else bad "Certificat expire dans $days jours : tekboard-server logs caddy"; fi
     fi
   fi
-  if [ "$(https_get /healthz)" = ok ]; then ok "https://$domain/healthz : ok"; else bad "https://$domain/healthz ne répond pas."; fi
+  if [ "$(https_get /healthz)" = ok ]; then ok "https://$(public_host)/healthz : ok"; else bad "https://$(public_host)/healthz ne répond pas."; fi
   ws=$(ws_code)
   if [ "$ws" = 101 ]; then ok "WebSocket /v1/ws : 101"; else bad "WebSocket /v1/ws : code $ws (101 attendu)"; fi
   fp=$(shell_fingerprint)
