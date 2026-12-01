@@ -4,10 +4,10 @@
 // is here too (links, group, maturity, Idea Fusion is on the map's multi-selection).
 import { useQuery } from "@tanstack/react-query";
 import { Inbox as InboxIcon, Orbit, Plus, Rocket } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Hint, useLite } from "../../components/lite";
 import { Select } from "../../components/Select";
-import { Button, cn, EmptyState, ErrorNote, IconButton, PageHeader, Section, Spinner } from "../../components/ui";
+import { Button, cn, EmptyState, ErrorNote, IconButton, PageHeader, Section, Skeleton } from "../../components/ui";
 import { api, asAppError, type Idea, type IdeaCategory } from "../../lib/api";
 import { CATEGORIES, categoryLabel, developing, fresh, guessCategory, scene as sceneOf, type SceneNode } from "../../lib/hubIdeas";
 import { locale, plural, t } from "../../lib/i18n";
@@ -57,9 +57,7 @@ export default function IdeasPage() {
       {graph.error ? (
         <ErrorNote title={t("Idées illisibles")}>{asAppError(graph.error).message}</ErrorNote>
       ) : !graph.data || !scene ? (
-        <p className="flex items-center gap-2 py-16 text-muted">
-          <Spinner /> {t("Lecture…")}
-        </p>
+        <Skeleton />
       ) : ideas.length === 0 ? (
         <EmptyState icon={<IdeaArt variant="seed" />} title={t("Ta première idée tient en une ligne")}>
           {t("Note-la au-dessus, telle qu'elle te vient. Tu la développeras ici, puis elle pourra devenir un projet HUB.")}
@@ -94,7 +92,9 @@ export default function IdeasPage() {
             >
               <div className="pt-4">
                 {open && scene.byKey.get(`idea:${open.id}`) ? (
-                  <IdeaDetails key={open.id} idea={open} node={scene.byKey.get(`idea:${open.id}`)!} scene={scene} graph={graph.data} onPick={(key) => (key.startsWith("idea:") ? setLab(Number(key.slice(5))) : showOnMap(key))} compact />
+                  <div key={open.id} className="item-in">
+                    <IdeaDetails idea={open} node={scene.byKey.get(`idea:${open.id}`)!} scene={scene} graph={graph.data} onPick={(key) => (key.startsWith("idea:") ? setLab(Number(key.slice(5))) : showOnMap(key))} compact />
+                  </div>
                 ) : (
                   <EmptyState icon={<IdeaArt variant="lab" />} title={t("Choisis une idée à développer")}>
                     {t("Pour qui, quel problème, une première piste : écris ce qui te vient, relie-la à ce qui la nourrit, puis fais-en un projet quand elle est prête.")}
@@ -122,7 +122,9 @@ function Capture({ onNoted }: { onNoted: (i: Idea) => void }) {
   const captures = useQuery({ queryKey: ["brain-count"], queryFn: api.brainCount });
   const submit = () => {
     const title = text.trim();
-    if (!title || busy) return;
+    if (busy) return;
+    // Empty: the button stays lit (it is the screen's main action); it brings you back to the field.
+    if (!title) return input.current?.focus();
     setBusy(true);
     void actions
       .create(title, { category })
@@ -164,7 +166,7 @@ function Capture({ onNoted }: { onNoted: (i: Idea) => void }) {
           onChange={(v) => setChosen(v as IdeaCategory | typeof AUTO)}
           options={[{ value: AUTO, label: text.trim() ? t("Devinée : {c}", { c: categoryLabel(guessed) }) : t("Catégorie devinée") }, ...CATEGORIES.map((c) => ({ value: c.id, label: c.label }))]}
         />
-        <Button type="submit" variant="primary" icon={<Plus className="size-4" />} busy={busy} disabled={!text.trim()} disabledReason={t("Écris ton idée d'abord")}>
+        <Button type="submit" variant="primary" icon={<Plus className="size-4" />} busy={busy} title={text.trim() ? undefined : t("Écris ton idée d'abord")}>
           {t("Noter")}
         </Button>
       </form>
@@ -192,10 +194,10 @@ function ago(at: number): string {
 function IdeaList({ ideas, scene, open, fresher, onOpen }: { ideas: Idea[]; scene: Map<string, SceneNode>; open: number | null; fresher?: number | null; onOpen: (id: number) => void }) {
   return (
     <ul>
-      {ideas.map((i) => {
+      {ideas.map((i, rank) => {
         const n = scene.get(`idea:${i.id}`);
         return (
-          <li key={i.id} className={cn(i.id === fresher && "anim-rise")}>
+          <li key={i.id} className={cn("item-in", i.id === fresher && "anim-rise")} style={{ "--i": rank } as CSSProperties}>
             <button
               type="button"
               onClick={() => onOpen(i.id)}

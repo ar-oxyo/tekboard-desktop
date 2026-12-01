@@ -11,7 +11,7 @@ import { Detail, Hint, useLite } from "../../components/lite";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
 import { ProjectPicker } from "../../components/ProjectPicker";
 import { Select } from "../../components/Select";
-import { Button, cn, Dot, EmptyState, ErrorNote, IconButton, Input, Meter, Notice, Section, Spinner } from "../../components/ui";
+import { Button, cn, Dot, EmptyState, ErrorNote, IconButton, Input, Notice, Section, Skeleton, Spinner } from "../../components/ui";
 import { api, asAppError, type HubFacts, type HubFieldProposal, type HubItem, type HubProject, type HubStage } from "../../lib/api";
 import { CONNECT_KEY } from "../../lib/connect";
 import { coverOf, coverValue, INK_PAIRS, PATTERNS, type CoverChoice } from "../../lib/cover";
@@ -25,7 +25,7 @@ import { useUi } from "../../lib/store";
 import { broadcast, invite, refresh } from "./collab";
 import { HubBoards } from "./HubBoards";
 import { HubWork } from "./HubWork";
-import { CoverArt } from "./marks";
+import { CoverArt } from "../../components/print";
 import { celebrate, FieldEditor, fieldValue, StampLayer, useExport, useItemActions } from "./parts";
 
 const PitchStudio = lazy(() => import("./PitchStudio"));
@@ -65,7 +65,7 @@ export function HubDetail({ id, onBack }: { id: number; onBack: () => void }) {
   const afterItems = () => {
     if (owner && (facts?.members ?? 0) > 0) void broadcast(id);
   };
-  if (detail.isLoading) return <p className="flex items-center gap-2 py-16 text-muted"><Spinner /> {t("Lecture…")}</p>;
+  if (detail.isLoading) return <Skeleton count={4} />;
   if (detail.error || !p || !facts) return <ErrorNote title={t("Projet introuvable")}>{detail.error ? asAppError(detail.error).message : ""}</ErrorNote>;
   const steps = nextSteps(p, items, facts);
   const seed = `project:${p.id}`;
@@ -103,7 +103,7 @@ export function HubDetail({ id, onBack }: { id: number; onBack: () => void }) {
       </header>
       {steps.length > 0 && (
         <ul className="flex flex-col gap-1">
-          {steps.map((s) => (
+          {steps.slice(0, 1).map((s) => (
             <li key={s.id}>
               <button type="button" onClick={() => setTab(s.tab)} className="flex items-center gap-2 text-sm text-muted hover:text-fg">
                 <Lightbulb className="size-3.5 shrink-0 text-accent" />
@@ -193,25 +193,33 @@ function CoverPicker({ seed, value, onPick, onClose }: { seed: string; value: st
 }
 
 /** The eight working stages (Archived is in the menu): where the project is, a click moves it, in any order. */
+/** Where the project stands: a printed track of segments (a click moves it), the current stage named above. */
 function StageTrack({ stage, disabled, onPick }: { stage: HubStage; disabled: boolean; onPick: (s: HubStage) => void }) {
   const current = stageIndex(stage);
+  const now = WORK_STAGES.find((s) => s.id === stage);
   return (
-    <div role="radiogroup" aria-label={t("Maturité du projet")} className="flex flex-wrap gap-1">
-      {WORK_STAGES.map((s, i) => (
-        <button
-          key={s.id}
-          type="button"
-          role="radio"
-          aria-checked={stage === s.id}
-          disabled={disabled}
-          title={s.hint}
-          onClick={() => stage !== s.id && onPick(s.id)}
-          className={cn("h-7 rounded-(--btn-radius) px-2.5 text-xs transition-colors duration-(--dur-base) disabled:cursor-default", stage === s.id ? "bg-accent-soft font-medium text-accent-strong" : i < current ? "text-muted" : "text-faint", !disabled && stage !== s.id && "hover:bg-ink/5 hover:text-fg")}
-        >
-          {s.label}
-        </button>
-      ))}
-      {stage === "archived" && <span className="h-7 px-2.5 text-xs leading-7 text-faint">{t("Archivé")}</span>}
+    <div className="flex flex-col gap-1">
+      <div className="flex items-baseline gap-2 text-sm">
+        <span className="font-medium">{stage === "archived" ? t("Archivé") : (now?.label ?? "")}</span>
+        {now && <span className="truncate text-xs text-faint">{now.hint}</span>}
+      </div>
+      <div role="radiogroup" aria-label={t("Maturité du projet")} className="flex max-w-xl gap-1">
+        {WORK_STAGES.map((s, i) => (
+          <button
+            key={s.id}
+            type="button"
+            role="radio"
+            aria-checked={stage === s.id}
+            aria-label={s.label}
+            disabled={disabled}
+            title={`${s.label} : ${s.hint}`}
+            onClick={() => stage !== s.id && onPick(s.id)}
+            className="group flex h-5 flex-1 items-center disabled:cursor-default"
+          >
+            <span className={cn("h-1.5 w-full rounded-full transition-colors duration-(--dur-base)", i <= current && stage !== "archived" ? "bg-accent" : "bg-ink/10 group-enabled:group-hover:bg-ink/20")} />
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -220,6 +228,7 @@ function FactsLine({ facts: f }: { facts: HubFacts }) {
   // Progress from what is counted (tasks, else milestones); time stays in words, never a bar.
   const progress = projectProgress({ manualPct: null, tasks: f.tasks > 0 ? { done: f.tasksDone, total: f.tasks } : null, milestones: { done: f.milestonesDone, total: f.milestones } });
   const parts = [
+    progress && `${progress.pct} %`,
     f.milestones > 0 && t("{a}/{b} jalons atteints", { a: f.milestonesDone, b: f.milestones }),
     f.tasks > 0 && t("{a}/{b} tâches faites", { a: f.tasksDone, b: f.tasks }),
     f.minutesWorked > 0 && t("{d} travaillées", { d: fmtDur(f.minutesWorked) }),
@@ -229,13 +238,7 @@ function FactsLine({ facts: f }: { facts: HubFacts }) {
   if (!parts.length) return null;
   return (
     <div className="flex flex-col gap-1.5">
-      {progress && (
-        <div className="flex max-w-md items-center gap-3">
-          <Meter value={progress.pct} max={100} tone={progress.pct >= 100 ? "ok" : "accent"} label={t("Avancement : {p} %, {s}", { p: progress.pct, s: progress.label })} className="flex-1" />
-          <span className="shrink-0 font-mono text-xs text-muted">{progress.pct} %</span>
-        </div>
-      )}
-      <p className="text-sm text-muted">{parts.join(" · ")}</p>
+      <p className="text-sm text-muted" title={progress ? t("Avancement : {p} %, {s}", { p: progress.pct, s: progress.label }) : undefined}>{parts.join(" · ")}</p>
     </div>
   );
 }

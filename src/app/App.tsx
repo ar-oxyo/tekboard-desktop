@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useChannel, useFeature } from "../lib/channel";
-import { PageBarSlot, PageHeader, Spinner } from "../components/ui";
+import { PageBarSlot, PageHeader, Skeleton, Spinner } from "../components/ui";
 import { Toaster } from "../components/Toaster";
 import { Tooltips } from "../components/Tooltips";
 import { LauncherDialog } from "../features/launcher/LauncherDialog";
@@ -38,7 +38,6 @@ import { SkillTreePage } from "../features/skilltree/SkillTreePage";
 import { CreditsPage } from "../features/myepitech/CreditsPage";
 import { PAGES, useUi, type Page } from "../lib/store";
 import { AnalyticsPage } from "../features/analytics/AnalyticsPage";
-import { CozyPage } from "../features/cozy/CozyPage";
 import { GitPage } from "../features/git/GitPage";
 import { LibraryPage } from "../features/library/LibraryPage";
 import { MyEpitechPage } from "../features/myepitech/MyEpitechPage";
@@ -49,7 +48,6 @@ import { InboxDialog } from "../features/brain/InboxDialog";
 import { FocusBar } from "../features/planning/Focus";
 import { ArtixPanel } from "../features/artix/ArtixPanel";
 import { useNudges } from "../features/artix/Insights";
-import { PromptsPage } from "../features/prompts/PromptsPage";
 import { TestingPage } from "../features/testing/TestingPage";
 import { PackageDialog } from "../features/tools/PackageDialog";
 import { ReadmeDialog } from "../features/tools/ReadmeDialog";
@@ -475,12 +473,12 @@ export function App() {
           {page === "overview" && <OverviewPage />}
           {page === "projects" && <ProjectsPage />}
           {page === "ideas" && (
-            <Suspense fallback={<Spinner />}>
+            <Suspense fallback={<Skeleton />}>
               <IdeasPage />
             </Suspense>
           )}
           {page === "hub" && (
-            <Suspense fallback={<Spinner />}>
+            <Suspense fallback={<Skeleton shape="covers" />}>
               <HubPage />
             </Suspense>
           )}
@@ -493,11 +491,9 @@ export function App() {
           {page === "skilltree" && <SkillTreePage />}
           {page === "credits" && <CreditsPage />}
           {page === "logtime" && <LogtimePage />}
-          {page === "cozy" && <CozyPage />}
-          {page === "templates" && <TemplatesPage />}
+                    {page === "templates" && <TemplatesPage />}
           {page === "settings" && <SettingsPage />}
-          {page === "prompts" && <PromptsPage />}
-          {page === "playground" && (
+                    {page === "playground" && (
             <Suspense fallback={<Spinner />}>
               <PlaygroundPage />
             </Suspense>

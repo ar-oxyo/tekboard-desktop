@@ -24,6 +24,8 @@ import { AgendaFeeds } from "./AgendaFeeds";
 import { DeveloperPanel } from "./DeveloperPanel";
 import { PairHost, PrivacyPanel } from "./PrivacyPanel";
 import { DisplaySettings } from "./DisplaySettings";
+import { PromptsPage } from "../prompts/PromptsPage";
+import { CozyPage } from "../cozy/CozyPage";
 import { resolveTab, visibleTabs, type SettingsTab } from "./tabs";
 import { applyLang, t } from "../../lib/i18n";
 
@@ -131,28 +133,17 @@ export function SettingsPage() {
         </div>
       )}
 
-      <div className="mb-6 flex items-center gap-5 overflow-x-auto border-b border-ink/6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={t("Sections des réglages")}>
+      <div className="mb-6 flex items-center gap-3.5 @3xl:gap-5 overflow-x-auto border-b border-ink/6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={t("Sections des réglages")}>
         {visibleTabs(dev).map(({ id, label }) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => (setTab(id), setPending(null))} className={`-mb-px h-9 shrink-0 border-b-2 px-1 text-sm whitespace-nowrap transition-colors duration-150 ${tab === id ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"}`}>
             {label}
           </button>
         ))}
       </div>
+      <div key={tab} className="item-in">
       {tab === "ai" && (
         <div className="flex max-w-5xl flex-col gap-4">
           <AiSettingsCard />
-          <Card>
-            <CardTitle
-              right={
-                <Button size="sm" onClick={() => useUi.getState().setPage("prompts")}>
-                  {t("Ouvrir le gestionnaire de prompts")}
-                </Button>
-              }
-            >
-              Prompts
-            </CardTitle>
-            <p className="px-4 py-3 text-xs text-muted">{t("Lis et personnalise ce que TekBoard demande à Claude Code : Artix, la moulinette, la génération de tests, le README, l'analyse. Tes versions sont gardées entre les mises à jour.")}</p>
-          </Card>
         </div>
       )}
       {tab === "general" && (
@@ -160,7 +151,7 @@ export function SettingsPage() {
           <Card className="xl:col-span-2">
             <CardTitle>{t("Préférences")}</CardTitle>
             <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-2">
-              <Field label={t("Langue")} hint={t("Appliquée dès l'enregistrement. Les termes techniques restent tels quels : test, zone de test, moulinette.")}>
+              <Field label={t("Langue")} hint={t("Appliquée dès l'enregistrement.")}>
                 <Select
                   label={t("Langue")}
                   value={draft.language}
@@ -171,11 +162,11 @@ export function SettingsPage() {
                   ]}
                 />
               </Field>
-              <label className="flex items-start gap-3 pt-5">
+              <label className="flex items-start gap-3 pt-5" title={t("Seuls les projets Epitech apparaissent dans les listes, le planning et pour Artix. Décoche pour voir aussi tes projets personnels.")}>
                 <input type="checkbox" className="mt-0.5 accent-(--color-accent)" checked={draft.epitechOnly} onChange={(e) => set({ epitechOnly: e.target.checked })} />
                 <span>
                   <span className="block text-sm">Epitech Projects Only</span>
-                  <Hint as="span">{t("Seuls les projets Epitech apparaissent dans les listes, le planning et pour Artix. Décoche pour voir aussi tes projets personnels.")}</Hint>
+                  <Hint as="span">{t("Seuls les projets Epitech apparaissent. Décoche pour voir aussi les tiens.")}</Hint>
                 </span>
               </label>
             </div>
@@ -194,7 +185,34 @@ export function SettingsPage() {
               </Button>
             </div>
           </Card>
+          <div className="flex flex-col gap-4">
           <CaptureCard draft={draft} set={set} />
+          <Card>
+            <CardTitle>{t("Espace de travail")}</CardTitle>
+            <div className="flex flex-col gap-3 px-4 py-4">
+              <Field
+                label={t("Commande de l'IDE")}
+                hint={
+                  <>
+                    <Code>{"{dir}"}</Code> est remplacé par le dossier du projet. Lancé directement, sans shell.
+                  </>
+                }
+              >
+                <Input className="font-mono text-xs" placeholder="code {dir}" value={draft.ideCmd} onChange={(e) => set({ ideCmd: e.target.value })} />
+              </Field>
+              <Field label={t("Commande du terminal")}>
+                <Input className="font-mono text-xs" placeholder="ptyxis --new-window -d {dir}" value={draft.terminalCmd} onChange={(e) => set({ terminalCmd: e.target.value })} />
+              </Field>
+              <Field label={t("Terminal qui lance un programme")} hint={t("Utilisé par « Lancer le binaire ». Le programme et ses arguments sont ajoutés après cette commande.")}>
+                <Input className="font-mono text-xs" placeholder="ptyxis --new-window -d {dir} --" value={draft.terminalRunCmd} onChange={(e) => set({ terminalRunCmd: e.target.value })} />
+              </Field>
+              <Field label={t("Modèle par défaut des nouveaux projets")}>
+                <Select label={t("Modèle par défaut")} value={draft.defaultTemplate ?? ""} onChange={(v) => set({ defaultTemplate: v || null })} options={[{ value: "", label: "Aucun" }, ...(templates.data ?? []).map((t) => ({ value: t.id, label: t.name }))]} />
+              </Field>
+            </div>
+          </Card>
+          </div>
+          <div className="flex flex-col gap-4">
           <Card>
             <CardTitle
               right={
@@ -247,30 +265,7 @@ export function SettingsPage() {
               )}
             </div>
           </Card>
-          <Card>
-            <CardTitle>{t("Espace de travail")}</CardTitle>
-            <div className="flex flex-col gap-3 px-4 py-4">
-              <Field
-                label={t("Commande de l'IDE")}
-                hint={
-                  <>
-                    <Code>{"{dir}"}</Code> est remplacé par le dossier du projet. Lancé directement, sans shell.
-                  </>
-                }
-              >
-                <Input className="font-mono text-xs" placeholder="code {dir}" value={draft.ideCmd} onChange={(e) => set({ ideCmd: e.target.value })} />
-              </Field>
-              <Field label={t("Commande du terminal")}>
-                <Input className="font-mono text-xs" placeholder="ptyxis --new-window -d {dir}" value={draft.terminalCmd} onChange={(e) => set({ terminalCmd: e.target.value })} />
-              </Field>
-              <Field label={t("Terminal qui lance un programme")} hint={t("Utilisé par « Lancer le binaire ». Le programme et ses arguments sont ajoutés après cette commande.")}>
-                <Input className="font-mono text-xs" placeholder="ptyxis --new-window -d {dir} --" value={draft.terminalRunCmd} onChange={(e) => set({ terminalRunCmd: e.target.value })} />
-              </Field>
-              <Field label={t("Modèle par défaut des nouveaux projets")}>
-                <Select label={t("Modèle par défaut")} value={draft.defaultTemplate ?? ""} onChange={(v) => set({ defaultTemplate: v || null })} options={[{ value: "", label: "Aucun" }, ...(templates.data ?? []).map((t) => ({ value: t.id, label: t.name }))]} />
-              </Field>
-            </div>
-          </Card>
+          </div>
         </div>
       )}
       {tab === "tools" && (
@@ -335,6 +330,8 @@ export function SettingsPage() {
       )}
       {tab === "about" && <AboutPanel settings={settings.data} />}
       {tab === "developer" && <DeveloperPanel />}
+      {tab === "prompts" && <PromptsPage embedded />}
+      {tab === "cozy" && <CozyPage embedded />}
       {tab === "design" && (
         <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
           <Card>
@@ -367,6 +364,7 @@ export function SettingsPage() {
           </Card>
         </div>
       )}
+      </div>
     </div>
   );
 }

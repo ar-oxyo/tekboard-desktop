@@ -4637,4 +4637,11 @@ export const en: Record<string, string> = {
   "L'envoi réel n'est pas armé pour cette session : tant qu'il ne l'est pas, TekBoard te prévient seulement.": "The real send is not armed for this session: until it is, TekBoard only notifies you.",
   "Rien n'a été enregistré": "Nothing was saved",
   "Séance à créneaux : choisis ton créneau dans Planning, Activités disponibles.": "Session with slots: pick your slot in Planning, Available activities.",
+  "Estimations personnelles : jamais une validation officielle. Les crédits obtenus restent ceux de MY Epitech.": "Personal estimates, never an official validation. Credits earned remain those of MY Epitech.",
+  "{n} sans estimation": "{n} without an estimate",
+  "Appliquée dès l'enregistrement.": "Applied as soon as you save.",
+  "Seuls les projets Epitech apparaissent. Décoche pour voir aussi les tiens.": "Only Epitech projects appear. Untick to see your own too.",
+  "Modifier les fichiers": "Edit the files",
+  "Fichier binaire · {s}": "Binary file · {s}",
+  "Un garde de sortie bloque tout envoi qui contiendrait un secret ou un chemin de ton ordinateur.": "An exit guard blocks any upload that would contain a secret or a path from your computer.",
 };

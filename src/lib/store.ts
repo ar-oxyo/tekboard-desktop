@@ -120,7 +120,8 @@ let nextToast = 1;
 
 export const useUi = create<UiState>((set, get) => ({
   page: "overview",
-  setPage: (page) => set({ page }),
+  // Prompts and Cozy Fox live inside Settings (one level of tabs): the old page ids still work.
+  setPage: (page) => set(page === "prompts" || page === "cozy" ? { page: "settings", settingsTab: page } : { page }),
   shortcutsOpen: false,
   gitRepo: null,
   openGit: (gitRepo) => set({ gitRepo, page: "git", sheetPath: null, paletteOpen: false }),

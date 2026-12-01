@@ -1,6 +1,7 @@
 // Ten sections, one per subject; Ctrl+1 to Ctrl+9 open the first nine in this order and
 // Ctrl+, opens Settings. The sidebar has one entry per section; a section with several screens
-// shows them as tabs in the page bar (`tabs`).
+// shows them as tabs in the page bar (`tabs`). Settings keeps its own tabs (one level only):
+// Prompts and Cozy Fox are tabs of Settings, listed here so the palette and the sidebar find them.
 import type { Page } from "../lib/store";
 import { t } from "../lib/i18n";
 import type { Feature } from "../lib/channel";
@@ -30,7 +31,7 @@ export const SECTIONS: Section[] = [
   // Phone: the mobile companion. Only where the `cloud` feature is compiled (TekBoard Dev).
   { id: "phone", label: "Phone", pages: [{ page: "phone", label: "Phone" }], feature: "cloud" },
   { id: "resources", label: t("Modèles"), pages: [{ page: "templates", label: t("Modèles") }] },
-  { id: "settings", label: t("Réglages"), pages: [{ page: "settings", label: t("Réglages") }, { page: "prompts", label: "Prompts" }, { page: "cozy", label: "Cozy Fox", dev: true }], tabs: true },
+  { id: "settings", label: t("Réglages"), pages: [{ page: "settings", label: t("Réglages") }, { page: "prompts", label: "Prompts" }, { page: "cozy", label: "Cozy Fox", dev: true }] },
 ];
 
 /** The screens of a section that are shown: developer screens only in developer mode. */

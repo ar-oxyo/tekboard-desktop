@@ -74,7 +74,7 @@ export function Sidebar() {
   }, [rail, setRail]);
 
   /** A screen of a tabbed section (Projects, Settings) lights its section's entry. */
-  const isOn = (p: Page) => (sectionOf(p).tabs ? current.id === sectionOf(p).id : page === p);
+  const isOn = (p: Page) => (sectionOf(p).tabs || p === "settings" ? current.id === sectionOf(p).id : page === p);
   const target = (p: Page) => (sectionOf(p).tabs ? entryOf(sectionOf(p)) : p);
   const go = (p: Page) => setPage(target(p));
 
