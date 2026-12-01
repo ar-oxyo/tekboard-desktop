@@ -77,3 +77,18 @@ Relecture outillée de toute la branche (serveur, client cloud, page du téléph
 6. Un serveur peut présenter des vues divergentes du journal des appareils à deux appareils (fourche), par exemple cacher une révocation inscrite par un autre desktop (menace 9).
 7. Le déploiement (`deploy/`) n'a jamais été lancé : durcissement des conteneurs, TLS, sauvegardes et restauration non éprouvés.
 8. Une session de téléphone persistante dure tant qu'il s'ouvre au moins une fois dans le délai choisi (180 jours au plus) : un téléphone perdu mais pas révoqué garde l'accès en lecture jusque-là. La révocation depuis le desktop reste immédiate (menaces 1 et 3).
+
+## Risques résiduels de TekConnect distant (Lot 4)
+
+Conversations, partages et salles chiffrés de bout en bout (`cloud/seal.rs`, `cloud/peers.rs` ; formats en tête de `seal.rs`).
+
+1. Pas de confidentialité persistante : une clé de messagerie HPKE volée ouvre les messages de son époque, soit 30 jours plus les 15 jours de rétention de l'ancienne clé.
+2. KCI, propre au mode Auth : quiconque détient la clé privée d'un destinataire peut lui forger des messages au nom de n'importe quel expéditeur.
+3. Fourche du journal d'un ami : le serveur peut cacher un nouveau desktop ou une révocation, et un desktop révoqué mais encore montré continue de recevoir (menace 9).
+4. Métadonnées visibles du serveur : qui écrit à qui, quand, quelle taille (arrondie à 256 octets), l'appartenance aux salles, l'avatar et le statut en clair (menace 11).
+5. Le serveur peut retenir ou supprimer des messages ; les coches de remise et de lecture le montrent seulement.
+6. Confiance au premier usage (TOFU) : tant que le code de sécurité de l'ami n'est pas vérifié, l'empreinte épinglée est celle que le serveur a servie à l'amitié.
+7. Un fichier reçu peut rester malveillant dans son contenu : la quarantaine empêche l'exécution, pas l'erreur humaine.
+8. L'historique des conversations est en clair sur le disque, dans `social.db` (0600).
+9. Salles relayées (canal Dev) : un membre peut inonder l'hôte jusqu'à la limite de débit, et l'hôte voit tout ce que les membres envoient.
+10. Le crate `hpke` est maintenu hors de RustCrypto : sa version est épinglée (`=0.12.0`), il faut suivre ses avis de sécurité avant toute montée de version.
