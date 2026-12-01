@@ -325,6 +325,8 @@ function socialFixtures(): Record<string, (a: A, p: URLSearchParams) => unknown>
       return get(p);
     },
     cloud_set_enabled: (a, p) => ((seedSocial(p), (enabled = !!a.enabled)), void emit("cloud-presence", liveOf(p)), null),
+    cloud_profile: (_a, p) => (seedSocial(p), profile),
+    cloud_retry_now: () => null,
     cloud_profile_set: (a, p) => {
       seedSocial(p);
       const patch = Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined));

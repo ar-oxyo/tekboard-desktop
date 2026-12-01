@@ -54,7 +54,7 @@ export function useCloudLive() {
 
 export function useCloudProfile() {
   const on = useFeature("cloud");
-  return useQuery({ queryKey: CLOUD_KEYS.profile, queryFn: () => api.cloudProfileSet({}), enabled: on, retry: false, staleTime: 60_000 });
+  return useQuery({ queryKey: CLOUD_KEYS.profile, queryFn: () => api.cloudProfile(), enabled: on, retry: false, staleTime: 60_000 });
 }
 
 /** Unread messages across friends: the badge on Connect in the sidebar. */
@@ -65,7 +65,7 @@ export function useCloudUnread(): number {
 
 async function myActivity(qc: QueryClient) {
   try {
-    return (await qc.ensureQueryData({ queryKey: CLOUD_KEYS.profile, queryFn: () => api.cloudProfileSet({}), staleTime: 60_000 })).activity;
+    return (await qc.ensureQueryData({ queryKey: CLOUD_KEYS.profile, queryFn: () => api.cloudProfile(), staleTime: 60_000 })).activity;
   } catch {
     return null;
   }

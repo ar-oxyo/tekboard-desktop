@@ -663,6 +663,56 @@ pub fn run() {
             commands_cloud::cloud_server_check,
             #[cfg(feature = "cloud")]
             commands_cloud::cloud_phone_idle,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_servers,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_server_use,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_set_enabled,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_profile,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_profile_set,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friends,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_requests,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friend_request,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friend_answer,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friend_remove,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_block,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friend_code,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friend_verify,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_messages,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_send,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_nudge,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_react,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_mark_read,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_clear_conversation,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_share_send,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_share_answer,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_notifications,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_notifications_read,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_live,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_retry_now,
         ])
         .build(tauri::generate_context!())
         .expect("error while building TekBoard")

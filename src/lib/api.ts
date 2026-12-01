@@ -2655,7 +2655,7 @@ export const api = {
   cloudServers: () => invoke<CloudServer[]>("cloud_servers"),
   cloudServerUse: (origin: string | null) => invoke<CloudStatus>("cloud_server_use", { origin }),
   cloudSetEnabled: (enabled: boolean) => invoke<void>("cloud_set_enabled", { enabled }),
-  /** With an empty patch it only reads the profile back. */
+  cloudProfile: () => invoke<CloudProfile>("cloud_profile"),
   cloudProfileSet: (patch: CloudProfilePatch) => invoke<CloudProfile>("cloud_profile_set", { ...patch }),
   cloudFriends: () => invoke<CloudFriend[]>("cloud_friends"),
   cloudRequests: () => invoke<CloudRequests>("cloud_requests"),
@@ -2676,6 +2676,8 @@ export const api = {
   cloudNotifications: () => invoke<CloudNotification[]>("cloud_notifications"),
   cloudNotificationsRead: (ids: string[]) => invoke<void>("cloud_notifications_read", { ids }),
   cloudLive: () => invoke<CloudLive>("cloud_live"),
+  /** Tries to connect now instead of waiting for the back-off, and sends what waits. */
+  cloudRetryNow: () => invoke<void>("cloud_retry_now"),
 
   startup: () => invoke<{ page: string | null; sheet: string | null; theme: string | null; repo: string | null; pick: string | null; tool: string | null; run: string | null; report: number | null; anchor: string | null }>("startup"),
 };
