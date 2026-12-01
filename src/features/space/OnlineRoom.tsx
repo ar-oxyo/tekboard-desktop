@@ -78,7 +78,7 @@ export function OnlineLobbyCard({ profile }: { profile: { nick: string; avatar: 
       <CardTitle>
         <Globe className="size-4 text-faint" /> {t("Salle en ligne")} <Badge tone="warn">{t("expérimental")}</Badge>
       </CardTitle>
-      <div className="space-y-3 px-4 pb-4">
+      <div className="space-y-3 p-4">
         <p className="text-sm text-muted">{t(ONLINE_NOTE)}</p>
         {list.map((i) => (
           <div key={i.roomId} className="flex items-center gap-3 rounded-md bg-ink/5 px-3 py-2">
