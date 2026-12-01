@@ -34,7 +34,7 @@ export function MyEpitechPage() {
   const [confirmForget, setConfirmForget] = useState(false);
   // Explanations are open until the agreement is given, then fold away.
   const [how, setHow] = useState<boolean | null>(null);
-  const showHow = how ?? !consent;
+  const showHow = how ?? false;
   const [tab, setTab] = useState<"projects" | "progress" | "write">("projects");
   // Private alpha: the tab exists only in a build with the `my-write` feature.
   const write = useMyWrite();
@@ -87,7 +87,8 @@ export function MyEpitechPage() {
           {tab === "progress" && <MyProgress />}
           {tab === "write" && writeTab && <MyWritePanel />}
         </Card>
-        <div className="flex flex-col gap-4">
+        {/* The connection (consent, Sync) comes first when the page is one column: it unlocks everything else. */}
+        <div className="order-first flex flex-col gap-4 xl:order-none">
           <Card>
             <CardTitle right={s ? <Dot tone={s.connected ? "ok" : mySync.phase === "sign-in" ? "info" : "neutral"}>{s.connected ? t("Connecté") : mySync.phase === "sign-in" ? t("En attente de connexion") : t("Non connecté")}</Dot> : <Spinner />}>{t("Synchronisation")}</CardTitle>
             <div className="flex flex-col gap-3 p-4 text-sm">

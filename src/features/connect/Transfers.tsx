@@ -7,7 +7,7 @@ import { api, asAppError, type Transfer } from "../../lib/api";
 import { useUi } from "../../lib/store";
 import { formatBytes, timeAgo } from "../../lib/format";
 import { ACTIVE, KIND_LABEL, percent, STATUS_LABEL } from "../../lib/share";
-import { Badge, Button, Card, CardTitle, IconButton } from "../../components/ui";
+import { Dot, Button, Card, CardTitle, IconButton } from "../../components/ui";
 import { t } from "../../lib/i18n";
 
 export function useTransfers() {
@@ -66,7 +66,7 @@ function TransferRow({ x, onOpen }: { x: Transfer; onOpen: () => void }) {
           </span>
         )}
       </div>
-      <Badge tone={x.status === "failed" ? "danger" : x.status === "received" || x.status === "offered" ? "info" : x.status === "imported" || x.status === "sent" ? "ok" : "neutral"}>{x.direction === "in" && x.status === "offered" ? t("Nouvelle offre") : STATUS_LABEL[x.status]}</Badge>
+      <Dot tone={x.status === "failed" ? "danger" : x.status === "received" || x.status === "offered" ? "info" : x.status === "imported" || x.status === "sent" ? "ok" : "neutral"}>{x.direction === "in" && x.status === "offered" ? t("Nouvelle offre") : STATUS_LABEL[x.status]}</Dot>
       {x.direction === "in" && x.status === "offered" && (
         <>
           <Button size="sm" icon={<Check className="size-3.5" />} onClick={() => void api.shareAnswer(x.id, true).catch(err)}>

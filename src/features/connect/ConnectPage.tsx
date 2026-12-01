@@ -11,7 +11,7 @@ import { CopyButton } from "../../components/CopyButton";
 import { useUi } from "../../lib/store";
 import { Menu, MenuItem } from "../../components/Menu";
 import { Select } from "../../components/Select";
-import { Badge, Button, Card, CardTitle, cn, Dot, EmptyState, ErrorNote, Field, Input, Spinner } from "../../components/ui";
+import { Button, Card, CardTitle, cn, Dot, EmptyState, ErrorNote, Field, Input, Spinner } from "../../components/ui";
 import { timeAgo } from "../../lib/format";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "../space/avatars";
@@ -43,7 +43,7 @@ export function ConnectPage() {
   };
   if (!s.enabled) return <Intro state={s} busy={busy} onEnable={(profile) => void configure({ enabled: true, profile })} />;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_340px] gap-4">
+    <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="space-y-4">
         {s.requests.filter((r) => r.state !== "silent").map((r) => (
           <RequestCard key={r.id} r={r} />
@@ -115,8 +115,8 @@ function RequestCard({ r }: { r: PairRequest }) {
       <Avatar profile={r.profile} fp={r.fp} size={40} />
       <div className="min-w-0 flex-1">
         <p className="text-sm text-fg">{text}</p>
-        <p className="text-xs text-faint">
-          {r.addr} · {t("empreinte")} {r.short}
+        <p className="text-xs text-faint" title={`${r.addr} · ${t("empreinte")} ${r.short}`}>
+          {t("Vérifie l'empreinte avant d'accepter")}
         </p>
       </div>
       <div className="text-center">
@@ -228,7 +228,7 @@ function ProfileCard({ state, busy, onSave, onDisable }: { state: ConnectState; 
   const changed = nick.trim() !== state.profile.nick;
   return (
     <Card>
-      <CardTitle right={<Badge tone={state.running ? "ok" : "warn"}>{state.running ? t("Actif") : t("Démarrage…")}</Badge>}>{t("Toi")}</CardTitle>
+      <CardTitle right={<Dot tone={state.running ? "ok" : "warn"}>{state.running ? t("Actif") : t("Démarrage…")}</Dot>}>{t("Toi")}</CardTitle>
       <div className="space-y-3 p-4">
         <div className="flex items-center gap-3">
           <Avatar profile={state.profile} fp={state.fp} size={44} online={state.running} />
@@ -325,7 +325,7 @@ function DiagnosisCard({ state, onInterface }: { state: ConnectState; onInterfac
   };
   return (
     <Card>
-      <CardTitle right={<span className="text-xs text-faint">{state.ip ? `${state.ip}:${state.port}` : ""}</span>}>
+      <CardTitle right={<span className="text-xs text-faint" title={state.ip ? `${state.ip}:${state.port}` : undefined}>{state.ip ? t("Adresse") : ""}</span>}>
         <Network className="size-4 text-faint" /> {t("Réseau")}
       </CardTitle>
       <div className="space-y-3 p-4">

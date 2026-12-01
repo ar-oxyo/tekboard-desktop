@@ -4274,4 +4274,8 @@ export const en: Record<string, string> = {
   "L'adresse répond, mais pas comme TekConnect. Vérifie le domaine, et le chemin du proxy s'il y en a un.": "The address answers, but not like TekConnect. Check the domain, and the proxy path if there is one.",
   "Réponse inattendue ({code})": "Unexpected answer ({code})",
   "Le serveur a répondu avec une erreur. Regarde ses journaux : docker compose logs.": "The server answered with an error. Look at its logs: docker compose logs.",
+  "{n} à planifier": "{n} left to plan",
+  "tout est planifié": "all planned",
+  "Plus de filtres": "More filters",
+  "Vérifie l'empreinte avant d'accepter": "Check the fingerprint before accepting",
 };

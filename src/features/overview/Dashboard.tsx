@@ -1,7 +1,7 @@
 // The Today screen's main blocks: what is on now, four indicators, the day's timeline and the
 // projects under way. Everything shown comes from real data; nothing is estimated for the user.
 import { useQuery } from "@tanstack/react-query";
-import { Building2, CalendarDays, ClipboardCheck, Clock3, CloudDownload, Code2, Flag, GitCommitHorizontal, GraduationCap, Lock, Play, SquareTerminal, Sun, TriangleAlert, Wand2, CircleCheck } from "lucide-react";
+import { Building2, ChevronRight, CalendarDays, ClipboardCheck, Clock3, CloudDownload, Code2, Flag, GitCommitHorizontal, GraduationCap, Lock, Play, SquareTerminal, Sun, TriangleAlert, Wand2, CircleCheck } from "lucide-react";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useLite } from "../../components/lite";
 import { Menu, MenuItem } from "../../components/Menu";
@@ -99,7 +99,7 @@ export function HeroNow() {
     title = p.title;
     // Progress is what is done; the planning only says how much time is booked. Never one for the other.
     const real = repo ? progressOf(repo) : null;
-    const time = load && load.remaining !== null && load.remaining > 0 ? t("{p} planifiées sur {r} restantes estimées", { p: fmtDur(load.planned), r: fmtDur(load.remaining) }) : null;
+    const time = load && load.remaining !== null && load.remaining > 0 ? (load.planned < load.remaining ? t("{n} à planifier", { n: fmtDur(load.remaining - load.planned) }) : t("tout est planifié")) : null;
     const facts = [d.state !== "unknown" ? d.label : null, time ?? (next.load.why || (p.estimateMin === null ? t("pas encore d'estimation du travail restant") : ""))].filter(Boolean).join(" · ");
     progress = (
       <div className="flex flex-col gap-2">
@@ -165,12 +165,12 @@ export function HeroNow() {
             <>
               {repo && (
                 <>
-                  <Button className="h-9" icon={<Code2 className="size-4" />} onClick={() => act.ide.mutate(repo!)}>
-                    {t("Ouvrir l'IDE")}
-                  </Button>
-                  <Button className="h-9" icon={<SquareTerminal className="size-4" />} onClick={() => act.terminal.mutate(repo!)}>
-                    {t("Terminal")}
-                  </Button>
+                  <IconButton label={t("Ouvrir l'IDE")} className="size-9" onClick={() => act.ide.mutate(repo!)}>
+                    <Code2 className="size-4" />
+                  </IconButton>
+                  <IconButton label={t("Terminal")} className="size-9" onClick={() => act.terminal.mutate(repo!)}>
+                    <SquareTerminal className="size-4" />
+                  </IconButton>
                 </>
               )}
               {extra}
@@ -503,6 +503,7 @@ export function GettingStarted() {
   const my = useQuery({ queryKey: ["my-status"], queryFn: api.myStatus, staleTime: 30_000 });
   const inbox = useQuery({ queryKey: ["brain-count"], queryFn: api.brainCount, staleTime: 60_000 });
   const [chosen] = usePref<boolean>("ambianceChosen", false);
+  const [open, setOpen] = useState(false);
   const ui = useUi.getState;
   if (!layout.checklist || !settings.data) return null;
   const steps: Array<{ done: boolean; label: string; action: () => void }> = [
@@ -515,16 +516,19 @@ export function GettingStarted() {
   const left = steps.filter((s) => !s.done).length;
   if (left === 0) return null;
   return (
-    <section className="rounded-xl border border-dashed border-line-strong px-5 py-4" aria-label={t("Premiers pas")}>
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold">
-          {t("Premiers pas")} <span className="font-normal text-faint">· {plural(left, "{n} étape restante", "{n} étapes restantes")}</span>
-        </h2>
+    <section className="rounded-xl border border-dashed border-line-strong px-5 py-2" aria-label={t("Premiers pas")}>
+      <div className="flex min-h-8 items-center justify-between gap-3">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-8 min-w-0 items-center gap-1.5 text-left text-sm font-semibold">
+          <ChevronRight className={cn("size-3.5 shrink-0 text-faint transition-transform", open && "rotate-90")} aria-hidden />
+          <span className="truncate">
+            {t("Premiers pas")} <span className="font-normal text-faint">· {plural(left, "{n} étape restante", "{n} étapes restantes")}</span>
+          </span>
+        </button>
         <Button size="sm" variant="ghost" onClick={() => setLayout({ ...layout, checklist: false })}>
           {t("Masquer")}
         </Button>
       </div>
-      <ul className="grid grid-cols-1 gap-x-6 @3xl:grid-cols-2">
+      {open && <ul className="mt-1 mb-1 grid grid-cols-1 gap-x-6 @3xl:grid-cols-2">
         {steps.map((s) => (
           // The check and the label are two controls side by side (a button inside a button is
           // not valid HTML and broke keyboard focus).
@@ -535,7 +539,7 @@ export function GettingStarted() {
             </button>
           </li>
         ))}
-      </ul>
+      </ul>}
     </section>
   );
 }
