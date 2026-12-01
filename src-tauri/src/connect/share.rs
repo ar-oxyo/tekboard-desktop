@@ -749,6 +749,79 @@ pub fn forget(svc: &Service, id: &str) -> Result<()> {
     Ok(())
 }
 
+// ───────────────────────────── TekShare through TekConnect remote ─────────────────────────────
+//
+// A transfer whose `peer` is `cloud:<account id>` travels through the server (`cloud::shares`):
+// the same table, the same quarantine, the same checks on arrival. These functions only touch the
+// database and the `in/` folder (no Connect connection is involved).
+
+/// `<dir>/<sub>/<id>.zip` for a 32-hex transfer id.
+fn external_path(dir: &Path, id: &str, sub: &str) -> Result<PathBuf> {
+    if id.len() != 32 || !id.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return Err(AppError::new("invalid", "Identifiant de transfert invalide"));
+    }
+    let d = dir.join(sub);
+    std::fs::create_dir_all(&d)?;
+    Ok(d.join(format!("{id}.zip")))
+}
+
+/// The folder TekShare keeps its bundles in (`<cache>/tekshare`, as `init` is given).
+pub fn external_dir(state: &AppState) -> PathBuf {
+    state.cache_dir.join("tekshare")
+}
+
+/// `receive_external_in` over the app's database and cache.
+pub fn receive_external(state: &AppState, id: &str, bundle: &[u8]) -> Result<Transfer> {
+    receive_external_in(&state.conn(), &external_dir(state), id, bundle)
+}
+
+/// Records a transfer that goes through the server (nothing if it is there already).
+pub fn external_insert(conn: &Connection, t: &Transfer) -> Result<()> {
+    if get(conn, &t.id)?.is_none() {
+        insert(conn, t)?;
+        changed();
+    }
+    Ok(())
+}
+
+pub fn external_status(conn: &Connection, id: &str, status: &str, detail: Option<String>) {
+    let _ = conn.execute("UPDATE connect_transfers SET status = ?2, detail = ?3, updated_at = ?4 WHERE id = ?1", params![id, status, detail, now()]);
+    changed();
+}
+
+pub fn external_progress(conn: &Connection, id: &str, progress: u64) {
+    let _ = conn.execute("UPDATE connect_transfers SET progress = ?2 WHERE id = ?1", params![id, progress as i64]);
+}
+
+/// A file that came through the server, in quarantine: the size and SHA-256 announced in the
+/// (sealed) message are checked, then `open_bundle` (200 Mio unpacked, 5000 entries, no `..`, no
+/// absolute path, no link, compression ratio). What fails is deleted and the transfer is
+/// `failed`; what passes waits in `in/` as `received`, exactly like a LAN transfer, and nothing
+/// is executed. The transfer must be an offer `in` from a `cloud:` peer.
+pub fn receive_external_in(conn: &Connection, dir: &Path, id: &str, bundle: &[u8]) -> Result<Transfer> {
+    let t = get(conn, id)?.ok_or_else(|| AppError::new("not_found", "Transfert inconnu"))?;
+    if t.direction != "in" || !t.peer.starts_with("cloud:") || !(t.status == "offered" || t.status == "receiving") {
+        return Err(AppError::new("invalid", "Ce transfert n'attend pas de fichier"));
+    }
+    let path = external_path(dir, id, "in")?;
+    let sha: String = Sha256::digest(bundle).iter().map(|x| format!("{x:02x}")).collect();
+    if bundle.len() as u64 != t.size || sha != t.sha256 {
+        external_status(conn, id, "failed", Some("Fichier abîmé pendant le transfert (taille ou empreinte SHA-256 différente) : supprimé.".into()));
+        return Err(AppError::new("bad_bundle", "Fichier abîmé pendant le transfert"));
+    }
+    if let Err(e) = open_bundle(bundle) {
+        external_status(conn, id, "failed", Some(e.to_string()));
+        return Err(e);
+    }
+    let mut f = crate::platform::private(std::fs::OpenOptions::new().write(true).create(true).truncate(true)).open(&path)?;
+    f.write_all(bundle)?;
+    f.sync_all()?;
+    external_progress(conn, id, t.size);
+    external_status(conn, id, "received", None);
+    crate::notify::emit("tekshare-received", json!({"id": id, "title": t.title}));
+    get(conn, id)?.ok_or_else(|| AppError::new("not_found", "Transfert inconnu"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -932,5 +1005,89 @@ mod tests {
         }
         assert!(open_bundle(buf.get_ref()).is_err());
         assert!(open_bundle(b"not a zip").is_err());
+    }
+}
+
+#[cfg(test)]
+mod external_tests {
+    use super::*;
+
+    fn offer(conn: &Connection, id: &str, bundle: &[u8]) {
+        let sha: String = Sha256::digest(bundle).iter().map(|x| format!("{x:02x}")).collect();
+        let t = Transfer { id: id.into(), direction: "in".into(), peer: "cloud:abc".into(), peer_nick: "Inès".into(), kind: "folder".into(), title: "t".into(), size: bundle.len() as u64, sha256: sha, status: "offered".into(), detail: None, progress: 0, preview: String::new(), files: vec![], school: None, created_at: now(), updated_at: now() };
+        external_insert(conn, &t).unwrap();
+    }
+
+    fn zip_with(f: impl FnOnce(&mut zip::ZipWriter<std::io::Cursor<Vec<u8>>>, zip::write::SimpleFileOptions)) -> Vec<u8> {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        z.start_file("tekshare.json", opts).unwrap();
+        z.write_all(br#"{"v":1,"kind":"folder","title":"t","meta":{},"files":["a.c"]}"#).unwrap();
+        f(&mut z, opts);
+        z.finish().unwrap().into_inner()
+    }
+
+    /// A packet that arrives through the server goes through the same quarantine as on the LAN:
+    /// a path with `..`, a link and a compression bomb are refused and leave nothing in `in/`.
+    #[test]
+    fn a_trapped_packet_from_the_server_never_reaches_the_quarantine() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let bad: Vec<(&str, Vec<u8>)> = vec![
+            ("dotdot", zip_with(|z, o| {
+                z.start_file("files/../../evil.sh", o).unwrap();
+                z.write_all(b"rm -rf ~").unwrap();
+            })),
+            ("absolute", zip_with(|z, o| {
+                z.start_file("files//etc/passwd", o).unwrap();
+                z.write_all(b"x").unwrap();
+            })),
+            ("symlink", zip_with(|z, o| {
+                z.add_symlink("files/link", "/etc/passwd", o).unwrap();
+            })),
+            ("bomb", zip_with(|z, o| {
+                z.start_file("files/zeros", o).unwrap();
+                z.write_all(&vec![0u8; 4 * 1024 * 1024]).unwrap();
+            })),
+        ];
+        for (i, (name, bytes)) in bad.iter().enumerate() {
+            let id = format!("{:032x}", i + 1);
+            offer(&conn, &id, bytes);
+            let e = receive_external_in(&conn, tmp.path(), &id, bytes).unwrap_err();
+            assert_eq!(e.code(), "bad_bundle", "{name}");
+            let t = get(&conn, &id).unwrap().unwrap();
+            assert_eq!(t.status, "failed", "{name}");
+            assert!(!tmp.path().join("in").join(format!("{id}.zip")).exists(), "{name}: nothing was written");
+        }
+        // The same packet with a size or hash other than the announced one is refused too.
+        let good = zip_with(|z, o| {
+            z.start_file("files/a.c", o).unwrap();
+            z.write_all(b"int main(void) { return 0; }").unwrap();
+        });
+        let id = format!("{:032x}", 99);
+        offer(&conn, &id, &good);
+        let mut tampered = good.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert!(receive_external_in(&conn, tmp.path(), &id, &tampered).is_err());
+        assert_eq!(get(&conn, &id).unwrap().unwrap().status, "failed");
+        // A clean one waits in quarantine as `received`, 0600, and opens with `open_bundle`.
+        let id = format!("{:032x}", 100);
+        offer(&conn, &id, &good);
+        let t = receive_external_in(&conn, tmp.path(), &id, &good).unwrap();
+        assert_eq!(t.status, "received");
+        let path = tmp.path().join("in").join(format!("{id}.zip"));
+        assert_eq!(open_bundle(&std::fs::read(&path).unwrap()).unwrap().1.len(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // Only an offer `in` from a cloud peer can receive: a LAN transfer or an outgoing one cannot.
+        let mut lan = get(&conn, &id).unwrap().unwrap();
+        lan.id = format!("{:032x}", 101);
+        lan.peer = "ab".repeat(32);
+        lan.status = "offered".into();
+        insert(&conn, &lan).unwrap();
+        assert_eq!(receive_external_in(&conn, tmp.path(), &lan.id, &good).unwrap_err().code(), "invalid");
     }
 }
