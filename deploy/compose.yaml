@@ -56,6 +56,8 @@ services:
     environment:
       TEKCONNECT_PUBLIC_URL: https://${TEKCONNECT_DOMAIN:?TEKCONNECT_DOMAIN manquant}
       TEKCONNECT_TRUST_PROXY: "1"
+      TEKCONNECT_SHARE_TOTAL_MAX: ${TEKCONNECT_SHARE_TOTAL_MAX:-2147483648}
+      TEKCONNECT_ROOMS: ${TEKCONNECT_ROOMS:-0}
     volumes:
       - data:/data
     # Only Caddy reaches it; no published port, no way out to the Internet.

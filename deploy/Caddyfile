@@ -23,7 +23,14 @@
 		Referrer-Policy "no-referrer"
 		-Server
 	}
-	request_body {
+	# TekShare chunks are 1 MiB of ciphertext + 16 bytes (the server checks the exact length):
+	# they get their own, slightly larger limit. Everything else stays at 1 MB.
+	@chunks path_regexp chunks ^/v1/shares/[0-9a-f]{32}/chunks/[0-9]+$
+	request_body @chunks {
+		max_size 1100KiB
+	}
+	@other not path_regexp chunks ^/v1/shares/[0-9a-f]{32}/chunks/[0-9]+$
+	request_body @other {
 		max_size 1MB
 	}
 	# The WebSocket (/v1/ws, presence) goes through here too: reverse_proxy forwards the
