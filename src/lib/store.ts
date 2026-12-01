@@ -108,6 +108,8 @@ interface UiState {
   closeInbox: () => void;
   /** Day the Planning screen should show next time it opens (ms). */
   planDate: number | null;
+  /** One-shot: Planning opens on this view (`agenda`, `activities`, `prereg`, `journal`). */
+  planView: "agenda" | "activities" | "prereg" | "journal" | null;
   openPlanning: (date?: number) => void;
   toasts: Toast[];
   toast: (t: Omit<Toast, "id">) => void;
@@ -193,6 +195,7 @@ export const useUi = create<UiState>((set, get) => ({
   openInbox: (o) => set({ inbox: { view: o?.view ?? "inbox", query: o?.query ?? "", focus: o?.focus ?? null }, paletteOpen: false, captureOpen: false }),
   closeInbox: () => set({ inbox: null }),
   planDate: null,
+  planView: null,
   openPlanning: (date) => set({ page: "agenda", planDate: date ?? null, sheetPath: null, paletteOpen: false }),
   toasts: [],
   toast: (t) => {

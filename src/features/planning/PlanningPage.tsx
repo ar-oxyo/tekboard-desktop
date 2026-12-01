@@ -16,6 +16,7 @@ import { invalidate } from "../../lib/sync";
 import { suggestPlan } from "../artix/suggest";
 import { useUi } from "../../lib/store";
 import { Countdown } from "../projects/RepoBits";
+import { ActivitiesView } from "./Activities";
 import { ReviewDialog } from "./Dialogs";
 import { PlanSettingsDialog } from "./PlanSettings";
 import { BulkBar, BulkPlanDialog } from "./BulkPlan";
@@ -44,6 +45,13 @@ export function PlanningPage() {
   const now = nowDate.getTime();
   const loads = useLoads(data, now);
   const [view, setView] = usePref<View>("plan.view", "week");
+  // "Mon agenda" (the calendar) or "Activités disponibles" (MY Epitech sessions open to registration).
+  const [mode, setMode] = usePref<"agenda" | "activities">("plan.mode", "agenda");
+  useEffect(() => {
+    const v = useUi.getState().planView;
+    if (v) setMode(v === "agenda" ? "agenda" : "activities");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [filters, setFilters] = usePref<Filters>("plan.filters", DEFAULT_FILTERS);
   const [side, setSide] = usePref<"inbox" | "projects">("plan.side", "inbox");
   const [date, setDate] = useState(() => useUi.getState().planDate ?? now);
@@ -137,6 +145,15 @@ export function PlanningPage() {
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ink/6 px-6 py-3">
         <h1 className="display mr-2 text-xl font-medium">{t("Planning")}</h1>
+        <div role="tablist" aria-label={t("Planning")} className="mr-2 flex gap-0.5 rounded-(--btn-radius) border border-ink/8 p-0.5">
+          {([["agenda", t("Mon agenda")], ["activities", t("Activités disponibles")]] as const).map(([m, text]) => (
+            <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)} className={cn("h-6 rounded-[calc(var(--btn-radius)-3px)] px-2.5 text-xs transition-colors duration-150", mode === m ? "bg-raised text-fg" : "text-muted hover:text-fg")}>
+              {text}
+            </button>
+          ))}
+        </div>
+        {mode === "agenda" && (
+        <>
         <Button size="sm" onClick={() => setDate(now)}>
           {t("Aujourd'hui")}
         </Button>
@@ -224,7 +241,13 @@ export function PlanningPage() {
             {t("Nouveau")}
           </Button>
         </div>
+        </>
+        )}
       </header>
+      {mode === "activities" ? (
+        <ActivitiesView />
+      ) : (
+      <>
       {data.error && (
         <div className="px-6 pt-3">
           <ErrorNote title={t("Le planning n'a pas pu être lu")}>{String((data.error as { message?: string }).message ?? data.error)}</ErrorNote>
@@ -263,6 +286,8 @@ export function PlanningPage() {
       </div>
       {dialog === "settings" && <PlanSettingsDialog onClose={() => setDialog(null)} />}
       {dialog === "review" && <ReviewDialog onClose={() => setDialog(null)} />}
+      </>
+      )}
     </div>
   );
 }

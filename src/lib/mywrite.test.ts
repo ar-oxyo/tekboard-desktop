@@ -41,7 +41,7 @@ describe("MY Epitech actions (private alpha)", () => {
   });
 
   it("never calls a dry run a success, and trusts only the state read back", () => {
-    const o: MyWriteOutcome = { action: "register", eventId: 1, dryRun: true, sent: false, request: { method: "POST", url: "", headers: [], body: "{}" }, error: null, registered: null, checkedAt: null, confirmed: false };
+    const o: MyWriteOutcome = { action: "register", eventId: 1, slotId: null, httpStatus: null, dryRun: true, sent: false, request: { method: "POST", url: "", headers: [], body: "{}" }, error: null, registered: null, checkedAt: null, confirmed: false };
     expect(outcomeText(o)).toMatch(/rien n'a été envoyé/);
     expect(outcomeText({ ...o, dryRun: false, sent: true, confirmed: true, registered: true })).toMatch(/relue/);
     expect(outcomeText({ ...o, dryRun: false, sent: true, error: { kind: "closed", status: 403, serverMessage: null }, registered: false })).toMatch(/fermée/);
@@ -69,9 +69,11 @@ describe("MY Epitech actions (private alpha)", () => {
 
   it("only the alpha methods reach the write commands, and the AI layer never does", () => {
     const calls = [...apiSource.matchAll(/invoke<[^>]*>\("(my_write_\w+)"/g)].map((m) => m[1]);
-    expect(new Set(calls)).toEqual(new Set(["my_write_status", "my_write_set_enabled", "my_write_arm", "my_write_events", "my_write_prepare", "my_write_commit", "my_write_cancel"]));
+    expect(new Set(calls)).toEqual(new Set(["my_write_status", "my_write_set_enabled", "my_write_arm", "my_write_events", "my_write_prepare", "my_write_commit", "my_write_cancel", "my_write_journal", "my_write_journal_clear"]));
+    const prereg = [...apiSource.matchAll(/invoke<[^>]*>\("(my_prereg_\w+)"/g)].map((m) => m[1]);
+    expect(new Set(prereg)).toEqual(new Set(["my_prereg_list", "my_prereg_prepare", "my_prereg_commit", "my_prereg_cancel", "my_prereg_revoke", "my_prereg_move"]));
     const ai = import.meta.glob(["../features/artix/**/*.{ts,tsx}", "./ai*.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
     expect(Object.keys(ai).length).toBeGreaterThan(0);
-    for (const [file, src] of Object.entries(ai)) expect(/myWrite|my_write/.test(src), file).toBe(false);
+    for (const [file, src] of Object.entries(ai)) expect(/myWrite|my_write|myPrereg|my_prereg/.test(src), file).toBe(false);
   });
 });

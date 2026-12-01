@@ -54,6 +54,9 @@ export function installMock() {
   // ?space=demo: seated at a lively TekSpace table (panel, chat, music, focus).
   if (params.get("space") === "demo") window.setTimeout(() => void import("./spaceFixture").then((m) => m.seedSpace()), 400);
   if (stab) window.setTimeout(() => useUi.setState({ settingsTab: stab as never }), 500);
+  // ?plan=activities|prereg|journal: Planning opens on that view (MY Epitech activities).
+  const plan = params.get("plan");
+  if (plan) useUi.setState({ planView: plan as never });
   if (open)
     window.setTimeout(() => {
       const ui = useUi.getState();
