@@ -182,6 +182,75 @@ pub const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN family_id TEXT REFERENCES refresh_families(id) ON DELETE CASCADE;
     CREATE INDEX sessions_family ON sessions(family_id);
     "#,
+    // 5 (Lot 4): profile (avatar descriptor, status text), message keys of the desktops
+    // (TKK1, signed by the device key), the mailbox of sealed messages (TKM1, one row per
+    // recipient device) and files shared through the server (encrypted chunks).
+    r#"
+    ALTER TABLE accounts ADD COLUMN avatar TEXT;
+    ALTER TABLE accounts ADD COLUMN status_text TEXT;
+    ALTER TABLE accounts ADD COLUMN status_until INTEGER;
+    CREATE TABLE msg_keys (
+        device_id  TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        epoch      INTEGER NOT NULL,
+        body       TEXT NOT NULL,
+        not_after  INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (device_id, epoch)
+    );
+    CREATE INDEX msg_keys_account ON msg_keys(account_id);
+    CREATE TABLE mailbox (
+        seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+        to_device    TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+        to_account   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        from_account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        from_device  TEXT NOT NULL,
+        msg_id       TEXT NOT NULL,
+        body         BLOB NOT NULL,
+        created_at   INTEGER NOT NULL,
+        expires_at   INTEGER NOT NULL,
+        UNIQUE (to_device, msg_id)
+    );
+    CREATE INDEX mailbox_from ON mailbox(from_account, msg_id);
+    CREATE INDEX mailbox_pair ON mailbox(to_account, from_account);
+    CREATE INDEX mailbox_expires ON mailbox(expires_at);
+    CREATE TABLE shares (
+        id           TEXT PRIMARY KEY,
+        from_account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        to_account   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        size         INTEGER NOT NULL,
+        chunks       INTEGER NOT NULL,
+        state        TEXT NOT NULL CHECK (state IN ('uploading', 'ready')),
+        created_at   INTEGER NOT NULL,
+        expires_at   INTEGER NOT NULL
+    );
+    CREATE INDEX shares_from ON shares(from_account);
+    CREATE INDEX shares_to ON shares(to_account);
+    CREATE TABLE share_chunks (
+        share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+        n        INTEGER NOT NULL,
+        data     BLOB NOT NULL,
+        PRIMARY KEY (share_id, n)
+    );
+    "#,
+    // 6 (Lot 4, Dev channel): relayed TekSpace rooms. The tables always exist; the routes
+    // only answer when `TEKCONNECT_ROOMS=1`.
+    r#"
+    CREATE TABLE rooms (
+        id         TEXT PRIMARY KEY,
+        owner      TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        active_at  INTEGER NOT NULL
+    );
+    CREATE INDEX rooms_owner ON rooms(owner);
+    CREATE TABLE room_members (
+        room_id    TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        added_at   INTEGER NOT NULL,
+        PRIMARY KEY (room_id, account_id)
+    );
+    CREATE INDEX room_members_account ON room_members(account_id);
+    "#,
 ];
 
 fn configure(conn: &Connection, wal: bool) -> rusqlite::Result<()> {
@@ -346,6 +415,89 @@ mod tests {
         c.execute("DELETE FROM devices WHERE id = 'm'", []).unwrap();
         let left: i64 = c.query_row("SELECT (SELECT COUNT(*) FROM refresh_families) + (SELECT COUNT(*) FROM refresh_tokens)", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
+    }
+
+    /// A Lot 3b database (migrations 1 to 4) keeps its accounts and devices; the profile
+    /// starts empty and the new tables follow the account and the device (cascade).
+    #[test]
+    fn migration_5_upgrades_a_lot_3b_database() {
+        let mut c = Connection::open_in_memory().unwrap();
+        configure(&c, false).unwrap();
+        for m in &MIGRATIONS[..4] {
+            c.execute_batch(m).unwrap();
+        }
+        c.execute_batch("PRAGMA user_version = 4").unwrap();
+        c.execute_batch(
+            "INSERT INTO accounts (id, pubkey, display_name, created_at) VALUES ('a', x'01', 'Alice', 10), ('b', x'02', 'Bob', 10);
+             INSERT INTO devices (id, account_id, kind, name, pubkey, created_at) VALUES ('d', 'a', 'desktop', 'P', x'01', 10);
+             INSERT INTO devices (id, account_id, kind, name, pubkey, created_at) VALUES ('e', 'b', 'desktop', 'Q', x'02', 10);",
+        )
+        .unwrap();
+        migrate(&mut c).unwrap();
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v as usize, MIGRATIONS.len());
+        let (name, avatar, text, until): (String, Option<String>, Option<String>, Option<i64>) = c
+            .query_row("SELECT display_name, avatar, status_text, status_until FROM accounts WHERE id = 'a'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .unwrap();
+        assert_eq!(name, "Alice");
+        assert!(avatar.is_none() && text.is_none() && until.is_none());
+        c.execute_batch(
+            "INSERT INTO msg_keys (device_id, account_id, epoch, body, not_after, created_at) VALUES ('d', 'a', 1, '{}', 99, 1);
+             INSERT INTO mailbox (to_device, to_account, from_account, from_device, msg_id, body, created_at, expires_at)
+               VALUES ('d', 'a', 'b', 'e', 'm1', x'00', 1, 2);
+             INSERT INTO shares (id, from_account, to_account, size, chunks, state, created_at, expires_at)
+               VALUES ('s', 'b', 'a', 1, 1, 'uploading', 1, 2);
+             INSERT INTO share_chunks (share_id, n, data) VALUES ('s', 0, x'00');",
+        )
+        .unwrap();
+        // One message id per recipient device; a share state is one of two.
+        assert!(c
+            .execute("INSERT INTO mailbox (to_device, to_account, from_account, from_device, msg_id, body, created_at, expires_at) VALUES ('d', 'a', 'b', 'e', 'm1', x'00', 1, 2)", [])
+            .is_err());
+        assert!(c.execute("UPDATE shares SET state = 'open'", []).is_err());
+        // The device's removal takes its keys and its mailbox; the account's takes the rest.
+        c.execute("DELETE FROM devices WHERE id = 'd'", []).unwrap();
+        let left: i64 = c.query_row("SELECT (SELECT COUNT(*) FROM msg_keys) + (SELECT COUNT(*) FROM mailbox)", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+        c.execute("DELETE FROM accounts WHERE id = 'b'", []).unwrap();
+        let left: i64 = c.query_row("SELECT (SELECT COUNT(*) FROM shares) + (SELECT COUNT(*) FROM share_chunks)", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+    }
+
+    /// A database at migration 5 gets the room tables, which follow their owner and members.
+    #[test]
+    fn migration_6_adds_rooms_to_a_lot_4_database() {
+        let mut c = Connection::open_in_memory().unwrap();
+        configure(&c, false).unwrap();
+        for m in &MIGRATIONS[..5] {
+            c.execute_batch(m).unwrap();
+        }
+        c.execute_batch("PRAGMA user_version = 5").unwrap();
+        c.execute_batch(
+            "INSERT INTO accounts (id, pubkey, created_at, avatar) VALUES ('a', x'01', 10, 's1h2'), ('b', x'02', 10, NULL);",
+        )
+        .unwrap();
+        migrate(&mut c).unwrap();
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v as usize, MIGRATIONS.len());
+        let avatar: String = c.query_row("SELECT avatar FROM accounts WHERE id = 'a'", [], |r| r.get(0)).unwrap();
+        assert_eq!(avatar, "s1h2");
+        c.execute_batch(
+            "INSERT INTO rooms (id, owner, created_at, active_at) VALUES ('r', 'a', 1, 1);
+             INSERT INTO room_members (room_id, account_id, added_at) VALUES ('r', 'b', 1);",
+        )
+        .unwrap();
+        assert!(c.execute("INSERT INTO room_members (room_id, account_id, added_at) VALUES ('r', 'b', 2)", []).is_err());
+        c.execute("DELETE FROM accounts WHERE id = 'b'", []).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM room_members", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "a member's deletion leaves the room");
+        c.execute("INSERT INTO accounts (id, pubkey, created_at) VALUES ('b', x'02', 10)", []).unwrap();
+        c.execute("INSERT INTO room_members (room_id, account_id, added_at) VALUES ('r', 'b', 3)", []).unwrap();
+        c.execute("DELETE FROM accounts WHERE id = 'a'", []).unwrap();
+        let n: i64 = c.query_row("SELECT (SELECT COUNT(*) FROM rooms) + (SELECT COUNT(*) FROM room_members)", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "the owner's deletion takes the room and its members");
     }
 
     #[test]
