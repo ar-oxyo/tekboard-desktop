@@ -104,7 +104,14 @@ impl Servers {
     /// The profiles, after the migration of the old single-server files.
     pub fn load(&self) -> Profiles {
         self.migrate();
-        std::fs::read_to_string(self.file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        let mut p: Profiles = std::fs::read_to_string(self.file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        // A profile made before its address became the official one is official now.
+        for prof in &mut p.profiles {
+            if let Ok(kind) = kind_of(&prof.origin) {
+                prof.kind = kind.to_string();
+            }
+        }
+        p
     }
 
     pub fn save(&self, p: &Profiles) -> Result<()> {
@@ -311,6 +318,19 @@ mod tests {
         let views = servers.views();
         assert!(views.iter().any(|v| v.kind == "own" && v.active) && views.iter().any(|v| v.kind == "official" && !v.active));
         assert_eq!(views.iter().any(|v| v.kind == "dev"), crate::channel::DEV);
+    }
+
+    #[test]
+    fn an_account_made_on_tekboard_eu_as_my_server_becomes_official() {
+        let tmp = tempfile::tempdir().unwrap();
+        let servers = Servers::new(tmp.path());
+        let id = profile_id(OFFICIAL);
+        let old = Profiles { enabled: true, active: Some(id.clone()), profiles: vec![Profile { id: id.clone(), origin: OFFICIAL.into(), kind: "own".into() }] };
+        servers.save(&old).unwrap();
+        assert_eq!(servers.active().unwrap().kind, "official");
+        let views = servers.views();
+        assert!(views.iter().any(|v| v.kind == "official" && v.active), "the official line is the active one");
+        assert!(!views.iter().any(|v| v.kind == "own"), "and no duplicate under Mon serveur");
     }
 
     #[test]

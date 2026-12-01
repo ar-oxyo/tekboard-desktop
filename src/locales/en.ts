@@ -4156,6 +4156,8 @@ export const en: Record<string, string> = {
   "Association, catégories partagées, appareils et copies : tout se gère dans Phone.": "Pairing, shared categories, devices and copies: it is all managed in Phone.",
   "Gérer dans Phone": "Manage in Phone",
   "Changer de serveur": "Change server",
+  "Ton compte sur {host} reste sur cet ordinateur : tu peux y revenir quand tu veux.": "Your account on {host} stays on this computer: you can come back to it anytime.",
+  "Garder {host}": "Keep {host}",
   "Serveur officiel TekBoard": "Official TekBoard server",
   "Ton serveur": "Your server",
   "Ce que verront tes amis TekConnect. Pas de mot de passe : une clé reste sur cet ordinateur.": "What your TekConnect friends will see. No password: a key stays on this computer.",

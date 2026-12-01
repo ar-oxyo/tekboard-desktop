@@ -36,10 +36,25 @@ export type PhoneView =
   /** Account present: devices, pairing, privacy. */
   | "ready";
 
-export function phoneView(i: { feature: boolean; status: CloudStatus | undefined; missing: boolean; choice: Hosting | null; /** the address of "Mon serveur", once tested */ server: string; stayLocal: boolean }): PhoneView {
+export function phoneView(i: {
+  feature: boolean;
+  status: CloudStatus | undefined;
+  missing: boolean;
+  choice: Hosting | null;
+  /** the address of "Mon serveur", once tested */
+  server: string;
+  stayLocal: boolean;
+  /** "Changer de serveur" was clicked on the ready screen: the choice is shown again */
+  switching?: boolean;
+  /** TekConnect is turned off (an account that chose to stay local) */
+  disabled?: boolean;
+}): PhoneView {
   if (!i.feature || i.missing) return "unavailable";
   if (!i.status) return "loading";
-  if (i.status.signedIn) return "ready";
+  if (i.status.signedIn) {
+    if (i.stayLocal && i.disabled) return "local";
+    if (!i.switching) return "ready";
+  }
   if (i.choice === "official") return "account";
   if (i.choice === "own") return i.server ? "account" : "guide";
   if (i.stayLocal) return "local";
