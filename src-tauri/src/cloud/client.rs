@@ -282,9 +282,11 @@ pub fn status_error(a: &Answer) -> AppError {
         (403, _) => AppError::new("cloud_forbidden", "Le serveur refuse cette action pour cet appareil."),
         (404, _) => AppError::new("cloud_not_found", "Introuvable sur le serveur (supprimé, ou pas à toi)."),
         (409, "stale_version") => AppError::new("cloud_stale", "Une version plus récente existe déjà sur le serveur."),
+        (409, "too_many_devices") => AppError::new("cloud_too_many_devices", "Ton compte a déjà 10 appareils : révoque-en un dans Phone pour en ajouter un autre."),
         (409, _) => AppError::new("cloud_conflict", "Action impossible dans l'état actuel."),
         (410, _) => AppError::new("cloud_gone", "Ce lien a expiré, est épuisé ou a été révoqué."),
         (413, _) => AppError::new("cloud_too_large", "Copie trop grande pour le serveur."),
+        (507, _) => AppError::new("cloud_storage_full", "Le serveur est plein pour l'instant : rien n'a été perdu, réessaie plus tard."),
         (429, _) => AppError::new("cloud_rate_limited", "Trop de requêtes : réessaie dans une minute."),
         (400, "secret_refused") => AppError::new("cloud_blocked", "Le serveur a refusé un texte qui ressemble à un secret."),
         (400, _) => AppError::new("cloud_bad_request", "Requête refusée par le serveur."),
@@ -295,6 +297,14 @@ pub fn status_error(a: &Answer) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_server_quotas_have_their_own_messages() {
+        let ans = |status: u16, code: &str| Answer { status, version: None, bytes: format!("{{\"error\":\"{code}\"}}").into_bytes() };
+        assert_eq!(status_error(&ans(409, "too_many_devices")).code(), "cloud_too_many_devices");
+        assert_eq!(status_error(&ans(409, "stale_version")).code(), "cloud_stale");
+        assert_eq!(status_error(&ans(507, "storage_full")).code(), "cloud_storage_full");
+    }
 
     const MY: &str = "eyJhbGciOiJIUzI1NiJ9.eyJsb2dpbiI6ImZha2UifQ.FAKEsignatureFORtestsONLY0123";
 
