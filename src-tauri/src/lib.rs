@@ -138,9 +138,15 @@ fn start(app: &mut tauri::App) -> std::result::Result<(), String> {
     if let Err(e) = connect::init(data_dir.clone(), cache_dir.clone(), db.clone()) {
         eprintln!("TekBoard: Connect unavailable: {e}");
     }
+    #[cfg(feature = "my-write")]
+    let write_state = {
+        let w = mywrite::WriteState::default();
+        w.load(&db.lock().unwrap_or_else(|e| e.into_inner()));
+        w
+    };
     app.manage(AppState { db, data_dir, cache_dir, jobs: jobs::Jobs::default(), my: Mutex::new(myepitech::Session::default()), my_aer: Mutex::new(myepitech::Session::default()), my_syncing: Mutex::new(false) });
     #[cfg(feature = "my-write")]
-    app.manage(mywrite::WriteState::default());
+    app.manage(write_state);
     #[cfg(feature = "my-write")]
     commands_mywrite::start_background(app.handle().clone());
     commands_my::start_background(app.handle().clone());

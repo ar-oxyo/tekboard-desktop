@@ -146,7 +146,7 @@ export function PlanningPage() {
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ink/6 px-6 py-3">
         <h1 className="display mr-2 text-xl font-medium">{t("Planning")}</h1>
         <div role="tablist" aria-label={t("Planning")} className="mr-2 flex gap-0.5 rounded-(--btn-radius) border border-ink/8 p-0.5">
-          {([["agenda", t("Mon agenda")], ["activities", t("Activités disponibles")]] as const).map(([m, text]) => (
+          {([["agenda", t("Mon agenda")], ["activities", t("Inscriptions")]] as const).map(([m, text]) => (
             <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)} className={cn("h-6 rounded-[calc(var(--btn-radius)-3px)] px-2.5 text-xs transition-colors duration-150", mode === m ? "bg-raised text-fg" : "text-muted hover:text-fg")}>
               {text}
             </button>
