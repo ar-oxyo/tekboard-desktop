@@ -1,7 +1,9 @@
 // The TekSpace session seen from this window: hosting one (the authoritative SpaceHost runs
 // here) or joined to someone else's. Messages travel through TekBoard Connect.
 import { create } from "zustand";
-import { api } from "../../lib/api";
+import { listen } from "@tauri-apps/api/event";
+import { api, type CloudRoomInfo } from "../../lib/api";
+import { OnlineRoute, type RoomEvent } from "./online";
 import { SpaceHost, type Transport } from "./host";
 import { MOVE_EVERY, NUDGES, readClient, SPACE_VERSION, type ClientMsg, type HostMsg, type Nudge, type Player, type SpaceState } from "./protocol";
 import { HostClock } from "./clock";
@@ -33,6 +35,10 @@ interface SpaceStore {
   version: number;
   /** Nudges received in this space, newest last (kept until answered or dismissed). */
   nudges: Nudged[];
+  /** In a room relayed by the TekConnect server (Dev channel) rather than on the local network. */
+  online: boolean;
+  /** The link to the server while online: connecting, online, offline. */
+  link: string;
 }
 
 export interface Nudged {
@@ -43,7 +49,7 @@ export interface Nudged {
   at: number;
 }
 
-export const useSpace = create<SpaceStore>(() => ({ mode: "idle", space: null, me: null, hostFp: null, error: null, version: 0, nudges: [] }));
+export const useSpace = create<SpaceStore>(() => ({ mode: "idle", space: null, me: null, hostFp: null, error: null, version: 0, nudges: [], online: false, link: "online" }));
 
 /** The host's clock, for shared timers (the host itself reads its own). */
 export const hostClock = new HostClock();
@@ -79,6 +85,19 @@ export function dismissNudge(id: number) {
 }
 
 let host: SpaceHost | null = null;
+/** The road of an online room; null on the local network. */
+let route: OnlineRoute | null = null;
+let unlisten: (() => void) | null = null;
+
+/** One message to one participant, by the road of this session. */
+function netSend(fp: string, msg: Record<string, unknown>) {
+  if (route) return route.sendTo(fp, msg);
+  void api.sessionSend(fp, msg).catch(() => undefined);
+}
+function netBroadcast(fps: string[], msg: Record<string, unknown>) {
+  if (route) return route.broadcast(fps, msg);
+  void api.sessionBroadcast(fps, msg).catch(() => undefined);
+}
 let timers: number[] = [];
 let lastSent = 0;
 let pendingMove: ClientMsg | null = null;
@@ -105,15 +124,19 @@ export function setAudience(f: () => string[]) {
 
 function announce() {
   const s = useSpace.getState();
-  if (s.mode !== "hosting" || !host || !s.me) return;
+  if (s.mode !== "hosting" || !host || !s.me || route) return;
   const fps = audience();
   if (fps.length) void api.sessionBroadcast(fps, { t: "space.announce", space: host.state.id, name: host.state.name, hostNick: s.me.nick, count: host.count, v: SPACE_VERSION }).catch(() => undefined);
 }
 
-export function startHosting(me: Me, name: string) {
+export function startHosting(me: Me, name: string, online?: CloudRoomInfo) {
   leave();
-  const id = `${me.fp.slice(0, 8)}-${Date.now().toString(36)}`;
-  const transport: Transport = {
+  if (online) route = new OnlineRoute(online, (to, msg) => void api.cloudRoomSend(online.roomId, to, msg).catch(() => undefined));
+  // An online space is its room: the guests know the id before they come in.
+  const id = online ? online.roomId : `${me.fp.slice(0, 8)}-${Date.now().toString(36)}`;
+  const transport: Transport = route
+    ? route.transport(() => Object.keys(host?.state.players ?? {}), applyHost)
+    : {
     send: (fp, msg) => {
       if (fp === me.fp) return applyHost(msg);
       void api.sessionSend(fp, msg as unknown as Record<string, unknown>).catch(() => undefined);
@@ -127,11 +150,73 @@ export function startHosting(me: Me, name: string) {
   const self: Player = { fp: me.fp, nick: me.nick, avatar: me.avatar, status: me.status, x: 0, y: 0, dir: "down", moving: false, seat: null };
   host = new SpaceHost(id, name.trim().slice(0, 60) || t("Espace de {n}", { n: me.nick }), self, transport);
   hostClock.reset();
-  bump({ mode: "hosting", me, hostFp: me.fp, space: host.state, error: null, nudges: [] });
+  bump({ mode: "hosting", me, hostFp: me.fp, space: host.state, error: null, nudges: [], online: !!route, link: "online" });
   timers.push(window.setInterval(() => host?.flushTicks(), MOVE_EVERY));
   timers.push(window.setInterval(() => host?.tick(), 1000));
-  timers.push(window.setInterval(announce, 30_000));
-  announce();
+  if (route) listenRoom(online!.roomId);
+  else {
+    timers.push(window.setInterval(announce, 30_000));
+    announce();
+  }
+}
+
+/** Opens my own room on the server and hosts the space in it (Dev channel). */
+export async function openOnline(me: Me, name: string) {
+  const info = await api.cloudRoomOpen();
+  startHosting({ ...me, fp: info.myFp }, name, info);
+}
+
+/** Joins a room I was invited to (Dev channel). Our first message goes once the host's key is here. */
+export async function joinOnline(me: Me, roomId: string) {
+  leave();
+  const info = await api.cloudRoomJoin(roomId);
+  route = new OnlineRoute(info, (to, msg) => void api.cloudRoomSend(info.roomId, to, msg).catch(() => undefined));
+  hostClock.reset();
+  bump({ mode: "joining", me: { ...me, fp: info.myFp }, hostFp: info.hostFp, space: null, error: null, nudges: [], online: true, link: "connecting" });
+  listenRoom(info.roomId);
+  window.setTimeout(() => {
+    if (useSpace.getState().mode === "joining" && route?.info.roomId === info.roomId) leave(t("L'hôte ne répond pas : l'espace est peut-être fermé."));
+  }, 20_000);
+}
+
+function listenRoom(roomId: string) {
+  let on = true;
+  void listen<RoomEvent>("cloud-room", (e) => on && e.payload.roomId === roomId && roomEvent(e.payload)).then((u) => (on ? (unlisten = () => ((on = false), u())) : u()));
+  unlisten = () => (on = false);
+}
+
+/** What the room client says: who joined, what they sent, the state of the link. */
+export function roomEvent(ev: RoomEvent) {
+  const r = route;
+  if (!r) return;
+  const s = useSpace.getState();
+  switch (ev.kind) {
+    case "state":
+      if (ev.state === "closed") return leave(ev.reason ? t("Salle fermée : {r}", { r: ev.reason }) : undefined);
+      if (ev.state) bump({ link: ev.state });
+      break;
+    case "ready":
+      for (const m of ev.members ?? []) r.learn(m.fp, m.accountId);
+      break;
+    case "join":
+      r.learn(ev.fp, ev.accountId);
+      break;
+    case "leave": {
+      const fp = ev.accountId ? r.fpOf(ev.accountId) : null;
+      if (fp) incoming(fp, { t: "connect.gone" });
+      break;
+    }
+    case "linked":
+      // The host's key arrived: ask to come in.
+      if (s.mode === "joining" && s.me && s.hostFp) r.sendTo(s.hostFp, { t: "space.join", space: r.info.roomId, v: SPACE_VERSION, nick: s.me.nick, avatar: s.me.avatar, status: s.me.status });
+      break;
+    case "msg": {
+      r.learn(ev.fp, ev.accountId);
+      const fp = ev.fp || (ev.accountId ? r.fpOf(ev.accountId) : null);
+      if (fp && ev.msg && typeof ev.msg === "object") incoming(fp, ev.msg);
+      break;
+    }
+  }
 }
 
 /** The host's own view follows its state directly. */
@@ -159,7 +244,7 @@ export function send(msg: ClientMsg) {
     if (msg.t !== "space.move") bump({ space: host.state });
     return;
   }
-  if (s.mode === "joined" && s.hostFp) void api.sessionSend(s.hostFp, msg as unknown as Record<string, unknown>).catch(() => undefined);
+  if (s.mode === "joined" && s.hostFp) netSend(s.hostFp, msg as unknown as Record<string, unknown>);
 }
 
 /** Local movement, sent at most every MOVE_EVERY ms (the last one always goes out). */
@@ -181,15 +266,21 @@ export function leave(reason?: string) {
   const s = useSpace.getState();
   if (s.mode === "hosting" && host) {
     const fps = participants();
-    if (fps.length) void api.sessionBroadcast(fps, { t: "space.bye", space: host.state.id, reason: t("l'hôte a fermé l'espace") }).catch(() => undefined);
+    if (fps.length) netBroadcast(fps, { t: "space.bye", space: host.state.id, reason: t("l'hôte a fermé l'espace") });
   } else if ((s.mode === "joined" || s.mode === "joining") && s.hostFp && s.space) {
-    void api.sessionSend(s.hostFp, { t: "space.leave", space: s.space.id }).catch(() => undefined);
+    netSend(s.hostFp, { t: "space.leave", space: s.space.id });
   }
   // Invitations still waiting for someone absent end with our stay in the space.
-  if (s.space) void api.spaceInvitesClear(s.space.id).catch(() => undefined);
+  if (s.space && !route) void api.spaceInvitesClear(s.space.id).catch(() => undefined);
+  if (route) {
+    void api.cloudRoomLeave(route.info.roomId, route.info.host).catch(() => undefined);
+    route = null;
+  }
+  unlisten?.();
+  unlisten = null;
   clearTimers();
   host = null;
-  bump({ mode: "idle", space: null, hostFp: null, error: reason ?? null, nudges: [] });
+  bump({ mode: "idle", space: null, hostFp: null, error: reason ?? null, nudges: [], online: false, link: "online" });
 }
 
 /**
@@ -200,6 +291,7 @@ export function leave(reason?: string) {
 export async function inviteTo(fp: string): Promise<"sent" | "queued"> {
   const s = useSpace.getState();
   if (!s.space) throw new Error(t("Tu n'es dans aucun espace."));
+  if (route) throw new Error(t("Dans une salle en ligne, invite un ami de TekConnect."));
   return api.spaceInvite({ to: fp, space: s.space.id, name: s.space.name, hostNick: s.space.players[s.space.host]?.nick ?? "", host: s.space.host, v: SPACE_VERSION });
 }
 

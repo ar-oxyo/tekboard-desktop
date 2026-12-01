@@ -24,6 +24,7 @@ import { roomName, seatById, TABLES, type TableDef } from "./map";
 import { focusAt, REACTIONS, SOUNDS, SPACE_VERSION, type Nudge, type Player, type Sound, type SpaceState, type TableState } from "./protocol";
 import { TableMusic } from "./TableMusic";
 import { InviteCard } from "./InviteCard";
+import { ONLINE_NOTE, OnlineInviteMenu, OnlineLobbyCard } from "./OnlineRoom";
 import { liveSpaces, useSpaceLobby } from "./lobby";
 import { dismissNudge, hostClock, inviteTo, join, leave, moveLocal, nudgeText, send, setAudience, startHosting, useSpace, type Nudged } from "./client";
 import { SpaceEngine } from "./engine";
@@ -39,6 +40,8 @@ export default function SpacePage() {
   const qc = useQueryClient();
   const connect = useConnect();
   const mode = useSpace((s) => s.mode);
+  // In an online room the identity is the TekConnect account's fingerprint, not the LAN one.
+  const onlineFp = useSpace((s) => (s.online ? (s.me?.fp ?? null) : null));
   const st = connect.data;
   // Announces of a hosted space go to the paired contacts online at that moment.
   useEffect(() => setAudience(() => recipients(qc.getQueryData<ConnectState>(CONNECT_KEY)?.peers ?? []).map((p) => p.fp)), [qc]);
@@ -66,7 +69,7 @@ export default function SpacePage() {
     );
   }
   const me = { fp: st.fp, nick: st.profile.nick, avatar: st.profile.avatar, status: st.profile.status };
-  if (mode === "hosting" || mode === "joined") return <InSpace meFp={st.fp} connect={st} />;
+  if (mode === "hosting" || mode === "joined") return <InSpace meFp={onlineFp ?? st.fp} connect={st} />;
   return <Lobby me={me} connect={st} onAvatar={(avatar) => void configure({ profile: { ...st.profile, avatar } })} onDisable={() => { leave(); audio.shutdown(); void configure({ space: false }); }} />;
 }
 
@@ -101,6 +104,7 @@ function Lobby({ me, connect, onAvatar, onDisable }: { me: { fp: string; nick: s
         {invites.map((i) => (
           <InviteCard key={i.space} invite={i} busy={mode === "joining"} disabledReason={i.v !== SPACE_VERSION ? t("Version de TekSpace différente : mettez-vous à jour") : !online.has(i.host) ? (connect.peers.some((p) => p.fp === i.host && p.trusted) ? t("Son TekBoard n'est plus joignable") : t("Tu n'es pas appairé(e) avec l'hôte de cet espace")) : null} onJoin={() => (dismiss(i.space), join(me, i.space, i.host))} onDismiss={() => dismiss(i.space)} />
         ))}
+        <OnlineLobbyCard profile={me} />
         <Card>
           <CardTitle>
             <Users className="size-4 text-faint" /> {t("Espaces ouverts par tes contacts")}
@@ -185,7 +189,7 @@ function mySeatTable(space: SpaceState | null, fp: string): { def: TableDef; sta
 function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
   const qc = useQueryClient();
   const toast = useUi((s) => s.toast);
-  const { mode, version } = useSpace();
+  const { mode, version, online, link } = useSpace();
   const space = useSpace((s) => s.space);
   const canvas = useRef<HTMLCanvasElement>(null);
   const engine = useRef<SpaceEngine | null>(null);
@@ -276,6 +280,8 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
         <h2 className="display text-md text-fg">{space.name}</h2>
         <Badge>{t("{n} présent(s)", { n: people.length })}</Badge>
         {mode === "hosting" && <Badge tone="accent">{t("tu héberges")}</Badge>}
+        {online && <Badge>{t("en ligne")}</Badge>}
+        {online && link !== "online" && <Badge tone="warn">{link === "offline" ? t("reconnexion…") : t("connexion…")}</Badge>}
         <span className="text-xs text-faint">{me ? t(roomName(me.x, me.y) ?? "") : ""}</span>
         <div className="ml-auto flex items-center gap-1.5">
           <Select size="sm" className="w-44" label={t("Statut")} value={connect.profile.status} onChange={(status) => void api.connectConfigure({ enabled: connect.enabled, profile: { ...connect.profile, status }, port: connect.port ?? 0, interface: connect.interface, space: connect.space }).then((s) => qc.setQueryData(CONNECT_KEY, s))} options={CHOOSABLE.map((s) => ({ value: s, label: STATUS[s].label }))} />
@@ -283,7 +289,8 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
             {muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
           </IconButton>
           <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => setVolume(Number(e.target.value))} aria-label={t("Volume de l'ambiance")} className="w-20 accent-(--color-accent)" />
-          <Menu trigger={<Button size="sm" icon={<UserPlus className="size-3.5" />}>{t("Inviter")}</Button>}>
+          {online && mode === "hosting" && <OnlineInviteMenu />}
+          {!online && <Menu trigger={<Button size="sm" icon={<UserPlus className="size-3.5" />}>{t("Inviter")}</Button>}>
             <MenuLabel>{t("Contacts connectés")}</MenuLabel>
             {inviteable.length === 0 && <MenuItem disabled>{t("Personne d'autre en ligne")}</MenuItem>}
             {inviteable.map((p) => (
@@ -308,12 +315,13 @@ function InSpace({ meFp, connect }: { meFp: string; connect: ConnectState }) {
                 )}
               </>
             )}
-          </Menu>
+          </Menu>}
           <Button size="sm" variant="ghost" icon={<DoorOpen className="size-3.5" />} onClick={() => { audio.play(null); leave(); }}>
             {mode === "hosting" ? t("Fermer l'espace") : t("Quitter")}
           </Button>
         </div>
       </div>
+      {online && <p className="-mt-1 text-xs text-faint">{t(ONLINE_NOTE)}</p>}
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px] gap-3">
         <div className="card relative min-h-0 overflow-hidden">
           <canvas ref={canvas} tabIndex={0} className="block size-full outline-none" aria-label={t("Le campus : ZQSD, WASD ou flèches pour marcher, clic pour aller quelque part ou s'asseoir à une table")} />
