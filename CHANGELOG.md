@@ -37,6 +37,19 @@ Ce qui arrivera avec la prochaine version. Rien n'est encore publié.
 **Windows (aperçu)**
 - TekBoard se construit pour Windows (installateur par utilisateur). Les agents d'Artix, la moulinette, le Playground et l'Arena y sont désactivés faute de bac à sable. Pas encore essayé sur un vrai PC.
 
+**Logtime**
+- **Objectifs personnalisés** : choisis tes jours actifs, ton objectif de la semaine, un objectif par jour, des périodes (partiel, vacances), des exceptions et des absences. TekBoard répartit ce qu'il reste sur les jours à venir ; un jour de repos n'est jamais « en retard », et les heures faites ce jour-là comptent. Les chiffres de MY Epitech ne sont jamais modifiés. Artix et le planificateur utilisent le même rythme.
+
+**Activités disponibles**
+- Dans Planning, un interrupteur « Mon agenda | Activités disponibles » liste, en **lecture seule**, les séances des 21 prochains jours : places restantes, état, salle, type et créneaux, avec des filtres par module, type et places libres. Les données viennent de ta synchronisation MY Epitech. Rien n'est écrit sur MY Epitech.
+
+**Finitions visuelles**
+- Le **bouton principal** devient un tampon ; des **textures légères** (grain, filet imprimé) habillent les écrans, et la couverture imprimée des projets est partagée entre HUB et Projets.
+- **Réglages à un seul niveau d'onglets**, Aujourd'hui, Projets, MY Epitech, Connect, Inbox et Planning plus lisibles, indicateurs d'Aujourd'hui en 2×2, squelette de chargement pour la fiche HUB, et trois actions de TekSpace sur une ligne sans débordement.
+
+**En préparation**
+- D'autres fonctions sont testées dans une version de développement à part, sans date : elles n'arrivent que lorsqu'elles ont fait leurs preuves.
+
 **Fluidité et corrections**
 - Plus de sauts à l'ouverture de la fiche projet, en filtrant la palette (Ctrl+K) ou à l'arrivée de la ligne MY Epitech dans la barre latérale.
 - Les pages lourdes (Labo, HUB, TekSpace) s'ouvrent sans roue d'attente, aussi au clavier (raccourci, palette).
