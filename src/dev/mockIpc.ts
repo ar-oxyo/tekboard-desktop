@@ -3,7 +3,7 @@
 // Loaded by main.tsx only when `import.meta.env.DEV` and outside the Tauri webview; never
 // part of a production bundle.
 //
-// URL parameters: `?page=projects&theme=aurora&mode=light&sheet=<path>&empty=1&fail=cmd1,cmd2&lite=1&dev=1`
+// URL parameters: `?hubopen=1` opens that HUB project; `?page=projects&theme=aurora&mode=light&sheet=<path>&empty=1&fail=cmd1,cmd2&lite=1&dev=1`
 //   empty  every list comes back empty (empty states)
 //   fail   these commands reject (error states)
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
@@ -45,15 +45,18 @@ export function installMock() {
   if (mode) localStorage.setItem("tekboard.colorMode", mode);
   const seeded = fixtures.ui_prefs_get;
   // ?lite=1 starts in light mode, ?dev=1 with the developer mode on.
-  const prefs: Record<string, unknown> = { ...((typeof seeded === "function" ? seeded({}, params) : seeded) as object), ...(mode ? { colorMode: mode } : {}), ...(params.has("lite") ? { lite: params.get("lite") !== "0" } : {}), ...(params.has("dev") ? { devMode: true } : {}) };
+  const prefs: Record<string, unknown> = { ...((typeof seeded === "function" ? seeded({}, params) : seeded) as object), ...(mode ? { colorMode: mode } : {}), ...(params.get("hubopen") ? { "hub.open": Number(params.get("hubopen")) } : {}), ...(params.has("lite") ? { lite: params.get("lite") !== "0" } : {}), ...(params.has("dev") ? { devMode: true } : {}) };
   if (params.has("lite")) localStorage.setItem("tekboard.lite", params.get("lite") !== "0" ? "on" : "off");
 
-  // ?open=artix|inbox|palette|shortcuts|capture opens an overlay once the app has started.
+  // ?open=artix|inbox|palette|shortcuts|capture|share|share-note|received|invite|pair opens an overlay once the app has started.
   const open = params.get("open");
   const stab = params.get("stab");
   // ?space=demo: seated at a lively TekSpace table (panel, chat, music, focus).
   if (params.get("space") === "demo") window.setTimeout(() => void import("./spaceFixture").then((m) => m.seedSpace()), 400);
   if (stab) window.setTimeout(() => useUi.setState({ settingsTab: stab as never }), 500);
+  // ?plan=activities|prereg|journal: Planning opens on that view (MY Epitech activities).
+  const plan = params.get("plan");
+  if (plan) useUi.setState({ planView: plan as never });
   if (open)
     window.setTimeout(() => {
       const ui = useUi.getState();
@@ -62,6 +65,13 @@ export function installMock() {
       else if (open === "palette") ui.setPaletteOpen(true);
       else if (open === "shortcuts") useUi.setState({ shortcutsOpen: true });
       else if (open === "capture") ui.setCaptureOpen(true);
+      // TekShare: the share sheet (picker or note editor), or the "Reçu" card of a received item.
+      else if (open === "share") ui.openSharePicker();
+      else if (open === "share-note") ui.openSharePicker("note", ["f00dbabe00112233"]);
+      else if (open === "received") ui.openReceived("t1");
+      // TekConnect Cloud: a received invitation ticket, or the pairing dialog (code step).
+      else if (open === "invite") void Promise.all([import("../features/cloud/bus"), import("./cloudFixture")]).then(([b, f]) => b.useCloudBus.getState().openInvite(f.demoInviteLink(params)));
+      else if (open === "pair") void import("../features/cloud/bus").then((b) => b.useCloudBus.getState().openPair("mobile"));
     }, 600);
 
   mockWindows(params.get("window") === "capture" ? "capture" : "main");

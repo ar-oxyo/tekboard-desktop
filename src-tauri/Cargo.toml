@@ -1,6 +1,6 @@
 [package]
 name = "tekboard"
-version = "1.2.0"
+version = "1.3.0"
 description = "TekBoard — Epitech developer command center"
 authors = ["Thibault Eininger"]
 license = "GPL-3.0-only"
@@ -42,9 +42,65 @@ if-addrs = "0.15.0"
 futures-util = "0.3.34"
 tauri-plugin-single-instance = "2"
 tauri-plugin-global-shortcut = "2"
+icalendar = { version = "0.17.17", default-features = false, features = ["parser"] }
+rrule = "0.14.0"
+chrono-tz = "0.10.4"
+
+# Private alpha (`--features cloud`), never in a normal build: the TekConnect Cloud client
+# (docs/alpha/TEKCONNECT.md). Every crate below is optional and pulled in by that feature only.
+ed25519-dalek = { version = "2.2", optional = true }
+# `stream`: STREAM-BE32 for the files shared through the server (`cloud/seal.rs`).
+aes-gcm = { version = "0.10.3", optional = true, features = ["stream"] }
+p256 = { version = "0.13.2", optional = true, default-features = false, features = ["ecdh", "std"] }
+# HPKE (RFC 9180) for the end-to-end messages, P-256 only. Outside RustCrypto: the version is
+# pinned on purpose, follow its advisories before moving it (docs/alpha/THREAT-MODEL.md).
+# 0.12 is the last line on p256 0.13, aes-gcm 0.10, hkdf 0.12 and rand_core 0.6.
+hpke = { version = "=0.12.0", optional = true, default-features = false, features = ["alloc", "p256"] }
+hkdf = { version = "0.12.4", optional = true }
+hmac = { version = "0.12.1", optional = true }
+zeroize = { version = "1.8", optional = true }
+qrcodegen = { version = "1.8", optional = true }
+tauri-plugin-deep-link = { version = "2.4", optional = true }
+# Roots for the presence WebSocket over TLS (already in the lock file through ureq).
+webpki-roots = { version = "1.0.11", optional = true }
+
+# Windows only (see `platform.rs` and docs/WINDOWS.md): nothing of this is built on Linux.
+[target.'cfg(windows)'.dependencies]
+dirs = "7"
+interprocess = "2.4"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+getrandom = "0.3"
+widestring = "1"
+
+[features]
+default = []
+# Private alpha, never in a normal build: experimental writes to MY Epitech (registering to a
+# session), see docs/alpha/MY-WRITE.md. Build with `--features my-write`.
+my-write = []
+# Private alpha, never in a normal build: TekConnect Cloud (account, Mobile Sync, pairing,
+# invitations, `tekboard://` deep link). Build with `--features cloud`.
+cloud = [
+    "dep:ed25519-dalek",
+    "dep:aes-gcm",
+    "dep:p256",
+    "dep:hpke",
+    "dep:hkdf",
+    "dep:hmac",
+    "dep:zeroize",
+    "dep:qrcodegen",
+    "dep:tauri-plugin-deep-link",
+    "dep:webpki-roots",
+    "tauri-plugin-single-instance/deep-link",
+]
+# TekBoard Dev (see `channel.rs` and `tauri.dev.conf.json`): the experiments above, a DEV mark and
+# names of its own. Release builds keep `default = []`. Build with `npm run dev:build`.
+channel-dev = ["cloud", "my-write"]
 
 [dev-dependencies]
 tempfile = "3"
+# Tests only (cross vectors, end-to-end): the phone's refresh proof (ECDSA P-256), signed here
+# as the PWA signs it with WebCrypto. The app itself never signs one.
+p256 = { version = "0.13.2", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 
 [profile.release]
 codegen-units = 1

@@ -1,117 +1,388 @@
-// "Partager": what will leave (files, size, preview), what forbids it (secrets), the school
-// rules reminder when it comes from a school project, and to whom (paired people online).
+// The TekShare sheet. Left, what leaves: picked among TekBoard's own items (notes, boards,
+// templates, prompts, libraries, drafts, HUB files) or written as a note, then previewed
+// (files, size, types, extract, secrets that block it, the school-rules reminder). Right, to
+// whom: paired people online, with the ones nearby and away shown but not choosable.
+// The system file chooser opens only for "a file or folder of my computer", the one case
+// where the path is arbitrary and only the person can pick it.
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Send, ShieldAlert } from "lucide-react";
-import { api, asAppError, type ShareResource } from "../../lib/api";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { AlertTriangle, ArrowLeft, Check, FileText, FileUp, FolderUp, LayoutDashboard, Library, NotebookPen, Paperclip, PenLine, Search, Send, Settings2, ShieldAlert, Sparkles, SquareCode, Wand2 } from "lucide-react";
+import { api, asAppError, type ConnectState, type PeerView, type ShareCheck, type ShareResource } from "../../lib/api";
 import { useUi } from "../../lib/store";
 import { formatBytes } from "../../lib/format";
-import { KIND_LABEL, recipients } from "../../lib/share";
-import { STATUS } from "../../lib/connect";
+import { audience, boardChoice, captureChoice, draftChoice, filterChoices, hubFileChoices, KIND_LABEL, libraryChoice, noteResource, offerOutcome, promptChoice, SOURCES, templateChoice, typesOf, type ShareChoice, type ShareSource } from "../../lib/share";
 import { Modal } from "../../components/Modal";
 import { CodeView } from "../../components/DiffView";
-import { Button, cn, ErrorNote, Spinner } from "../../components/ui";
+import { Hint } from "../../components/lite";
+import { Button, cn, ErrorNote, Input, Notice, Spinner } from "../../components/ui";
 import { useConnect } from "./ConnectPage";
 import { Avatar } from "./Avatar";
-import { t } from "../../lib/i18n";
+import { StatusLabel } from "./StatusLabel";
+import { plural, t } from "../../lib/i18n";
 
-export function ShareDialog({ resource }: { resource: ShareResource }) {
+export function ShareDialog({ resource: initial, start }: { resource: ShareResource | null; start?: "pick" | "note" | null }) {
   const close = () => useUi.getState().openShare(null);
   const toast = useUi((s) => s.toast);
-  const setPage = useUi((s) => s.setPage);
   const connect = useConnect();
-  const check = useQuery({ queryKey: ["share-check", resource], queryFn: () => api.shareCheck(resource), retry: false, staleTime: 0 });
   const preset = useUi((s) => s.shareTo);
+  const [resource, setResource] = useState<ShareResource | null>(initial);
+  const [writing, setWriting] = useState(start === "note");
   const [to, setTo] = useState<Set<string>>(() => new Set(preset));
   const [school, setSchool] = useState(false);
   const [busy, setBusy] = useState(false);
-  const people = recipients(connect.data?.peers ?? []);
-  const c = check.data;
-  const reason = !connect.data?.running ? t("TekBoard Connect est désactivé") : c && c.blocked.length > 0 ? t("Envoi bloqué : voir ci-dessus") : to.size === 0 ? t("Choisis à qui l'envoyer") : c?.school && !school ? t("Confirme le respect des règles de l'école") : null;
+  const check = useQuery({ queryKey: ["share-check", resource], queryFn: () => api.shareCheck(resource!), enabled: resource !== null, retry: false, staleTime: 0 });
+  const c = resource ? check.data : undefined;
+  const people = audience(connect.data?.peers ?? []);
+  const chosen = people.online.filter((p) => to.has(p.fp));
+  const reason = !connect.data?.running
+    ? t("TekBoard Connect est désactivé")
+    : !resource
+      ? t("Choisis d'abord quoi partager")
+      : check.isLoading
+        ? t("Lecture du contenu…")
+        : check.error
+          ? t("Ce contenu ne peut pas partir : voir l'aperçu")
+          : c && c.blocked.length > 0
+            ? t("Envoi bloqué : voir l'aperçu")
+            : chosen.length === 0
+              ? t("Choisis à qui l'envoyer")
+              : c?.school && !school
+                ? t("Confirme le respect des règles de l'école")
+                : null;
   const send = async () => {
-    if (to.size === 0) return;
+    if (!resource || chosen.length === 0) return;
     setBusy(true);
-    try {
-      for (const fp of to) await api.shareOffer(fp, resource, school);
-      toast({ kind: "ok", title: t("Proposé"), detail: t("La personne voit ton offre et décide de l'accepter.") });
-      close();
-    } catch (e) {
-      toast({ kind: "error", title: t("Partage impossible"), detail: asAppError(e).message });
-    } finally {
-      setBusy(false);
+    const sent: string[] = [];
+    const failed: Array<[string, string]> = [];
+    for (const p of chosen) {
+      try {
+        await api.shareOffer(p.fp, resource, school);
+        sent.push(p.profile.nick);
+      } catch (e) {
+        failed.push([p.profile.nick, asAppError(e).message]);
+      }
     }
+    setBusy(false);
+    toast(offerOutcome(sent, failed));
+    if (sent.length > 0) close();
   };
+  const fromComputer = async (directory: boolean) => {
+    const p = await openDialog({ directory, multiple: false, title: directory ? t("Dossier à partager") : t("Fichier à partager") });
+    if (typeof p === "string") setResource(directory ? { kind: "folder", path: p } : { kind: "file", path: p });
+  };
+  const toggle = (fp: string) =>
+    setTo((cur) => {
+      const n = new Set(cur);
+      if (n.has(fp)) n.delete(fp);
+      else n.add(fp);
+      return n;
+    });
   return (
     <Modal
       open
       onClose={close}
-      title={t("Partager avec TekShare")}
-      description={c ? `${KIND_LABEL[c.kind] ?? c.kind} · ${c.title}` : undefined}
-      width="w-[640px]"
+      title={resource ? t("Partager avec TekShare") : writing ? t("Écrire une note à partager") : t("Que veux-tu partager ?")}
+      description={t("Rien ne part avant que la personne accepte.")}
+      width="w-[880px]"
       footer={
         <>
+          {chosen.length > 0 && <span className="mr-auto text-xs text-muted">{t("Pour {list}", { list: chosen.map((p) => p.profile.nick).join(", ") })}</span>}
           <Button variant="ghost" onClick={close}>
             {t("Annuler")}
           </Button>
           <Button variant="primary" icon={<Send className="size-3.5" />} busy={busy} disabled={!!reason} disabledReason={reason} onClick={() => void send()}>
-            {t("Proposer")}
+            {chosen.length > 1 ? t("Proposer à {n} personnes", { n: chosen.length }) : t("Proposer")}
           </Button>
         </>
       }
     >
-      <div className="space-y-4">
-        {check.isLoading && <Spinner />}
-        {check.error && <ErrorNote>{asAppError(check.error).message}</ErrorNote>}
-        {c && (
-          <>
-            <p className="text-xs text-muted">
-              {t("{n} fichier(s), {s}", { n: c.files.length, s: formatBytes(c.bytes) })} · <span className="font-mono">{c.files.slice(0, 6).join(", ")}{c.files.length > 6 ? "…" : ""}</span>
-            </p>
-            {c.preview && <CodeView text={c.preview} className="max-h-40 rounded-md" />}
-            {c.blocked.map((b, i) => (
-              <p key={i} className="flex gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
-                <ShieldAlert className="mt-0.5 size-4 shrink-0" /> {b}
-              </p>
-            ))}
-            {c.school && (
-              <label className="flex gap-2 rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-sm text-warn">
-                <input type="checkbox" className="mt-0.5 accent-(--color-accent)" checked={school} onChange={(e) => setSchool(e.target.checked)} />
-                <span>
-                  <AlertTriangle className="mr-1 inline size-3.5" />
-                  {t("Ce contenu vient du projet de l'école « {p} ». Partager du code d'un projet noté peut être considéré comme de la triche. Je confirme que ce partage respecte les règles pédagogiques (aide, explication, code autorisé).", { p: c.school })}
-                </span>
-              </label>
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-x-6 gap-y-5 @2xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+          <div className="min-w-0">
+            {resource ? (
+              <Preview check={check.data} loading={check.isLoading} error={check.error} school={school} setSchool={setSchool} onChange={() => { setResource(null); setSchool(false); }} />
+            ) : writing ? (
+              <NoteEditor onBack={() => setWriting(false)} onDone={setResource} />
+            ) : (
+              <Picker onPick={setResource} onNote={() => setWriting(true)} onConfig={() => setResource({ kind: "config" })} onComputer={(d) => void fromComputer(d)} />
             )}
-          </>
-        )}
-        <section>
-          <h3 className="mb-2 text-xs text-faint">{t("À qui")}</h3>
-          {!connect.data?.running ? (
-            <p className="text-sm text-muted">
-              {t("TekBoard Connect est désactivé.")}{" "}
-              <button type="button" className="text-accent hover:underline" onClick={() => { close(); setPage("connect"); }}>
-                {t("L'activer")}
-              </button>
-            </p>
-          ) : people.length === 0 ? (
-            <p className="text-sm text-muted">{t("Aucun contact connecté pour l'instant. Seules les personnes appairées et en ligne peuvent recevoir.")}</p>
-          ) : (
-            <ul className="grid grid-cols-2 gap-1.5">
-              {people.map((p) => (
-                <li key={p.fp}>
-                  <button type="button" aria-pressed={to.has(p.fp)} onClick={() => setTo((cur) => { const n = new Set(cur); if (n.has(p.fp)) n.delete(p.fp); else n.add(p.fp); return n; })} className={cn("flex w-full items-center gap-2 rounded-md border px-2.5 py-2 text-left", to.has(p.fp) ? "border-accent/60 bg-accent-soft/40" : "border-ink/8 hover:bg-hover")}>
-                    <Avatar profile={p.profile} fp={p.fp} size={28} online />
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm text-fg">{p.profile.nick}</span>
-                      <span className="block text-2xs text-faint">{STATUS[p.profile.status]?.label}</span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+          </div>
+          <Recipients state={connect.data} people={people} to={to} toggle={toggle} />
+        </div>
       </div>
     </Modal>
+  );
+}
+
+const SOURCE_ICON: Record<ShareSource, typeof FileText> = { notes: NotebookPen, boards: LayoutDashboard, templates: Wand2, prompts: Sparkles, libraries: Library, drafts: SquareCode, hub: Paperclip };
+
+/** Everything a source can send, read when its tab is opened. */
+function useChoices(source: ShareSource) {
+  return useQuery({
+    queryKey: ["share-choices", source],
+    staleTime: 30_000,
+    queryFn: async (): Promise<ShareChoice[]> => {
+      switch (source) {
+        case "notes":
+          return (await api.brainList({ view: "all", limit: 200 })).filter((c) => c.archivedAt === null).map(captureChoice);
+        case "boards":
+          return (await api.boardList(null, null)).map(boardChoice);
+        case "templates":
+          return (await api.templatesList()).map(templateChoice);
+        case "prompts":
+          return (await api.promptsList()).map(promptChoice);
+        case "libraries":
+          return (await api.libraryList()).map(libraryChoice);
+        case "drafts":
+          return (await api.playgroundList()).map(draftChoice);
+        case "hub": {
+          const list = await api.hubList();
+          const full = await Promise.all(list.map((x) => api.hubGet(x.project.id)));
+          return full.flatMap((x) => hubFileChoices(x.project, x.items));
+        }
+      }
+    },
+  });
+}
+
+function Picker({ onPick, onNote, onConfig, onComputer }: { onPick: (r: ShareResource) => void; onNote: () => void; onConfig: () => void; onComputer: (directory: boolean) => void }) {
+  const [source, setSource] = useState<ShareSource>("notes");
+  const [q, setQ] = useState("");
+  const choices = useChoices(source);
+  const list = filterChoices(choices.data ?? [], q);
+  const Icon = SOURCE_ICON[source];
+  return (
+    <section aria-label={t("Quoi")} className="flex flex-col gap-3">
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" icon={<PenLine className="size-3.5" />} onClick={onNote}>
+          {t("Écrire une note")}
+        </Button>
+        <Button size="sm" variant="ghost" icon={<Settings2 className="size-3.5" />} onClick={onConfig}>
+          {t("Mes réglages d'apparence")}
+        </Button>
+      </div>
+      <div className="grid grid-cols-[10rem_minmax(0,1fr)] overflow-hidden rounded-(--btn-radius) border border-line">
+        <div role="tablist" aria-orientation="vertical" aria-label={t("Éléments TekBoard")} className="flex flex-col gap-0.5 border-r border-line bg-well p-1.5">
+          {SOURCES.map((s) => {
+            const SIcon = SOURCE_ICON[s.id];
+            return (
+              <button key={s.id} role="tab" type="button" aria-selected={source === s.id} onClick={() => { setSource(s.id); setQ(""); }} className={cn("flex h-8 items-center gap-2 rounded-(--btn-radius) px-2 text-left text-xs transition-colors", source === s.id ? "bg-accent-soft/50 text-fg" : "text-muted hover:bg-hover hover:text-fg")}>
+                <SIcon className="size-3.5 shrink-0" aria-hidden />
+                <span className="min-w-0 truncate">{s.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div role="tabpanel" className="flex min-w-0 flex-col">
+          <label className="flex items-center gap-2 border-b border-ink/6 px-3">
+            <Search className="size-3.5 shrink-0 text-faint" aria-hidden />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Chercher…")} aria-label={t("Chercher dans la liste")} spellCheck={false} className="h-8 min-w-0 flex-1 bg-transparent text-sm text-fg placeholder:text-faint focus:outline-none" />
+          </label>
+          <div className="h-64 overflow-y-auto py-1">
+            {choices.isLoading ? (
+              <p className="flex items-center gap-2 px-3 py-3 text-sm text-muted">
+                <Spinner /> {t("Lecture…")}
+              </p>
+            ) : choices.error ? (
+              <p className="px-3 py-3 text-sm text-danger">{asAppError(choices.error).message}</p>
+            ) : list.length === 0 ? (
+              <p className="px-3 py-3 text-sm text-muted">{q.trim() ? t("Rien ne correspond.") : t("Rien ici pour l'instant.")}</p>
+            ) : (
+              <ul>
+                {list.map((c) => (
+                  <li key={c.key}>
+                    <button type="button" onClick={() => onPick(c.resource)} className="row-hover flex w-full items-center gap-2.5 px-3 py-1.5 text-left">
+                      <Icon className="size-4 shrink-0 text-faint" aria-hidden />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-fg">{c.title}</span>
+                        {c.meta && <span className="block truncate text-xs text-faint">{c.meta}</span>}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+      <div>
+        <p className="mb-1.5 text-xs text-faint">{t("De ton ordinateur")}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="ghost" icon={<FileUp className="size-3.5" />} onClick={() => onComputer(false)}>
+            {t("Un fichier…")}
+          </Button>
+          <Button size="sm" variant="ghost" icon={<FolderUp className="size-3.5" />} onClick={() => onComputer(true)}>
+            {t("Un dossier…")}
+          </Button>
+        </div>
+        <Hint className="mt-1.5">{t("Ouvre le sélecteur de fichiers du système. Seuls les fichiers de ton dossier personnel peuvent partir.")}</Hint>
+      </div>
+    </section>
+  );
+}
+
+function NoteEditor({ onBack, onDone }: { onBack: () => void; onDone: (r: ShareResource) => void }) {
+  const [title, setTitle] = useState("");
+  const [text, setText] = useState("");
+  const note = noteResource(text, title);
+  return (
+    <section aria-label={t("Note")} className="flex flex-col gap-3">
+      <Input placeholder={t("Titre (facultatif : sinon la première ligne)")} value={title} onChange={(e) => setTitle(e.target.value)} aria-label={t("Titre de la note")} />
+      <textarea
+        autoFocus
+        rows={9}
+        spellCheck
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={t("Ce que tu veux envoyer : une explication, des étapes, un lien…")}
+        aria-label={t("Texte de la note")}
+        className="selectable w-full resize-y rounded-(--btn-radius) border border-ink/8 bg-well px-3 py-2.5 text-sm leading-relaxed text-fg placeholder:text-faint focus:border-accent/50 focus:outline-none"
+      />
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="ghost" icon={<ArrowLeft className="size-3.5" />} onClick={onBack}>
+          {t("Autre chose")}
+        </Button>
+        <Button size="sm" className="ml-auto" disabled={!note} disabledReason={t("Écris d'abord la note")} onClick={() => note && onDone(note)}>
+          {t("Voir l'aperçu")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function Preview({ check: c, loading, error, school, setSchool, onChange }: { check: ShareCheck | undefined; loading: boolean; error: unknown; school: boolean; setSchool: (v: boolean) => void; onChange: () => void }) {
+  return (
+    <section aria-label={t("Aperçu")} className="flex flex-col gap-3">
+      {loading && (
+        <p className="flex items-center gap-2 text-sm text-muted">
+          <Spinner /> {t("Lecture du contenu…")}
+        </p>
+      )}
+      {!!error && <ErrorNote>{asAppError(error).message}</ErrorNote>}
+      {c && (
+        <>
+          <div className="flex items-start gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-(--btn-radius) bg-well text-muted">
+              <FileText className="size-5" aria-hidden />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-fg">{c.title}</p>
+              <p className="text-xs text-muted">
+                {KIND_LABEL[c.kind] ?? c.kind} · {plural(c.files.length, "{n} fichier", "{n} fichiers")} · {formatBytes(c.bytes)}
+                {c.files.length > 0 && ` · ${typesOf(c.files).join(", ")}`}
+              </p>
+            </div>
+            <Button size="sm" variant="ghost" onClick={onChange}>
+              {t("Changer")}
+            </Button>
+          </div>
+          {c.files.length > 1 && (
+            <p className="truncate font-mono text-2xs text-faint" title={c.files.join("\n")}>
+              {c.files.slice(0, 6).join(", ")}
+              {c.files.length > 6 ? "…" : ""}
+            </p>
+          )}
+          {c.preview && <CodeView text={c.preview} className="max-h-56 rounded-md" />}
+          {c.blocked.map((b, i) => (
+            <Notice key={i} tone="danger" icon={<ShieldAlert />}>
+              {b}
+            </Notice>
+          ))}
+          {c.school && (
+            <label className="flex gap-2 rounded-(--btn-radius) border border-warn/30 bg-warn/10 px-3 py-2 text-sm text-warn">
+              <input type="checkbox" className="mt-0.5 accent-(--color-accent)" checked={school} onChange={(e) => setSchool(e.target.checked)} />
+              <span>
+                <AlertTriangle className="mr-1 inline size-3.5" />
+                {t("Ce contenu vient du projet de l'école « {p} ». Partager du code d'un projet noté peut être considéré comme de la triche. Je confirme que ce partage respecte les règles pédagogiques (aide, explication, code autorisé).", { p: c.school })}
+              </span>
+            </label>
+          )}
+          <Hint>{t("Les secrets détectés bloquent l'envoi. De l'autre côté, rien n'est exécuté.")}</Hint>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Recipients({ state, people, to, toggle }: { state: ConnectState | undefined; people: ReturnType<typeof audience>; to: Set<string>; toggle: (fp: string) => void }) {
+  const close = () => useUi.getState().openShare(null);
+  const setPage = useUi((s) => s.setPage);
+  const count = people.online.filter((p) => to.has(p.fp)).length;
+  return (
+    <section aria-labelledby="share-to" className="flex min-w-0 flex-col gap-2">
+      <h3 id="share-to" className="flex items-baseline gap-2 text-sm font-medium text-fg">
+        {t("À qui")}
+        {count > 0 && <span className="text-xs font-normal text-muted">{plural(count, "{n} choisie", "{n} choisies")}</span>}
+      </h3>
+      {!state?.running ? (
+        <p className="text-sm text-muted">
+          {t("TekBoard Connect est désactivé.")}{" "}
+          <button type="button" className="text-accent hover:underline" onClick={() => { close(); setPage("connect"); }}>
+            {t("L'activer")}
+          </button>
+        </p>
+      ) : (
+        <div className="flex max-h-[22rem] flex-col gap-3 overflow-y-auto">
+          <Group label={t("En ligne")}>
+            {people.online.length === 0 ? (
+              <p className="px-1 text-sm text-muted">{t("Personne de connecté pour l'instant. Seules les personnes appairées et en ligne peuvent recevoir.")}</p>
+            ) : (
+              people.online.map((p) => <Person key={p.fp} p={p} selected={to.has(p.fp)} onClick={() => toggle(p.fp)} />)
+            )}
+          </Group>
+          {people.nearby.length > 0 && (
+            <Group label={t("À proximité, pas appairés")}>
+              {people.nearby.map((p) => (
+                <Person key={p.fp} p={p} why={t("Appaire-toi d'abord depuis Connect")} />
+              ))}
+            </Group>
+          )}
+          {people.offline.length > 0 && (
+            <Group label={t("Hors ligne")}>
+              {people.offline.map((p) => (
+                <Person key={p.fp} p={p} why={t("Hors ligne : l'offre ne peut pas lui parvenir")} />
+              ))}
+            </Group>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Group({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div role="group" aria-label={label}>
+      <p className="mb-1 px-1 text-xs text-faint">{label}</p>
+      <ul className="flex flex-col gap-1">{children}</ul>
+    </div>
+  );
+}
+
+/** A person: choosable when `onClick` is given, otherwise shown with why not. */
+function Person({ p, selected, onClick, why }: { p: PeerView; selected?: boolean; onClick?: () => void; why?: string }) {
+  const body = (
+    <>
+      <Avatar profile={p.profile} fp={p.fp} size={28} online={!!onClick} />
+      <span className="min-w-0 flex-1">
+        <span className={cn("block truncate text-sm", onClick ? "text-fg" : "text-muted")}>{p.profile.nick}</span>
+        <span className="block text-2xs text-faint">{onClick ? <StatusLabel status={p.profile.status} /> : why}</span>
+      </span>
+      {selected && <Check className="size-4 shrink-0 text-accent" aria-hidden />}
+    </>
+  );
+  return (
+    <li>
+      {onClick ? (
+        <button type="button" aria-pressed={selected} onClick={onClick} className={cn("flex w-full items-center gap-2.5 rounded-(--btn-radius) border px-2.5 py-1.5 text-left transition-colors", selected ? "border-accent/60 bg-accent-soft/40" : "border-transparent hover:bg-hover")}>
+          {body}
+        </button>
+      ) : (
+        <div className="flex items-center gap-2.5 px-2.5 py-1.5" title={why}>
+          {body}
+        </div>
+      )}
+    </li>
   );
 }

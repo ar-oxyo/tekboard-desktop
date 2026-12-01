@@ -1,0 +1,19 @@
+{
+  "version": "0.1.0-alpha.1",
+  "sha256": "29334f8d207d9ead9358af2cb8f4bc36a0c2942e3319b6a33b646a3471d1124e",
+  "files": {
+    "assets/index-BsgevgCl.js": "d07f6d674633a2daa820698a1d76d3bb3aa11bb0636d139ea08df6af27a01abe",
+    "assets/index-q3wq_coV.css": "89e58ce26558e0604fa813de0116f6e78df4df4b47d942475044c79c2fa4b05e",
+    "fonts/ARCHIVO-OFL.txt": "c3c8402eec0e31dc9a76851235b1c02a0bb821488b2db8e35bcc2ab60ca8fc2b",
+    "fonts/archivo-wdth.woff2": "e3a28eade21a900c7155a247757f4b2834c07bb7ef07ad7efa55cebaac1e8f5e",
+    "icons/apple-touch-icon.png": "bd820d278ada2097a1fa8dcb19561170d88ae17c79cb3554f0423cb66d70eb7d",
+    "icons/icon-192.png": "68c6fa4ac6be096307e0d399fef36a7458e9c07406a146eb3e10e631e07df5ea",
+    "icons/icon-512.png": "76144c7ece4f5e770c847fae2241bf4a70f97a01c618bd80cfb8aa52cf142401",
+    "icons/icon.svg": "e5cc22830e5724ef0e0e7d41c11b9fb75c2efe45cdfdb37e4743ac463a35ca51",
+    "icons/maskable-512.png": "402c2503a438397a55ae59c8fd270a48b92c142b393069d64abedf972adce5a8",
+    "icons/maskable.svg": "9ff5db16453e60b330ec1c8d113ee67327120d5ecc9b06daf3f0843a6deabd7b",
+    "index.html": "6febd6f3c24a7e2ff485cb37ebeb508d4b6a6d7b9d20198436725a39303e101e",
+    "manifest.webmanifest": "d8574c1c1c50e6d4643461fc449503767effc03f23cf85346894750c9354bc13",
+    "sw.js": "446d651c173e265b0a88da338b63a88d6ea1fefa235125f32262e97d3b89dd70"
+  }
+}

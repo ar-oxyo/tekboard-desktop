@@ -12,8 +12,10 @@ import { keys } from "../../lib/hooks";
 import { t } from "../../lib/i18n";
 import { useUi } from "../../lib/store";
 import { Markdown } from "../artix/Markdown";
+import { useChannel } from "../../lib/channel";
+import { DevChannelCard } from "./DevChannelCard";
 
-const KIND: Record<string, string> = { appimage: "AppImage", deb: t("Paquet .deb"), manual: t("Compilé à la main") };
+const KIND: Record<string, string> = { appimage: "AppImage", deb: t("Paquet .deb"), nsis: t("Installateur Windows"), manual: t("Compilé à la main") };
 
 export function UpdatesCard({ settings }: { settings: Settings }) {
   const qc = useQueryClient();
@@ -71,6 +73,8 @@ export function UpdatesCard({ settings }: { settings: Settings }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auto, ready]);
 
+  const channel = useChannel().data;
+  if (channel?.channel === "dev") return <DevChannelCard ch={channel} />;
   const i = info.data;
   const pct = progress?.total ? Math.round((progress.downloaded / progress.total) * 100) : null;
   return (

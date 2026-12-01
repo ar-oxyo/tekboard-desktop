@@ -1,34 +1,42 @@
-// One HUB project: what it is (overview), how the work is organised (milestones, tasks in the
-// planning, time), what it rests on (repository, links, files), what was decided (journal),
-// how it will be presented (pitch, checklist, export), and who works on it (team). Fields
-// appear when they are filled or asked for: a new project shows its name and one next step.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, CalendarCheck, Download, ExternalLink, FileText, FolderGit2, Image as ImageIcon, Lightbulb, Link2, PenTool, Plus, RefreshCw, Sparkles, Trash2, Users } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+// One HUB project's space: what it is (overview: cover, DNA, what is still to say, the facts
+// and the project's story), how the work is organised (milestones, tasks with sub-tasks and
+// dependencies), its whiteboards, what it rests on (repository, links, files), what was
+// decided (journal), how it will be presented (Pitch Studio) and who works on it (team).
+// A new project shows its name and one card to fill: nothing is imposed.
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ArrowLeft, Check, Download, ExternalLink, FileText, FolderGit2, Image as ImageIcon, Lightbulb, Link2, Plus, RefreshCw, Sparkles, Trash2, Users, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Detail, Hint, useLite } from "../../components/lite";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
 import { ProjectPicker } from "../../components/ProjectPicker";
 import { Select } from "../../components/Select";
-import { Button, cn, Dot, DoneCheck, EmptyState, ErrorNote, IconButton, Input, Notice, Section, Spinner } from "../../components/ui";
-import { api, asAppError, type HubFacts, type HubItem, type HubProject, type HubStage, type PlanTask } from "../../lib/api";
+import { Button, cn, Dot, EmptyState, ErrorNote, IconButton, Input, Notice, Section, Skeleton, Spinner } from "../../components/ui";
+import { api, asAppError, type HubFacts, type HubFieldProposal, type HubItem, type HubProject, type HubStage } from "../../lib/api";
 import { CONNECT_KEY } from "../../lib/connect";
+import { coverOf, coverValue, INK_PAIRS, PATTERNS, type CoverChoice } from "../../lib/cover";
 import { timeAgo } from "../../lib/format";
-import { CHECKLIST, checklistDone, list, nextSteps, PITCH_FIELDS, pitchPrompt, STAGES, summaryMarkdown, TEXT_FIELDS, text, type NextStep } from "../../lib/hub";
+import { DNA_FIELDS, INTAKE, list, nextIntake, nextSteps, stageIndex, stageLabel, TEXT_FIELDS, text, timeline, WORK_STAGES, type HubTab, type Intake } from "../../lib/hub";
 import { locale, plural, t } from "../../lib/i18n";
+import { useJob } from "../../lib/jobs";
 import { fmtDur } from "../../lib/plan";
+import { projectProgress } from "../../lib/progress";
 import { useUi } from "../../lib/store";
-import { BulkPlanDialog } from "../planning/BulkPlan";
-import { usePlanActions, usePlanData } from "../planning/usePlan";
-import { broadcast, invite, propose, refresh, type HubOp } from "./collab";
+import { broadcast, invite, refresh } from "./collab";
+import { HubBoards } from "./HubBoards";
+import { HubWork } from "./HubWork";
+import { CoverArt } from "../../components/print";
+import { celebrate, FieldEditor, fieldValue, StampLayer, useExport, useItemActions } from "./parts";
 
-type Tab = NextStep["tab"];
-const TABS: Array<[Tab, string]> = [
+const PitchStudio = lazy(() => import("./PitchStudio"));
+
+const TABS: Array<[HubTab, string]> = [
   ["overview", t("Aperçu")],
   ["work", t("Organisation")],
+  ["boards", t("Tableaux")],
   ["resources", t("Ressources")],
   ["journal", t("Journal")],
-  ["pitch", t("Présentation")],
+  ["pitch", t("Pitch Studio")],
   ["team", t("Équipe")],
 ];
 
@@ -37,7 +45,8 @@ export function HubDetail({ id, onBack }: { id: number; onBack: () => void }) {
   const toast = useUi((s) => s.toast);
   const lite = useLite();
   const detail = useQuery({ queryKey: ["hub", "detail", id], queryFn: () => api.hubGet(id) });
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = useState<HubTab>("overview");
+  const [picking, setPicking] = useState(false);
   const p = detail.data?.project;
   const items = useMemo(() => detail.data?.items ?? [], [detail.data]);
   const facts = detail.data?.facts;
@@ -45,8 +54,10 @@ export function HubDetail({ id, onBack }: { id: number; onBack: () => void }) {
   // My changes reach the members that are online; an editor's go to the owner's device.
   const save = useMutation({
     mutationFn: (patch: Partial<HubProject>) => api.hubSave({ ...p!, ...patch }),
-    onSuccess: (saved) => {
+    onSuccess: (saved, patch) => {
       qc.setQueryData(["hub", "detail", id], (d: typeof detail.data) => (d ? { ...d, project: saved } : d));
+      void qc.invalidateQueries({ queryKey: ["hub", "detail", id] });
+      if (patch.stage && p && stageIndex(patch.stage) > stageIndex(p.stage) && patch.stage !== "archived") celebrate(t("Nouvelle étape"), stageLabel(patch.stage));
       if (owner && (facts?.members ?? 0) > 0) void broadcast(id);
     },
     onError: (e) => toast({ kind: "error", title: t("Non enregistré"), detail: asAppError(e).message }),
@@ -54,32 +65,45 @@ export function HubDetail({ id, onBack }: { id: number; onBack: () => void }) {
   const afterItems = () => {
     if (owner && (facts?.members ?? 0) > 0) void broadcast(id);
   };
-  if (detail.isLoading) return <p className="flex items-center gap-2 py-16 text-muted"><Spinner /> {t("Lecture…")}</p>;
+  if (detail.isLoading) return <Skeleton count={4} />;
   if (detail.error || !p || !facts) return <ErrorNote title={t("Projet introuvable")}>{detail.error ? asAppError(detail.error).message : ""}</ErrorNote>;
   const steps = nextSteps(p, items, facts);
+  const seed = `project:${p.id}`;
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-3">
-        <div className="flex items-center gap-2">
-          <IconButton label={t("Tous les projets HUB")} onClick={onBack}>
+      <header className="relative flex flex-col gap-3">
+        <StampLayer />
+        <div className="flex items-start gap-3">
+          <IconButton label={t("Tous les projets HUB")} onClick={onBack} className="mt-1">
             <ArrowLeft className="size-4" />
           </IconButton>
-          <NameField value={p.name} disabled={!owner} onSave={(name) => save.mutate({ name })} />
-          {p.owner && (
-            <span className="flex shrink-0 items-center gap-1 text-xs text-faint">
-              <Users className="size-3.5" />
-              {t("de {who}", { who: p.ownerNick ?? "?" })} · {p.role === "editor" ? t("contributeur") : t("lecture seule")}
-            </span>
+          {!lite && (
+            <button type="button" disabled={!owner} onClick={() => setPicking(!picking)} aria-expanded={picking} title={owner ? t("Changer la couverture") : undefined} className={cn("hub-cover-btn h-14 w-22 shrink-0 overflow-hidden rounded-sm border border-line", owner && "hover:border-line-strong")}>
+              <CoverArt seed={seed} choice={coverOf(text(p, "cover"), seed)} w={88} h={56} />
+            </button>
           )}
-          <span className="flex-1" />
-          <ProjectMenu project={p} items={items} facts={facts} onDeleted={onBack} onArchive={(stage) => save.mutate({ stage })} />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <NameField value={p.name} disabled={!owner} onSave={(name) => save.mutate({ name })} />
+              {p.owner && (
+                <span className="flex shrink-0 items-center gap-1 text-xs text-faint">
+                  <Users className="size-3.5" />
+                  {t("de {who}", { who: p.ownerNick ?? "?" })} · {p.role === "editor" ? t("contributeur") : t("lecture seule")}
+                </span>
+              )}
+              <span className="flex-1" />
+              <ProjectMenu project={p} items={items} facts={facts} onDeleted={onBack} onArchive={(stage) => save.mutate({ stage })} />
+            </div>
+            {text(p, "pitch") && <p className="truncate px-1 text-sm text-muted">{text(p, "pitch")}</p>}
+          </div>
         </div>
+        {picking && owner && <CoverPicker seed={seed} value={text(p, "cover")} onPick={(c) => save.mutate({ fields: { ...p.fields, cover: c ?? "" } })} onClose={() => setPicking(false)} />}
         <StageTrack stage={p.stage} disabled={!owner} onPick={(stage) => save.mutate({ stage })} />
         <FactsLine facts={facts} />
       </header>
       {steps.length > 0 && (
         <ul className="flex flex-col gap-1">
-          {steps.map((s) => (
+          {steps.slice(0, 1).map((s) => (
             <li key={s.id}>
               <button type="button" onClick={() => setTab(s.tab)} className="flex items-center gap-2 text-sm text-muted hover:text-fg">
                 <Lightbulb className="size-3.5 shrink-0 text-accent" />
@@ -89,9 +113,9 @@ export function HubDetail({ id, onBack }: { id: number; onBack: () => void }) {
           ))}
         </ul>
       )}
-      <div role="tablist" aria-label={t("Parties du projet")} className="flex gap-4 border-b border-line">
+      <div role="tablist" aria-label={t("Parties du projet")} className="flex flex-wrap gap-x-4 border-b border-line">
         {TABS.map(([tid, label]) => (
-          <button key={tid} type="button" role="tab" aria-selected={tab === tid} onClick={() => setTab(tid)} className={cn("-mb-px h-9 border-b-2 text-sm transition-colors duration-(--dur-fast)", tab === tid ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg")}>
+          <button key={tid} type="button" role="tab" aria-selected={tab === tid} onClick={() => setTab(tid)} className={cn("-mb-px h-9 shrink-0 border-b-2 text-sm transition-colors duration-(--dur-fast)", tab === tid ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg")}>
             {label}
             {!lite && tid === "journal" && facts.journal > 0 && <span className="ml-1.5 font-mono text-2xs text-faint">{facts.journal}</span>}
             {!lite && tid === "team" && facts.members > 0 && <span className="ml-1.5 font-mono text-2xs text-faint">{facts.members}</span>}
@@ -99,11 +123,16 @@ export function HubDetail({ id, onBack }: { id: number; onBack: () => void }) {
         ))}
       </div>
       <div key={tab} className="anim-fade">
-        {tab === "overview" && <Overview project={p} onSave={(patch) => save.mutate(patch)} />}
-        {tab === "work" && <Work project={p} items={items} facts={facts} onChanged={afterItems} />}
+        {tab === "overview" && <Overview project={p} items={items} facts={facts} onSave={(patch) => save.mutate(patch)} onTab={setTab} />}
+        {tab === "work" && <HubWork project={p} items={items} facts={facts} onChanged={afterItems} />}
+        {tab === "boards" && <HubBoards project={p} />}
         {tab === "resources" && <Resources project={p} items={items} onSave={(patch) => save.mutate(patch)} onChanged={afterItems} />}
         {tab === "journal" && <Journal project={p} items={items} onChanged={afterItems} />}
-        {tab === "pitch" && <Pitch project={p} items={items} facts={facts} onSave={(patch) => save.mutate(patch)} />}
+        {tab === "pitch" && (
+          <Suspense fallback={<div className="min-h-96"><Spinner /></div>}>
+            <PitchStudio project={p} items={items} facts={facts} onSave={(patch) => save.mutate(patch)} />
+          </Suspense>
+        )}
         {tab === "team" && <Team project={p} items={items} onChanged={afterItems} />}
       </div>
     </div>
@@ -126,31 +155,80 @@ function NameField({ value, disabled, onSave }: { value: string; disabled: boole
   );
 }
 
-/** The six working stages (Archived is in the menu): where the project is, a click moves it. */
-function StageTrack({ stage, disabled, onPick }: { stage: HubStage; disabled: boolean; onPick: (s: HubStage) => void }) {
-  const current = STAGES.findIndex((s) => s.id === stage);
+/** The generated cover: four patterns, five pairs of inks, or the project's own. */
+function CoverPicker({ seed, value, onPick, onClose }: { seed: string; value: string; onPick: (v: string | null) => void; onClose: () => void }) {
+  const current = coverOf(value, seed);
+  const chosen = value !== "";
+  const tile = (c: CoverChoice, label: string, on: boolean) => (
+    <button key={coverValue(c) + label} type="button" aria-pressed={on} title={label} onClick={() => onPick(coverValue(c))} className={cn("flex flex-col items-center gap-1 rounded-sm p-1 text-2xs text-muted hover:text-fg", on && "bg-accent-soft text-accent-strong")}>
+      <span className="block h-10 w-16 overflow-hidden rounded-sm border border-line">
+        <CoverArt seed={seed} choice={c} w={64} h={40} />
+      </span>
+      {label}
+    </button>
+  );
   return (
-    <div role="radiogroup" aria-label={t("Étape du projet")} className="flex flex-wrap gap-1">
-      {STAGES.slice(0, 6).map((s, i) => (
-        <button
-          key={s.id}
-          type="button"
-          role="radio"
-          aria-checked={stage === s.id}
-          disabled={disabled}
-          onClick={() => stage !== s.id && onPick(s.id)}
-          className={cn("h-7 rounded-(--btn-radius) px-2.5 text-xs transition-colors duration-(--dur-base) disabled:cursor-default", stage === s.id ? "bg-accent-soft font-medium text-accent-strong" : i < current ? "text-muted" : "text-faint", !disabled && stage !== s.id && "hover:bg-ink/5 hover:text-fg")}
-        >
-          {s.label}
-        </button>
-      ))}
-      {stage === "archived" && <span className="h-7 px-2.5 text-xs leading-7 text-faint">{t("Archivé")}</span>}
+    <div className="anim-fade flex flex-wrap items-start gap-x-8 gap-y-3 border-y border-line py-3">
+      <div className="flex flex-col gap-1">
+        <span className="text-xs text-muted">{t("Motif")}</span>
+        <div className="flex flex-wrap gap-1">{PATTERNS.map((pt) => tile({ ...current, pattern: pt.id }, pt.label, chosen && current.pattern === pt.id))}</div>
+      </div>
+      <div className="flex flex-col gap-1">
+        <span className="text-xs text-muted">{t("Encres")}</span>
+        <div className="flex flex-wrap gap-1">{INK_PAIRS.map((ink) => tile({ ...current, inks: ink.id }, ink.label, chosen && current.inks === ink.id))}</div>
+      </div>
+      <span className="flex-1" />
+      <div className="flex items-center gap-1 self-center">
+        {chosen && (
+          <Button size="sm" variant="ghost" onClick={() => onPick(null)} title={t("Le motif et les encres tirés du projet")}>
+            {t("Par défaut")}
+          </Button>
+        )}
+        <IconButton label={t("Fermer")} onClick={onClose}>
+          <X className="size-4" />
+        </IconButton>
+      </div>
+    </div>
+  );
+}
+
+/** The eight working stages (Archived is in the menu): where the project is, a click moves it, in any order. */
+/** Where the project stands: a printed track of segments (a click moves it), the current stage named above. */
+function StageTrack({ stage, disabled, onPick }: { stage: HubStage; disabled: boolean; onPick: (s: HubStage) => void }) {
+  const current = stageIndex(stage);
+  const now = WORK_STAGES.find((s) => s.id === stage);
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-baseline gap-2 text-sm">
+        <span className="font-medium">{stage === "archived" ? t("Archivé") : (now?.label ?? "")}</span>
+        {now && <span className="truncate text-xs text-faint">{now.hint}</span>}
+      </div>
+      <div role="radiogroup" aria-label={t("Maturité du projet")} className="flex max-w-xl gap-1">
+        {WORK_STAGES.map((s, i) => (
+          <button
+            key={s.id}
+            type="button"
+            role="radio"
+            aria-checked={stage === s.id}
+            aria-label={s.label}
+            disabled={disabled}
+            title={`${s.label} : ${s.hint}`}
+            onClick={() => stage !== s.id && onPick(s.id)}
+            className="group flex h-5 flex-1 items-center disabled:cursor-default"
+          >
+            <span className={cn("h-1.5 w-full rounded-full transition-colors duration-(--dur-base)", i <= current && stage !== "archived" ? "bg-accent" : "bg-ink/10 group-enabled:group-hover:bg-ink/20")} />
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
 
 function FactsLine({ facts: f }: { facts: HubFacts }) {
+  // Progress from what is counted (tasks, else milestones); time stays in words, never a bar.
+  const progress = projectProgress({ manualPct: null, tasks: f.tasks > 0 ? { done: f.tasksDone, total: f.tasks } : null, milestones: { done: f.milestonesDone, total: f.milestones } });
   const parts = [
+    progress && `${progress.pct} %`,
     f.milestones > 0 && t("{a}/{b} jalons atteints", { a: f.milestonesDone, b: f.milestones }),
     f.tasks > 0 && t("{a}/{b} tâches faites", { a: f.tasksDone, b: f.tasks }),
     f.minutesWorked > 0 && t("{d} travaillées", { d: fmtDur(f.minutesWorked) }),
@@ -158,18 +236,26 @@ function FactsLine({ facts: f }: { facts: HubFacts }) {
     f.nextDue && t("prochain jalon : {m}, {d}", { m: f.nextMilestone ?? "", d: new Date(`${f.nextDue}T12:00`).toLocaleDateString(locale(), { day: "numeric", month: "short" }) }),
   ].filter(Boolean);
   if (!parts.length) return null;
-  return <p className="text-sm text-muted">{parts.join(" · ")}</p>;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-sm text-muted" title={progress ? t("Avancement : {p} %, {s}", { p: progress.pct, s: progress.label }) : undefined}>{parts.join(" · ")}</p>
+    </div>
+  );
 }
 
 function ProjectMenu({ project: p, items, facts, onDeleted, onArchive }: { project: HubProject; items: HubItem[]; facts: HubFacts; onDeleted: () => void; onArchive: (s: HubStage) => void }) {
   const toast = useUi((s) => s.toast);
+  const exportAs = useExport(p, items, facts);
   const [confirm, setConfirm] = useState(false);
   const del = useMutation({ mutationFn: () => api.hubDelete(p.id), onSuccess: () => (toast({ kind: "ok", title: p.owner ? t("Copie retirée de cet ordinateur") : t("Projet supprimé") }), onDeleted()) });
   return (
     <>
       <Menu label={t("Actions du projet")}>
-        <MenuItem icon={<Download className="size-4" />} onSelect={() => void exportSummary(p, items, facts).then((path) => path && toast({ kind: "ok", title: t("Synthèse exportée"), detail: path }), (e) => toast({ kind: "error", title: t("Export impossible"), detail: asAppError(e).message }))}>
-          {t("Exporter la synthèse…")}
+        <MenuItem icon={<Download className="size-4" />} onSelect={() => exportAs("md")}>
+          {t("Exporter le dossier (.md)…")}
+        </MenuItem>
+        <MenuItem icon={<FileText className="size-4" />} onSelect={() => exportAs("pdf")}>
+          {t("Exporter le dossier (.pdf)…")}
         </MenuItem>
         {p.owner && (
           <MenuItem icon={<RefreshCw className="size-4" />} onSelect={() => void refresh(p).then((ok) => toast(ok ? { kind: "info", title: t("Demandé au propriétaire") } : { kind: "error", title: t("Propriétaire injoignable"), detail: t("Son TekBoard doit être ouvert, Connect activé, sur le même réseau.") }))}>
@@ -199,65 +285,264 @@ function ProjectMenu({ project: p, items, facts, onDeleted, onArchive }: { proje
   );
 }
 
-async function exportSummary(p: HubProject, items: HubItem[], facts: HubFacts): Promise<string | null> {
-  const slug = p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "projet-hub";
-  const path = await saveDialog({ title: t("Exporter la synthèse"), defaultPath: `${slug}.md`, filters: [{ name: "Markdown", extensions: ["md"] }] });
-  if (!path) return null;
-  return api.hubExport(path, summaryMarkdown(p, items, facts));
-}
-
 // ───────────────────────────── overview ─────────────────────────────
 
-/** A text the student fills in place; saved when leaving the field. */
-function FieldEditor({ label, hint, value, list: isList, disabled, onSave, autoFocus }: { label: string; hint: string; value: string; list?: boolean; disabled: boolean; onSave: (v: string) => void; autoFocus?: boolean }) {
-  const [v, setV] = useState(value);
-  useEffect(() => setV(value), [value]);
-  const commit = () => v !== value && onSave(v);
+function Overview({ project: p, items, facts, onSave, onTab }: { project: HubProject; items: HubItem[]; facts: HubFacts; onSave: (patch: Partial<HubProject>) => void; onTab: (t: HubTab) => void }) {
+  const owner = p.role === "owner";
+  const lite = useLite();
+  const setField = (key: string, isList: boolean | undefined, v: string) => onSave({ fields: { ...p.fields, [key]: fieldValue(isList, v) } });
+  const filled = TEXT_FIELDS.filter((f) => text(p, f.key));
   return (
-    <label className="flex flex-col gap-1">
-      <span className="text-xs text-muted" title={hint}>
-        {label}
-      </span>
-      {isList ? (
-        <Input autoFocus={autoFocus} disabled={disabled} value={v} placeholder={hint} onChange={(e) => setV(e.target.value)} onBlur={commit} />
-      ) : (
-        <textarea autoFocus={autoFocus} disabled={disabled} className="field min-h-16 w-full resize-y rounded-(--btn-radius) border border-line bg-transparent p-2 text-sm text-fg disabled:opacity-70" value={v} placeholder={hint} onChange={(e) => setV(e.target.value)} onBlur={commit} />
-      )}
-    </label>
+    <div className="grid max-w-5xl grid-cols-1 gap-x-12 gap-y-10 @4xl:grid-cols-[minmax(0,1fr)_260px]">
+      <div className="flex min-w-0 flex-col gap-8">
+        {owner && <IntakeCard project={p} items={items} onSave={setField} onPatch={onSave} onTab={onTab} />}
+        {owner && <Structure project={p} onSave={setField} />}
+        <Dna project={p} owner={owner} onSave={setField} />
+        <div className="flex flex-col gap-4">
+          <FieldEditor label={t("Pitch")} hint={t("Le projet en une ou deux phrases.")} value={text(p, "pitch")} disabled={!owner} onSave={(v) => setField("pitch", false, v)} />
+          {filled.map((f) => (
+            <FieldEditor key={f.key} label={f.label} hint={f.hint} value={f.list ? list(p, f.key).join(", ") : text(p, f.key)} list={f.list} disabled={!owner} onSave={(v) => setField(f.key, f.list, v)} />
+          ))}
+        </div>
+        {!lite && <Timeline project={p} items={items} />}
+      </div>
+      <aside className="flex flex-col gap-6">
+        <KeyFacts project={p} items={items} facts={facts} onTab={onTab} />
+        <Estimate label={t("Crédits estimés")} hint={t("Ta propre estimation (de… à…), jamais une validation officielle.")} min={p.creditsMin} max={p.creditsMax} disabled={!owner} onSave={(creditsMin, creditsMax) => onSave({ creditsMin, creditsMax })} />
+        <TimeEstimate value={p.estimateMin} disabled={!owner} onSave={(estimateMin) => onSave({ estimateMin })} />
+        {lite && <Timeline project={p} items={items} />}
+      </aside>
+    </div>
   );
 }
 
-const fieldValue = (isList: boolean | undefined, v: string): string | string[] => (isList ? v.split(",").map((x) => x.trim()).filter(Boolean) : v);
-
-function Overview({ project: p, onSave }: { project: HubProject; onSave: (patch: Partial<HubProject>) => void }) {
-  const owner = p.role === "owner";
-  const [added, setAdded] = useState<string | null>(null);
-  const shown = TEXT_FIELDS.filter((f) => text(p, f.key) || f.key === added);
-  const missing = TEXT_FIELDS.filter((f) => !text(p, f.key) && f.key !== added);
-  const setField = (key: string, isList: boolean | undefined, v: string) => onSave({ fields: { ...p.fields, [key]: fieldValue(isList, v) } });
+/** "À préciser": one optional card at a time, in the order things usually come. */
+function IntakeCard({ project: p, items, onSave, onPatch, onTab }: { project: HubProject; items: HubItem[]; onSave: (key: string, isList: boolean | undefined, v: string) => void; onPatch: (patch: Partial<HubProject>) => void; onTab: (t: HubTab) => void }) {
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [draft, setDraft] = useState("");
+  const next = nextIntake(p, items, skipped);
+  if (!next) return null;
+  const c: Intake = next.card;
+  const inline = !!c.field || c.id === "time" || c.id === "credits";
+  const skip = () => (setSkipped(new Set([...skipped, c.id])), setDraft(""));
+  const numbers = (draft.match(/\d+(?:[.,]\d+)?/g) ?? []).map((x) => Number(x.replace(",", ".")));
+  const valid = c.field ? draft.trim() !== "" : c.id === "time" ? numbers.length === 1 && numbers[0] > 0 && numbers[0] <= 2000 : numbers.length >= 1 && numbers.length <= 2 && numbers.every((n) => n <= 60);
+  const submit = () => {
+    if (!valid) return;
+    if (c.field) onSave(c.field.key, c.field.list, draft.trim());
+    else if (c.id === "time") onPatch({ estimateMin: Math.round(numbers[0] * 60) });
+    else onPatch({ creditsMin: Math.min(...numbers), creditsMax: Math.max(...numbers) });
+    setDraft("");
+  };
+  const placeholder = c.field?.list ? t("Séparées par des virgules") : c.id === "time" ? t("En heures, par exemple 40") : c.id === "credits" ? t("Par exemple 2 à 4") : t("Quelques mots suffisent");
   return (
-    <div className="grid max-w-4xl grid-cols-1 gap-8 @4xl:grid-cols-[minmax(0,1fr)_220px]">
-      <div className="flex flex-col gap-4">
-        <FieldEditor label={t("Pitch")} hint={t("Le projet en une ou deux phrases.")} value={text(p, "pitch")} disabled={!owner} onSave={(v) => setField("pitch", false, v)} />
-        {shown.map((f) => (
-          <FieldEditor key={f.key} autoFocus={f.key === added} label={f.label} hint={f.hint} value={list(p, f.key).length && f.list ? list(p, f.key).join(", ") : text(p, f.key)} list={f.list} disabled={!owner} onSave={(v) => setField(f.key, f.list, v)} />
-        ))}
-        {owner && missing.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs text-faint">{t("Ajouter")}</span>
-            {missing.map((f) => (
-              <button key={f.key} type="button" onClick={() => setAdded(f.key)} className="h-7 rounded-(--btn-radius) border border-line px-2 text-xs text-muted hover:border-line-strong hover:text-fg">
-                {f.label}
-              </button>
-            ))}
-          </div>
+    <section aria-label={t("À préciser")} className="flex flex-col gap-2 border-y border-line py-4">
+      <p className="flex items-baseline gap-2 text-xs text-muted">
+        <span>{t("À préciser")}</span>
+        <span className="text-faint">· {c.label}</span>
+        <span className="flex-1" />
+        <span className="text-faint tabular-nums" title={t("Ce qui reste à dire sur le projet, tout est facultatif")}>{plural(next.left, "{n} restante", "{n} restantes")}</span>
+      </p>
+      <p className="text-base text-fg">{c.question}</p>
+      {inline ? (
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <Input key={c.id} autoFocus={skipped.size > 0} inputMode={c.field ? undefined : "decimal"} className="h-9 min-w-48 flex-1" value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={c.question} placeholder={placeholder} />
+          <Button type="submit" size="sm" icon={<Check className="size-3.5" />} disabled={!valid} disabledReason={c.field ? t("Écris quelque chose, ou passe") : t("Un nombre suffit, ou passe")}>
+            {t("Garder")}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={skip}>
+            {t("Plus tard")}
+          </Button>
+        </form>
+      ) : (
+        <div className="flex items-center gap-2">
+          <Button size="sm" onClick={() => onTab(c.tab!)}>
+            {t("Ouvrir {tab}", { tab: TABS.find(([id]) => id === c.tab)?.[1] ?? "" })}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={skip}>
+            {t("Plus tard")}
+          </Button>
+        </div>
+      )}
+      {c.id === "credits" && <Hint>{t("Ta propre estimation, jamais une validation officielle.")}</Hint>}
+    </section>
+  );
+}
+
+const PROPOSAL_LABEL = (key: string) => [...INTAKE.map((i) => (i.field ? { key: i.field.key, label: i.label } : null)), ...DNA_FIELDS, { key: "pitch30", label: t("Pitch de 30 secondes") }, { key: "value", label: t("Valeur") }].find((x) => x?.key === key)?.label ?? key;
+const LIST_KEYS = new Set(["technologies", "features"]);
+
+/** "Structurer avec Artix": proposals field by field, each accepted or left. */
+function Structure({ project: p, onSave }: { project: HubProject; onSave: (key: string, isList: boolean | undefined, v: string) => void }) {
+  const toast = useUi((s) => s.toast);
+  const [job, setJob] = useState<number | null>(null);
+  const [done, setDone] = useState<Set<string>>(new Set());
+  const view = useJob(job);
+  const proposals = ((view.data?.summary as { structure?: { fields?: HubFieldProposal[] } } | undefined)?.structure?.fields ?? []).filter((f) => !done.has(f.key));
+  const running = view.data?.status === "running";
+  const start = async () => {
+    try {
+      setDone(new Set());
+      setJob(await api.hubStructure(p.id));
+    } catch (e) {
+      toast({ kind: "error", title: t("Artix n'est pas disponible"), detail: asAppError(e).message });
+    }
+  };
+  const failed = view.data && view.data.status !== "running" && view.data.status !== "success";
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" icon={<Sparkles className="size-3.5" />} busy={running} onClick={() => void start()}>
+          {t("Structurer avec Artix")}
+        </Button>
+        <Detail>
+          <span className="text-xs text-faint">{t("Artix propose des textes à partir de ce que tu as écrit, champ par champ. Rien n'est gardé sans ton accord.")}</span>
+        </Detail>
+      </div>
+      {failed && <ErrorNote title={t("Pas de proposition")}>{String((view.data?.summary as { error?: string } | undefined)?.error ?? t("Artix n'a pas pu répondre."))}</ErrorNote>}
+      {job !== null && view.data?.status === "success" && proposals.length === 0 && done.size === 0 && <Hint>{t("Artix n'a rien à proposer de plus avec ce qui est écrit.")}</Hint>}
+      {proposals.length > 0 && (
+        <ul className="flex flex-col">
+          {proposals.map((f) => (
+            <li key={f.key} className="flex flex-col gap-1.5 border-b border-line py-3">
+              <p className="flex items-center gap-2 text-xs text-muted">
+                <Sparkles className="size-3 text-accent" />
+                {PROPOSAL_LABEL(f.key)}
+                {f.why && <span className="truncate text-faint" title={f.why}>· {f.why}</span>}
+              </p>
+              <p className="text-sm whitespace-pre-wrap text-fg">{f.value}</p>
+              <div className="flex gap-2">
+                <Button size="sm" icon={<Check className="size-3.5" />} onClick={() => (onSave(f.key, LIST_KEYS.has(f.key), f.value), setDone(new Set([...done, f.key])))}>
+                  {text(p, f.key) ? t("Remplacer") : t("Garder")}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setDone(new Set([...done, f.key]))}>
+                  {t("Laisser")}
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** The Project DNA: ambition, audience, values. Three short statements, printed large once written. */
+function Dna({ project: p, owner, onSave }: { project: HubProject; owner: boolean; onSave: (key: string, isList: boolean | undefined, v: string) => void }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const any = DNA_FIELDS.some((f) => text(p, f.key));
+  if (!any && !owner) return null;
+  return (
+    <section aria-label={t("ADN du projet")} className="flex flex-col gap-3">
+      <h2 className="text-sm font-medium">{t("ADN du projet")}</h2>
+      <dl className="grid grid-cols-1 gap-x-8 gap-y-4 @3xl:grid-cols-3">
+        {DNA_FIELDS.map((f) => {
+          const v = text(p, f.key);
+          return (
+            <div key={f.key} className="flex min-w-0 flex-col gap-1">
+              <dt className="text-xs text-muted">{f.label}</dt>
+              {editing === f.key ? (
+                <dd>
+                  <textarea autoFocus rows={3} defaultValue={v} placeholder={f.hint} aria-label={f.label} className="field w-full resize-y rounded-(--btn-radius) border border-line bg-transparent p-2 text-sm" onBlur={(e) => (e.target.value !== v && onSave(f.key, false, e.target.value), setEditing(null))} />
+                </dd>
+              ) : v ? (
+                <dd>
+                  <button type="button" disabled={!owner} onClick={() => setEditing(f.key)} className="text-left text-base leading-snug text-fg enabled:hover:text-accent-strong">
+                    {v}
+                  </button>
+                </dd>
+              ) : (
+                <dd>
+                  <button type="button" onClick={() => setEditing(f.key)} className="text-left text-sm text-faint hover:text-muted">
+                    {f.hint}
+                  </button>
+                </dd>
+              )}
+            </div>
+          );
+        })}
+      </dl>
+    </section>
+  );
+}
+
+/** Next milestones, members, time worked, key links: what matters now, on the side. */
+function KeyFacts({ project: p, items, facts, onTab }: { project: HubProject; items: HubItem[]; facts: HubFacts; onTab: (t: HubTab) => void }) {
+  const soon = items.filter((i) => i.kind === "milestone" && !i.done && i.dueDay).sort((a, b) => a.dueDay!.localeCompare(b.dueDay!)).slice(0, 3);
+  const members = items.filter((i) => i.kind === "member");
+  const links = items.filter((i) => i.kind === "link").slice(0, 3);
+  const day = (d: string) => new Date(`${d}T12:00`).toLocaleDateString(locale(), { day: "numeric", month: "short" });
+  return (
+    <div className="flex flex-col gap-5 text-sm">
+      <div className="flex flex-col gap-1">
+        <span className="text-xs text-muted">{t("Échéances")}</span>
+        {soon.length ? (
+          soon.map((m) => (
+            <span key={m.id} className="flex items-baseline gap-2">
+              <span className="w-14 shrink-0 text-xs text-muted tabular-nums">{day(m.dueDay!)}</span>
+              <span className="min-w-0 truncate">{m.title}</span>
+            </span>
+          ))
+        ) : (
+          <button type="button" onClick={() => onTab("work")} className="w-fit text-left text-xs text-faint hover:text-muted">
+            {t("Aucune date : ajoute des jalons datés")}
+          </button>
         )}
       </div>
-      <aside className="flex flex-col gap-4">
-        <Estimate label={t("Crédits estimés")} hint={t("Ta propre estimation (de… à…), jamais une validation officielle.")} min={p.creditsMin} max={p.creditsMax} disabled={!owner} onSave={(creditsMin, creditsMax) => onSave({ creditsMin, creditsMax })} />
-        <TimeEstimate value={p.estimateMin} disabled={!owner} onSave={(estimateMin) => onSave({ estimateMin })} />
-      </aside>
+      <div className="flex flex-col gap-1">
+        <span className="text-xs text-muted">{t("Temps investi")}</span>
+        <span>
+          <strong className="font-medium tabular-nums">{fmtDur(facts.minutesWorked)}</strong>
+          {p.estimateMin ? <span className="text-muted"> {t("sur {d} estimées", { d: fmtDur(p.estimateMin) })}</span> : null}
+        </span>
+      </div>
+      <div className="flex flex-col gap-1">
+        <span className="text-xs text-muted">{t("Membres")}</span>
+        <span className={cn(!members.length && "text-faint")}>{members.length ? members.map((m) => m.title).join(", ") : p.owner ? (p.ownerNick ?? "?") : t("Toi seul pour l'instant")}</span>
+      </div>
+      {links.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-muted">{t("Ressources clés")}</span>
+          {links.map((l) => (
+            <button key={l.id} type="button" className="flex min-w-0 items-center gap-1.5 text-left hover:text-accent-strong" title={l.url ?? undefined} onClick={() => void api.hubOpenLink(p.id, l.id)}>
+              <Link2 className="size-3.5 shrink-0 text-faint" />
+              <span className="truncate">{l.title}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** The project's story, generated from what was recorded. */
+function Timeline({ project: p, items }: { project: HubProject; items: HubItem[] }) {
+  const entries = timeline(p, items);
+  const label: Record<string, string> = { created: t("Création"), stage: t("Étape"), milestone: t("Jalon atteint"), due: t("Jalon prévu"), decision: t("Décision"), file: t("Fichier") };
+  const date = (s: number) => new Date(s * 1000).toLocaleDateString(locale(), { day: "numeric", month: "short" });
+  return (
+    <section aria-label={t("Frise du projet")} className="flex flex-col gap-3">
+      <h2 className="text-sm font-medium">{t("Frise du projet")}</h2>
+      <ol className="hub-tl flex flex-col gap-2.5">
+        {entries.map((e, i) => (
+          <li key={`${e.kind}-${e.at}-${i}`} className="grid grid-cols-[0.6875rem_4.5rem_minmax(0,1fr)] items-baseline gap-x-3 text-sm">
+            <span aria-hidden className={cn("relative top-px size-2.75 rounded-full border-2 border-fg bg-bg", e.ahead ? "border-muted" : e.kind === "decision" || e.kind === "file" ? "" : "bg-fg")} />
+            <span className="text-xs text-muted tabular-nums">{date(e.at)}</span>
+            <span className={cn("min-w-0 truncate", e.ahead && "text-muted")} title={e.title}>
+              <span className="mr-2 text-xs text-faint">{label[e.kind]}</span>
+              {e.title}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {entries.length === 1 && <Hint>{t("La frise se remplit toute seule : étapes, jalons atteints, décisions et fichiers y prennent leur place.")}</Hint>}
+    </section>
   );
 }
 
@@ -295,174 +580,6 @@ function TimeEstimate({ value, disabled, onSave }: { value: number | null; disab
   );
 }
 
-// ───────────────────────────── organisation ─────────────────────────────
-
-function useItemActions(project: HubProject, onChanged: () => void) {
-  const toast = useUi((s) => s.toast);
-  const fail = (title: string) => (e: unknown) => toast({ kind: "error", title, detail: asAppError(e).message });
-  const add = useMutation({
-    mutationFn: async (item: Partial<HubItem> & { kind: HubItem["kind"]; title: string }) => {
-      if (project.role === "editor") return propose(project, { add: { kind: item.kind as "milestone", title: item.title, body: item.body, url: item.url, dueDay: item.dueDay } } as HubOp).then(() => null);
-      return api.hubItemSave({ projectId: project.id, ...item });
-    },
-    onSuccess: (r) => (r ? onChanged() : toast({ kind: "info", title: t("Envoyé au propriétaire"), detail: t("Il s'applique dès que son TekBoard le reçoit.") })),
-    onError: fail(t("Non ajouté")),
-  });
-  const update = useMutation({
-    mutationFn: async (item: HubItem) => {
-      if (project.role === "editor" && item.kind === "milestone") return propose(project, { toggle: { title: item.title, done: item.done } }).then(() => null);
-      return api.hubItemSave(item);
-    },
-    onSuccess: (r) => r && onChanged(),
-    onError: fail(t("Non modifié")),
-  });
-  const remove = useMutation({
-    mutationFn: (item: HubItem) => api.hubItemDelete(item.id),
-    onSuccess: (gone) => {
-      onChanged();
-      if (gone.kind !== "file") toast({ kind: "ok", title: t("Retiré : {x}", { x: gone.title }), action: { label: t("Annuler"), run: () => void api.hubItemSave({ ...gone, id: 0 }).then(onChanged) } });
-    },
-    onError: fail(t("Non retiré")),
-  });
-  return { add, update, remove, readOnly: project.role === "viewer", owner: project.role === "owner" };
-}
-
-function Work({ project: p, items, facts, onChanged }: { project: HubProject; items: HubItem[]; facts: HubFacts; onChanged: () => void }) {
-  const act = useItemActions(p, onChanged);
-  const milestones = items.filter((i) => i.kind === "milestone");
-  const members = items.filter((i) => i.kind === "member").map((m) => m.title);
-  const [title, setTitle] = useState("");
-  const [due, setDue] = useState("");
-  const [who, setWho] = useState("");
-  return (
-    <div className="grid max-w-5xl grid-cols-1 gap-10 @4xl:grid-cols-2">
-      <Section title={t("Jalons")} meta={milestones.length ? t("{a}/{b} atteints", { a: facts.milestonesDone, b: facts.milestones }) : undefined}>
-        <ul className="pt-1">
-          {milestones.map((m) => (
-            <li key={m.id} className="group flex min-h-10 items-center gap-2.5 border-b border-line py-1.5">
-              <DoneCheck label={t("Atteint")} checked={m.done} onChange={() => !act.readOnly && act.update.mutate({ ...m, done: !m.done })} />
-              <span className={cn("min-w-0 flex-1 truncate text-sm", m.done && "text-muted line-through decoration-ink/30")}>{m.title}</span>
-              {m.assignee && <span className="shrink-0 text-xs text-faint">{m.assignee}</span>}
-              {m.dueDay && <span className="shrink-0 text-xs text-muted tabular-nums">{new Date(`${m.dueDay}T12:00`).toLocaleDateString(locale(), { day: "numeric", month: "short" })}</span>}
-              {act.owner && (
-                <IconButton label={t("Retirer le jalon")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => act.remove.mutate(m)}>
-                  <Trash2 className="size-3.5" />
-                </IconButton>
-              )}
-            </li>
-          ))}
-        </ul>
-        {milestones.length === 0 && <Hint className="py-2">{t("Trois à six étapes concrètes : maquette, prototype, version testée, démo…")}</Hint>}
-        {!act.readOnly && (
-          <form
-            className="mt-2 flex flex-wrap items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!title.trim()) return;
-              act.add.mutate({ kind: "milestone", title: title.trim(), dueDay: due || null, assignee: who || null }, { onSuccess: () => (setTitle(""), setDue(""), setWho("")) });
-            }}
-          >
-            <Input className="h-8 min-w-40 flex-1" placeholder={t("Nouveau jalon")} value={title} onChange={(e) => setTitle(e.target.value)} aria-label={t("Nouveau jalon")} />
-            <Input className="h-8 w-36" type="date" value={due} onChange={(e) => setDue(e.target.value)} aria-label={t("Date du jalon")} />
-            {members.length > 0 && <Select size="sm" label={t("Responsable")} value={who} onChange={setWho} options={[{ value: "", label: t("Personne") }, ...members.map((m) => ({ value: m, label: m }))]} />}
-            <Button size="sm" type="submit" icon={<Plus className="size-3.5" />} disabled={!title.trim()} disabledReason={t("Écris le jalon")}>
-              {t("Ajouter")}
-            </Button>
-          </form>
-        )}
-      </Section>
-      <Tasks project={p} />
-      <Section title={t("Temps")} className="@4xl:col-span-2">
-        <div className="flex flex-wrap items-center gap-x-8 gap-y-2 pt-3 text-sm">
-          <span>{t("Travaillé")} <strong className="font-medium tabular-nums">{fmtDur(facts.minutesWorked)}</strong></span>
-          <span>{t("Prévu")} <strong className="font-medium tabular-nums">{fmtDur(facts.minutesPlanned)}</strong></span>
-          {p.estimateMin && <span className="text-muted">{t("sur une estimation de {d}", { d: fmtDur(p.estimateMin) })}</span>}
-          <span className="flex-1" />
-          <Button size="sm" variant="ghost" icon={<CalendarCheck className="size-3.5" />} onClick={() => useUi.getState().setPage("agenda")}>
-            {t("Ouvrir le planning")}
-          </Button>
-          {p.role !== "viewer" && <BoardButton project={p} />}
-        </div>
-        <Hint className="mt-2">{t("Le temps travaillé vient de tes sessions de focus et des sessions du planning marquées faites, sur ce projet.")}</Hint>
-      </Section>
-    </div>
-  );
-}
-
-/** The project's tasks are planning tasks (key `hub:<id>`): added, ticked and planned like any other. */
-function Tasks({ project: p }: { project: HubProject }) {
-  const key = `hub:${p.id}`;
-  const data = usePlanData();
-  const act = usePlanActions();
-  const [title, setTitle] = useState("");
-  const [planning, setPlanning] = useState(false);
-  const tasks = data.state.tasks.filter((x) => x.project === key && x.kind === "task" && x.parentId === null);
-  const open = tasks.filter((x) => x.doneAt === null);
-  const toPlan = open.filter((x) => !data.state.events.some((e) => e.taskId === x.id && e.end * 1000 > Date.now()));
-  return (
-    <Section
-      title={t("Tâches")}
-      meta={tasks.length ? t("{a}/{b} faites", { a: tasks.length - open.length, b: tasks.length }) : undefined}
-      action={
-        toPlan.length > 0 && (
-          <Button size="sm" variant="ghost" icon={<CalendarCheck className="size-3.5" />} onClick={() => setPlanning(true)}>
-            {plural(toPlan.length, "Planifier {n} tâche", "Planifier {n} tâches")}
-          </Button>
-        )
-      }
-    >
-      <ul className="pt-1">
-        {tasks.map((x: PlanTask) => (
-          <li key={x.id} className="flex min-h-10 items-center gap-2.5 border-b border-line py-1.5">
-            <DoneCheck label={t("Fait")} checked={x.doneAt !== null} onChange={() => act.toggleTask(x)} />
-            <button type="button" className={cn("min-w-0 flex-1 truncate text-left text-sm", x.doneAt !== null && "text-muted line-through decoration-ink/30")} onClick={() => useUi.getState().editTask(x)}>
-              {x.title}
-            </button>
-            {x.estimateMin !== null && <span className="shrink-0 text-xs text-faint">{fmtDur(x.estimateMin)}</span>}
-          </li>
-        ))}
-      </ul>
-      {tasks.length === 0 && <Hint className="py-2">{t("Les tâches vont dans ton planning : tu les places, les coches et les suis comme les autres.")}</Hint>}
-      {p.role !== "viewer" && (
-        <form
-          className="mt-2 flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!title.trim()) return;
-            act.saveTask.mutate({ title: title.trim(), project: key }, { onSuccess: () => setTitle("") });
-          }}
-        >
-          <Input className="h-8 flex-1" placeholder={t("Nouvelle tâche")} value={title} onChange={(e) => setTitle(e.target.value)} aria-label={t("Nouvelle tâche")} />
-          <Button size="sm" type="submit" icon={<Plus className="size-3.5" />} disabled={!title.trim()} disabledReason={t("Écris la tâche")}>
-            {t("Ajouter")}
-          </Button>
-        </form>
-      )}
-      {planning && <BulkPlanDialog tasks={toPlan} projects={data.projects} onClose={() => setPlanning(false)} onApplied={() => undefined} />}
-    </Section>
-  );
-}
-
-/** The project's whiteboard: opened if there is one, created with the project's key otherwise. */
-function BoardButton({ project: p }: { project: HubProject }) {
-  const toast = useUi((s) => s.toast);
-  const boards = useQuery({ queryKey: ["boards", "hub", p.id], queryFn: () => api.boardList(`hub:${p.id}`, null) });
-  const mine = boards.data?.find((b) => b.project === `hub:${p.id}`);
-  const go = async () => {
-    try {
-      const id = mine?.id ?? (await api.boardCreate(p.name, `hub:${p.id}`)).id;
-      useUi.getState().openBoard(id);
-    } catch (e) {
-      toast({ kind: "error", title: t("Tableau non ouvert"), detail: asAppError(e).message });
-    }
-  };
-  return (
-    <Button size="sm" variant="ghost" icon={<PenTool className="size-3.5" />} onClick={() => void go()}>
-      {mine ? t("Tableau blanc") : t("Créer le tableau blanc")}
-    </Button>
-  );
-}
-
 // ───────────────────────────── resources ─────────────────────────────
 
 function Resources({ project: p, items, onSave, onChanged }: { project: HubProject; items: HubItem[]; onSave: (patch: Partial<HubProject>) => void; onChanged: () => void }) {
@@ -486,7 +603,7 @@ function Resources({ project: p, items, onSave, onChanged }: { project: HubProje
   };
   return (
     <div className="grid max-w-5xl grid-cols-1 gap-10 @4xl:grid-cols-2">
-      <Section title={t("Dépôt")} className="@4xl:col-span-2">
+      <Section title={t("Dépôt")} meta={t("facultatif")} className="@4xl:col-span-2">
         <div className="grid grid-cols-1 gap-4 pt-3 @3xl:grid-cols-2">
           <div className="flex flex-col gap-1">
             <span className="text-xs text-muted">{t("Dépôt sur cet ordinateur")}</span>
@@ -522,6 +639,7 @@ function Resources({ project: p, items, onSave, onChanged }: { project: HubProje
             </li>
           ))}
         </ul>
+        {links.length === 0 && <Hint className="py-2">{t("Maquettes, documentation, articles : ce que tu rouvres souvent.")}</Hint>}
         {!act.readOnly && (
           <form
             className="mt-2 flex flex-wrap items-center gap-2"
@@ -580,6 +698,7 @@ function RepoActivity({ id, path }: { id: number; path: string }) {
         </span>
         <Dot tone={r.dirty ? "warn" : "ok"}>{r.dirty ? t("modifications en cours") : t("propre")}</Dot>
         <span className="text-muted">{plural(r.week, "{n} commit cette semaine", "{n} commits cette semaine")}</span>
+        {(r.ahead > 0 || r.behind > 0) && <span className="text-muted">{t("{a} à pousser, {b} à récupérer", { a: r.ahead, b: r.behind })}</span>}
         <span className="flex-1" />
         <Button size="sm" variant="ghost" onClick={() => void api.openIde(path)}>{t("Ouvrir dans l'IDE")}</Button>
         <Button size="sm" variant="ghost" onClick={() => useUi.getState().openSheet(path)}>{t("Fiche du dépôt")}</Button>
@@ -611,7 +730,7 @@ function FileTile({ item, canRemove, onRemove }: { item: HubItem; canRemove: boo
         <span className="truncate text-xs">{item.title}</span>
       </button>
       {canRemove && (
-        <IconButton label={t("Retirer le fichier")} className="absolute top-1 right-1 bg-surface/90 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={onRemove}>
+        <IconButton label={t("Retirer le fichier")} className="absolute top-1 right-1 bg-surface opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={onRemove}>
           <Trash2 className="size-3.5" />
         </IconButton>
       )}
@@ -621,17 +740,65 @@ function FileTile({ item, canRemove, onRemove }: { item: HubItem; canRemove: boo
 
 // ───────────────────────────── journal ─────────────────────────────
 
+/** The devlog and the decisions, newest first, grouped by day; a filter shows the decisions alone. */
 function Journal({ project: p, items, onChanged }: { project: HubProject; items: HubItem[]; onChanged: () => void }) {
   const act = useItemActions(p, onChanged);
-  const entries = items.filter((i) => i.kind === "log" || i.kind === "decision").sort((a, b) => b.createdAt - a.createdAt);
+  const all = items.filter((i) => i.kind === "log" || i.kind === "decision").sort((a, b) => b.createdAt - a.createdAt);
+  const [only, setOnly] = useState<"all" | "decision">("all");
+  const entries = only === "all" ? all : all.filter((e) => e.kind === "decision");
   const [kind, setKind] = useState<"log" | "decision">("log");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const days = new Map<string, HubItem[]>();
+  for (const e of entries) {
+    const d = new Date(e.createdAt * 1000).toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" });
+    days.set(d, [...(days.get(d) ?? []), e]);
+  }
+  const decisions = all.filter((e) => e.kind === "decision").length;
   return (
-    <div className="max-w-3xl">
+    <div className="grid max-w-5xl grid-cols-1 gap-10 @4xl:grid-cols-[minmax(0,1fr)_300px]">
+      <div className="min-w-0">
+        {all.length > 0 && decisions > 0 && (
+          <div role="radiogroup" aria-label={t("Afficher")} className="mb-4 flex gap-1">
+            {([["all", t("Tout")], ["decision", plural(decisions, "{n} décision", "{n} décisions")]] as const).map(([k, label]) => (
+              <button key={k} type="button" role="radio" aria-checked={only === k} onClick={() => setOnly(k)} className={cn("h-7 rounded-(--btn-radius) px-2.5 text-xs", only === k ? "bg-ink/7 font-medium text-fg" : "text-muted hover:text-fg")}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {entries.length === 0 ? (
+          <EmptyState title={t("Journal vide")}>{t("Une ligne par séance de travail suffit : c'est ce qui permet de raconter le projet à la fin.")}</EmptyState>
+        ) : (
+          <div className="flex flex-col gap-6">
+            {[...days].map(([d, list]) => (
+              <section key={d}>
+                <h3 className="mb-1 text-xs text-faint first-letter:uppercase">{d}</h3>
+                <ul>
+                  {list.map((e) => (
+                    <li key={e.id} className="group border-b border-line py-2.5">
+                      <p className="flex items-baseline gap-2 text-sm">
+                        {e.kind === "decision" && <span className="shrink-0 rounded-sm bg-accent-soft px-1.5 text-2xs font-medium text-accent-strong">{t("Décision")}</span>}
+                        <span className="min-w-0 flex-1">{e.title}</span>
+                        <span className="shrink-0 text-xs text-faint">{e.author ? `${e.author} · ` : ""}{timeAgo(e.createdAt)}</span>
+                        {act.owner && (
+                          <IconButton label={t("Retirer l'entrée")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => act.remove.mutate(e)}>
+                            <Trash2 className="size-3.5" />
+                          </IconButton>
+                        )}
+                      </p>
+                      {e.body && <p className="mt-1 text-sm whitespace-pre-wrap text-muted">{e.body}</p>}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
       {!act.readOnly && (
         <form
-          className="mb-6 flex flex-col gap-2"
+          className="flex flex-col gap-2 @4xl:sticky @4xl:top-4 @4xl:self-start"
           onSubmit={(e) => {
             e.preventDefault();
             if (!title.trim()) return;
@@ -639,87 +806,19 @@ function Journal({ project: p, items, onChanged }: { project: HubProject; items:
           }}
         >
           <div role="radiogroup" aria-label={t("Type d'entrée")} className="flex gap-1">
-            {([["log", t("Journal")], ["decision", t("Décision technique")]] as const).map(([k, label]) => (
+            {([["log", t("Devlog")], ["decision", t("Décision technique")]] as const).map(([k, label]) => (
               <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)} className={cn("h-7 rounded-(--btn-radius) px-2.5 text-xs", kind === k ? "bg-ink/7 font-medium text-fg" : "text-muted hover:text-fg")}>
                 {label}
               </button>
             ))}
           </div>
           <Input placeholder={kind === "log" ? t("Ce qui a avancé aujourd'hui") : t("La décision, en une ligne (ex. : SQLite plutôt que PostgreSQL)")} value={title} onChange={(e) => setTitle(e.target.value)} aria-label={t("Titre de l'entrée")} />
-          <textarea className="field min-h-16 w-full rounded-(--btn-radius) border border-line bg-transparent p-2 text-sm" placeholder={kind === "log" ? t("Détails, blocages, prochaine étape (facultatif)") : t("Pourquoi, et ce qui a été écarté (facultatif)")} value={body} onChange={(e) => setBody(e.target.value)} />
+          <textarea className="field min-h-20 w-full rounded-(--btn-radius) border border-line bg-transparent p-2 text-sm" placeholder={kind === "log" ? t("Détails, blocages, prochaine étape (facultatif)") : t("Pourquoi, et ce qui a été écarté (facultatif)")} value={body} onChange={(e) => setBody(e.target.value)} aria-label={t("Détails")} />
           <Button size="sm" type="submit" className="w-fit" icon={<Plus className="size-3.5" />} disabled={!title.trim()} disabledReason={t("Écris l'entrée")}>
             {t("Ajouter au journal")}
           </Button>
         </form>
       )}
-      {entries.length === 0 ? (
-        <EmptyState title={t("Journal vide")}>{t("Une ligne par séance de travail suffit : c'est ce qui permet de raconter le projet à la fin.")}</EmptyState>
-      ) : (
-        <ol className="flex flex-col">
-          {entries.map((e) => (
-            <li key={e.id} className="group border-l-2 border-line py-2.5 pl-4" style={e.kind === "decision" ? { borderColor: "var(--color-accent)" } : undefined}>
-              <p className="flex items-center gap-2 text-sm">
-                {e.kind === "decision" && <span className="text-2xs font-medium text-accent-strong">{t("Décision")}</span>}
-                <span className="min-w-0 flex-1">{e.title}</span>
-                <span className="shrink-0 text-xs text-faint">{e.author ? `${e.author} · ` : ""}{timeAgo(e.createdAt)}</span>
-                {act.owner && (
-                  <IconButton label={t("Retirer l'entrée")} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => act.remove.mutate(e)}>
-                    <Trash2 className="size-3.5" />
-                  </IconButton>
-                )}
-              </p>
-              {e.body && <p className="mt-1 text-sm whitespace-pre-wrap text-muted">{e.body}</p>}
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
-  );
-}
-
-// ───────────────────────────── presentation ─────────────────────────────
-
-function Pitch({ project: p, items, facts, onSave }: { project: HubProject; items: HubItem[]; facts: HubFacts; onSave: (patch: Partial<HubProject>) => void }) {
-  const toast = useUi((s) => s.toast);
-  const owner = p.role === "owner";
-  const done = checklistDone(p, items);
-  const ticked = list(p, "checklist");
-  const toggle = (id: string) => onSave({ fields: { ...p.fields, checklist: ticked.includes(id) ? ticked.filter((x) => x !== id) : [...ticked, id] } });
-  return (
-    <div className="grid max-w-5xl grid-cols-1 gap-10 @4xl:grid-cols-[minmax(0,1fr)_280px]">
-      <div className="flex flex-col gap-4">
-        {PITCH_FIELDS.map((f) => (
-          <FieldEditor key={f.key} label={f.label} hint={f.hint} value={text(p, f.key)} disabled={!owner} onSave={(v) => onSave({ fields: { ...p.fields, [f.key]: v } })} />
-        ))}
-      </div>
-      <aside className="flex flex-col gap-6">
-        <Section title={t("Avant de présenter")} meta={`${done.size}/${CHECKLIST.length}`}>
-          <ul className="pt-2">
-            {CHECKLIST.map((c) => {
-              const seen = done.has(c.id) && !ticked.includes(c.id);
-              return (
-                <li key={c.id}>
-                  <label className="flex min-h-8 items-center gap-2.5 text-sm" title={seen ? t("Vu dans le projet") : undefined}>
-                    <input type="checkbox" className="accent-(--color-accent)" checked={done.has(c.id)} disabled={!owner || seen} onChange={() => toggle(c.id)} />
-                    <span className={cn(done.has(c.id) && "text-muted")}>{c.label}</span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
-        </Section>
-        <div className="flex flex-col gap-2">
-          <Button icon={<Sparkles className="size-3.5" />} onClick={() => useUi.getState().openAssistant({ text: pitchPrompt(p, items) })}>
-            {t("Structurer avec Artix")}
-          </Button>
-          <Detail>
-            <p className="text-xs text-faint">{t("Artix ne reçoit que ce que tu as écrit ici et tes jalons, avec la consigne de ne rien inventer.")}</p>
-          </Detail>
-          <Button variant="ghost" icon={<Download className="size-3.5" />} onClick={() => void exportSummary(p, items, facts).then((path) => path && toast({ kind: "ok", title: t("Synthèse exportée"), detail: path }), (e) => toast({ kind: "error", title: t("Export impossible"), detail: asAppError(e).message }))}>
-            {t("Exporter la synthèse (.md)")}
-          </Button>
-        </div>
-      </aside>
     </div>
   );
 }
@@ -797,3 +896,4 @@ function Team({ project: p, items, onChanged }: { project: HubProject; items: Hu
     </div>
   );
 }
+

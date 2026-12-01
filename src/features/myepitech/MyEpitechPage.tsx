@@ -11,6 +11,7 @@ import { formatBytes, timeAgo } from "../../lib/format";
 import { useUi } from "../../lib/store";
 import { MyProgress, MyProjects } from "./MyOverview";
 import { useMySync } from "./useMySync";
+import { MyWritePanel, useMyWrite } from "./MyWritePanel";
 import { useMyDetails } from "../settings/DeveloperPanel";
 import { locale, plural, t } from "../../lib/i18n";
 
@@ -33,8 +34,11 @@ export function MyEpitechPage() {
   const [confirmForget, setConfirmForget] = useState(false);
   // Explanations are open until the agreement is given, then fold away.
   const [how, setHow] = useState<boolean | null>(null);
-  const showHow = how ?? !consent;
-  const [tab, setTab] = useState<"projects" | "progress">("projects");
+  const showHow = how ?? false;
+  const [tab, setTab] = useState<"projects" | "progress" | "write">("projects");
+  // Private alpha: the tab exists only in a build with the `my-write` feature.
+  const write = useMyWrite();
+  const writeTab = write.data?.available === true;
   const [details, setDetails] = useState(false);
   // Raw answers and sync history are diagnostics: shown in developer mode only (Settings → Developer).
   const technical = useMyDetails();
@@ -71,18 +75,20 @@ export function MyEpitechPage() {
 
   return (
     <>
-      <PageHeader title="MY Epitech" subtitle={t("Ton propre compte, en lecture seule. Tu te connectes sur le vrai site, TekBoard ne voit jamais ton mot de passe")} actions={syncButton} />
+      <PageHeader title="MY Epitech" subtitle={write.data?.enabled ? t("Ton propre compte. Actions expérimentales activées : chaque écriture passe par un aperçu et ta confirmation") : t("Ton propre compte, en lecture seule. Tu te connectes sur le vrai site, TekBoard ne voit jamais ton mot de passe")} actions={syncButton} />
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
         <Card className="min-w-0">
           <div className="flex h-11 items-center gap-1 border-b border-ink/6 px-3">
-            {([["projects", t("Projets et rendus")], ["progress", t("Crédits et validations")]] as const).map(([id, label]) => (
+            {([["projects", t("Projets et rendus")], ["progress", t("Crédits et validations")], ...(writeTab ? [["write", t("Inscriptions (expérimental)")] as const] : [])] as const).map(([id, label]) => (
               <button key={id} type="button" onClick={() => setTab(id)} className={cn("h-7 rounded-md px-2.5 text-sm transition-colors duration-150", tab === id ? "bg-raised text-fg" : "text-muted hover:text-fg")}>{label}</button>
             ))}
           </div>
           {tab === "projects" && <MyProjects />}
           {tab === "progress" && <MyProgress />}
+          {tab === "write" && writeTab && <MyWritePanel />}
         </Card>
-        <div className="flex flex-col gap-4">
+        {/* The connection (consent, Sync) comes first when the page is one column: it unlocks everything else. */}
+        <div className="order-first flex flex-col gap-4 xl:order-none">
           <Card>
             <CardTitle right={s ? <Dot tone={s.connected ? "ok" : mySync.phase === "sign-in" ? "info" : "neutral"}>{s.connected ? t("Connecté") : mySync.phase === "sign-in" ? t("En attente de connexion") : t("Non connecté")}</Dot> : <Spinner />}>{t("Synchronisation")}</CardTitle>
             <div className="flex flex-col gap-3 p-4 text-sm">

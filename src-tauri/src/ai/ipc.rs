@@ -1,11 +1,13 @@
 //! How Claude Code reaches TekBoard's tools.
 //!
 //! Claude Code starts `tekboard mcp` (the same program, see `mcp.rs`) as an MCP server. That
-//! process holds no data: it relays each tool call over a Unix socket to the running app,
+//! process holds no data: it relays each tool call over a local socket to the running app,
 //! which runs it with its own state and rules.
 //!
-//! - The socket lives in the user's runtime folder, in a folder only the user can open (0700),
-//!   and the socket itself is 0600.
+//! - Unix: a Unix socket in the user's runtime folder, in a folder only the user can open
+//!   (0700), and the socket itself is 0600.
+//! - Windows: a named pipe (`\\.\pipe\tekboard-ipc-<pid>-<random>`) whose ACL lets only its
+//!   owner and the system in, and that refuses remote clients.
 //! - Every run gets its own random token, written in its MCP configuration file (0600) and
 //!   tied to what that run may use (`Caller`: its tools, its conversation, its working copy).
 //!   The token is revoked when the run ends (`Grant` is dropped).
@@ -16,8 +18,6 @@ use crate::error::{AppError, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
@@ -33,10 +33,7 @@ fn grants() -> std::sync::MutexGuard<'static, Option<HashMap<String, Caller>>> {
 
 pub fn random_hex(bytes: usize) -> String {
     let mut b = vec![0u8; bytes];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut b);
-    }
+    crate::platform::fill_random(&mut b);
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -63,21 +60,20 @@ pub fn grant(cache_dir: &Path, caller: Caller) -> Result<Grant> {
     let token = random_hex(24);
     let dir = cache_dir.join("mcp");
     std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    crate::platform::restrict_dir(&dir)?;
     let config = dir.join(format!("{}.json", &token[..12]));
     let body = json!({"mcpServers": {"tekboard": {"type": "stdio", "command": exe, "args": ["mcp", "--socket", socket], "env": {"TEKBOARD_TOKEN": token}}}});
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&config)?;
+        let mut f = crate::platform::private(std::fs::OpenOptions::new().write(true).create(true).truncate(true)).open(&config)?;
         f.write_all(body.to_string().as_bytes())?;
     }
     grants().get_or_insert_with(HashMap::new).insert(token.clone(), caller);
     Ok(Grant { token, config })
 }
 
+#[cfg(unix)]
 fn socket_path() -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("tekboard").join(format!("ipc-{}.sock", std::process::id()))
+    crate::channel::runtime_dir().join(format!("ipc-{}.sock", std::process::id()))
 }
 
 /// Opens the socket and answers tool calls for as long as the app runs.
@@ -95,7 +91,10 @@ pub fn serve_static(state: &'static AppState) -> Result<()> {
 
 type Answer = std::sync::Arc<dyn Fn(&Value) -> Value + Send + Sync>;
 
+#[cfg(unix)]
 fn serve_with(answer: Answer) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
     let _ = LOCAL.set(answer.clone());
     let path = socket_path();
     if let Some(dir) = path.parent() {
@@ -119,7 +118,31 @@ fn serve_with(answer: Answer) -> Result<()> {
         for stream in listener.incoming().flatten() {
             let answer = answer.clone();
             std::thread::spawn(move || {
-                let _ = handle(stream, &answer);
+                let Ok(out) = stream.try_clone() else { return };
+                let _ = handle(stream, out, &answer);
+            });
+        }
+    });
+    Ok(())
+}
+
+/// Windows: a named pipe only its owner (and the system) may open, local clients only.
+#[cfg(windows)]
+fn serve_with(answer: Answer) -> Result<()> {
+    use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions};
+    use interprocess::os::windows::{local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor};
+    let _ = LOCAL.set(answer.clone());
+    let name = format!("tekboard-ipc-{}-{}", std::process::id(), random_hex(8));
+    // Protected DACL: full access for the pipe's owner (OW) and the system (SY), nobody else.
+    let sddl = widestring::U16CString::from_str("D:P(A;;GA;;;OW)(A;;GA;;;SY)").map_err(|e| AppError::new("ipc_down", e.to_string()))?;
+    let sd = SecurityDescriptor::deserialize(&sddl)?;
+    let listener = ListenerOptions::new().name(name.as_str().to_ns_name::<GenericNamespaced>()?).security_descriptor(sd).create_sync()?;
+    let _ = SOCKET.set(PathBuf::from(&name));
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let answer = answer.clone();
+            std::thread::spawn(move || {
+                let _ = handle(&stream, &stream, &answer);
             });
         }
     });
@@ -140,9 +163,8 @@ pub fn local(token: &str, op: &str, name: &str, args: &Value) -> Value {
     }
 }
 
-fn handle(stream: UnixStream, answer: &Answer) -> std::io::Result<()> {
-    let mut out = stream.try_clone()?;
-    for line in BufReader::new(stream).lines() {
+fn handle(input: impl std::io::Read, mut out: impl Write, answer: &Answer) -> std::io::Result<()> {
+    for line in BufReader::new(input).lines() {
         let line = line?;
         let answer = match serde_json::from_str::<Value>(&line) {
             Ok(req) => answer(&req),

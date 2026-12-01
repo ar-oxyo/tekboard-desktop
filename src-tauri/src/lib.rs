@@ -3,6 +3,13 @@ pub mod arena;
 pub mod analytics;
 pub mod credits;
 pub mod bench;
+pub mod channel;
+pub mod calfeed;
+/// Private alpha (`--features cloud`): TekConnect Cloud. Absent otherwise.
+#[cfg(feature = "cloud")]
+pub mod cloud;
+#[cfg(feature = "cloud")]
+pub mod commands_cloud;
 pub mod board_contract;
 pub mod boards;
 pub mod brain;
@@ -12,6 +19,7 @@ pub mod claude;
 pub mod commands;
 pub mod commands_ai;
 pub mod commands_boards;
+pub mod commands_cal;
 pub mod commands_brain;
 pub mod commands_connect;
 pub mod commands_app;
@@ -19,6 +27,7 @@ pub mod commands_dev;
 pub mod commands_lab;
 pub mod commands_lib;
 pub mod commands_hub;
+pub mod commands_hub_ideas;
 pub mod commands_my;
 pub mod commands_plan;
 pub mod connect;
@@ -34,9 +43,11 @@ pub mod focus;
 pub mod error;
 pub mod git;
 pub mod hub;
+pub mod hub_ideas;
 pub mod github;
 pub mod jobs;
 pub mod launcher;
+pub mod logplan;
 pub mod logtime;
 pub mod look;
 pub mod library;
@@ -44,15 +55,24 @@ pub mod moulinette;
 pub mod mouli;
 pub mod moderation;
 pub mod music;
+pub mod myactivities;
 pub mod myaer;
 pub mod mydata;
 pub mod myepitech;
+/// Private alpha (`--features my-write`): experimental writes to MY Epitech. Absent otherwise.
+#[cfg(feature = "my-write")]
+pub mod mywrite;
+#[cfg(feature = "my-write")]
+pub mod commands_mywrite;
+#[cfg(feature = "my-write")]
+pub mod myprereg;
 pub mod myres;
 pub mod myview;
 pub mod notify;
 pub mod packager;
 pub mod planner;
 pub mod playground;
+pub mod platform;
 pub mod projects;
 pub mod prompts;
 pub mod readme;
@@ -66,6 +86,7 @@ pub mod templates;
 pub mod testing;
 pub mod teklive;
 pub mod testrepo;
+pub mod textpdf;
 pub mod toolenv;
 pub mod updates;
 pub mod workspace;
@@ -118,8 +139,15 @@ fn start(app: &mut tauri::App) -> std::result::Result<(), String> {
         eprintln!("TekBoard: Connect unavailable: {e}");
     }
     app.manage(AppState { db, data_dir, cache_dir, jobs: jobs::Jobs::default(), my: Mutex::new(myepitech::Session::default()), my_aer: Mutex::new(myepitech::Session::default()), my_syncing: Mutex::new(false) });
+    #[cfg(feature = "my-write")]
+    app.manage(mywrite::WriteState::default());
+    #[cfg(feature = "my-write")]
+    commands_mywrite::start_background(app.handle().clone());
     commands_my::start_background(app.handle().clone());
+    commands_cal::start_background(app.handle().clone());
     commands_ai::start_background(app.handle().clone());
+    #[cfg(feature = "cloud")]
+    start_cloud(app);
     // Artix's tools, reachable by the Claude Code runs TekBoard starts (see ai::ipc).
     if let Err(e) = ai::ipc::serve(app.handle().clone()) {
         eprintln!("TekBoard: tools channel not opened: {e}");
@@ -146,16 +174,39 @@ fn start(app: &mut tauri::App) -> std::result::Result<(), String> {
 
 pub use desktop::show_main;
 
+/// Alpha TekConnect Cloud: periodic sync of the enabled copies (none by default), and the
+/// `tekboard://invite/…` deep link, registered for this user only.
+#[cfg(feature = "cloud")]
+fn start_cloud(app: &mut tauri::App) {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    commands_cloud::start_background(app.handle().clone());
+    #[cfg(any(target_os = "linux", windows))]
+    if let Err(e) = app.deep_link().register(channel::LINK_SCHEME) {
+        eprintln!("TekBoard: {}:// links not registered: {e}", channel::LINK_SCHEME);
+    }
+    app.deep_link().on_open_url(|event| {
+        for url in event.urls() {
+            commands_cloud::on_deep_link(url.as_str());
+        }
+    });
+    if let Ok(Some(urls)) = app.deep_link().get_current() {
+        for url in urls {
+            commands_cloud::on_deep_link(url.as_str());
+        }
+    }
+}
+
 /// Tekboard's folders are readable by their owner only (they hold the MY Epitech session).
 fn restrict(dir: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    let _ = platform::restrict_dir(dir);
 }
 
 pub fn run() {
-    tauri::Builder::default()
-        // First: a second `tekboard` hands its arguments over and quits before anything starts.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| desktop::second_instance(app, argv)))
+    // First: a second `tekboard` hands its arguments over and quits before anything starts.
+    let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| desktop::second_instance(app, argv)));
+    #[cfg(feature = "cloud")]
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
+    builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -177,6 +228,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands_app::startup_notices,
+            commands_app::app_channel,
             commands_app::app_set_icon,
             commands_app::app_set_zoom,
             commands_app::data_locations,
@@ -213,6 +265,7 @@ pub fn run() {
             commands_dev::prompt_activate,
             commands_dev::prompt_preview,
             commands::project_set_status,
+            commands::project_set_progress,
             commands::project_set_kind,
             commands::project_set_my,
             commands::project_deadline_from_my,
@@ -324,6 +377,10 @@ pub fn run() {
             commands_connect::live_decline,
             commands_connect::session_send,
             commands_connect::session_broadcast,
+            commands_connect::space_invite,
+            commands_connect::space_invites_pending,
+            commands_connect::space_invite_cancel,
+            commands_connect::space_invites_clear,
             commands_connect::space_open_jam,
             commands_connect::music_now,
             commands_connect::spotify_status,
@@ -358,6 +415,8 @@ pub fn run() {
             commands_lib::library_reveal,
             commands_my::my_status,
             commands_my::my_connect,
+            commands_my::my_activities,
+            commands_my::my_activity_slots,
             commands_my::my_sync,
             commands_my::my_sync_auto,
             commands_my::my_data,
@@ -374,20 +433,73 @@ pub fn run() {
             commands_hub::hub_open_link,
             commands_hub::hub_repo,
             commands_hub::hub_export,
+            commands_hub::hub_export_pdf,
+            commands_hub::hub_open_innovation,
+            commands_hub::hub_structure,
             commands_hub::hub_snapshot,
             commands_hub::hub_member_role,
             commands_hub::hub_import,
+            commands_hub_ideas::hub_graph,
+            commands_hub_ideas::hub_idea_save,
+            commands_hub_ideas::hub_idea_delete,
+            commands_hub_ideas::hub_idea_restore,
+            commands_hub_ideas::hub_idea_from_capture,
+            commands_hub_ideas::hub_idea_promote,
+            commands_hub_ideas::hub_ideas_merge,
+            commands_hub_ideas::hub_ideas_group,
+            commands_hub_ideas::hub_group_save,
+            commands_hub_ideas::hub_group_delete,
+            commands_hub_ideas::hub_link,
+            commands_hub_ideas::hub_unlink,
+            commands_hub_ideas::hub_place,
+            commands_hub_ideas::hub_links_suggest,
             commands_my::my_aer_status,
             commands_my::my_aer_sync,
             commands_my::my_aer_forget,
             commands_my::my_overview,
             commands_my::my_apply_deadlines,
             commands_my::my_agenda,
+            commands_cal::cal_status,
+            commands_cal::cal_set_link,
+            commands_cal::cal_fetch_link,
+            commands_cal::cal_remove,
+            commands_cal::cal_refresh,
             commands_my::my_documents,
             commands_my::my_import_subjects,
             commands_my::my_academic,
             commands_my::my_logtime,
+            commands_my::logtime_plan_set,
             commands_my::my_free_slots,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_status,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_set_enabled,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_arm,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_events,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_prepare,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_commit,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_cancel,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_journal,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_journal_clear,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_list,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_prepare,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_commit,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_cancel,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_revoke,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_move,
             commands_plan::plan_state,
             commands_plan::plan_project_calendar,
             commands_plan::plan_categories,
@@ -415,6 +527,8 @@ pub fn run() {
             desktop::desktop_status,
             desktop::desktop_apply,
             commands_plan::plan_task_delete,
+            commands_plan::plan_task_dep_add,
+            commands_plan::plan_task_dep_remove,
             commands_plan::plan_event_save,
             commands_plan::plan_event_delete,
             commands_plan::plan_project_set,
@@ -499,6 +613,116 @@ pub fn run() {
             commands_dev::readme_diff,
             commands_dev::readme_write,
             commands_dev::readme_ai_start,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_status,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_create,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_recover,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_join_start,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_join_poll,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_set_category,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_sync_now,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_delete_remote,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_pair_start,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_pair_poll,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_pair_confirm,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_pair_cancel,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_devices,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_revoke,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_invite_create,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_invites,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_invite_revoke,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_invite_open,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_invite_accept,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_leave,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_delete_account,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_presence,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_shell_check,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_server_check,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_phone_idle,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_servers,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_server_use,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_set_enabled,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_profile,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_profile_set,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friends,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_requests,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friend_request,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friend_answer,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friend_remove,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_block,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friend_code,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_friend_verify,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_messages,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_send,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_nudge,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_react,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_mark_read,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_clear_conversation,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_share_send,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_share_answer,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_notifications,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_notifications_read,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_live,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_retry_now,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_room_open,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_room_invite,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_room_join,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_room_send,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_room_leave,
         ])
         .build(tauri::generate_context!())
         .expect("error while building TekBoard")
@@ -516,4 +740,59 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod alpha_guard {
+    /// The experimental MY Epitech writes stay out of every normal build.
+    #[test]
+    fn my_write_is_not_a_default_feature() {
+        let manifest: toml::Value = toml::from_str(include_str!("../Cargo.toml")).unwrap();
+        let default = manifest["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "default features: {default:?}");
+        assert!(manifest["features"]["my-write"].as_array().unwrap().is_empty(), "the feature pulls nothing else in");
+    }
+
+    /// Without the feature, no write command is compiled or registered.
+    #[cfg(not(feature = "my-write"))]
+    #[test]
+    fn a_normal_build_registers_no_write_command() {
+        let lib = include_str!("lib.rs");
+        let registered: Vec<&str> = lib.lines().filter(|l| l.trim_start().starts_with("commands_mywrite::")).collect();
+        let gated = lib.lines().zip(lib.lines().skip(1)).filter(|(a, b)| a.trim() == "#[cfg(feature = \"my-write\")]" && b.trim_start().starts_with("commands_mywrite::")).count();
+        assert_eq!(gated, registered.len(), "every write command is behind the feature");
+        assert!(!cfg!(feature = "my-write"));
+    }
+
+    /// TekConnect Cloud stays out of every normal build, and its crates are optional.
+    #[test]
+    fn cloud_is_not_a_default_feature() {
+        let manifest: toml::Value = toml::from_str(include_str!("../Cargo.toml")).unwrap();
+        let default = manifest["features"]["default"].as_array().unwrap();
+        assert!(default.is_empty(), "default features: {default:?}");
+        let cloud: Vec<&str> = manifest["features"]["cloud"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        for dep in ["aes-gcm", "p256", "hpke", "hkdf", "hmac", "ed25519-dalek", "tauri-plugin-deep-link", "qrcodegen", "zeroize"] {
+            assert!(cloud.contains(&format!("dep:{dep}").as_str()), "{dep} is pulled by the feature");
+            assert_eq!(manifest["dependencies"][dep]["optional"].as_bool(), Some(true), "{dep} must be optional");
+        }
+    }
+
+    /// Without the feature, no cloud command is compiled or registered, and the normal
+    /// configuration declares no deep link.
+    #[cfg(not(feature = "cloud"))]
+    #[test]
+    fn a_normal_build_has_no_cloud_command() {
+        let lib = include_str!("lib.rs");
+        let registered: Vec<&str> = lib.lines().filter(|l| l.trim_start().starts_with("commands_cloud::cloud_")).collect();
+        let gated = lib
+            .lines()
+            .zip(lib.lines().skip(1))
+            .filter(|(a, b)| a.trim() == "#[cfg(feature = \"cloud\")]" && b.trim_start().starts_with("commands_cloud::cloud_"))
+            .count();
+        assert!(!registered.is_empty());
+        assert_eq!(gated, registered.len(), "every cloud command is behind the feature");
+        assert!(!cfg!(feature = "cloud"));
+        let conf = include_str!("../tauri.conf.json");
+        assert!(!conf.contains("deep-link") && !conf.contains("tekboard://"), "no deep link in a normal build");
+    }
 }

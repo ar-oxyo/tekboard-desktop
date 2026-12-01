@@ -1,0 +1,37 @@
+[package]
+name = "tekconnect-server"
+version = "0.1.0-alpha.1"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+description = "TekConnect Cloud alpha server: accounts by device key, presence, relations, invitations and the end-to-end encrypted Mobile Sync store."
+
+# Separate crate: never part of the desktop app's dependency graph.
+[workspace]
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "tokio", "ws"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ed25519-dalek = "2.2"
+sha2 = "0.10"
+subtle = "2.6"
+getrandom = "0.3"
+base64 = "0.22"
+hex = "0.4"
+# Proof of possession of a phone's non-extractable key (ECDSA P-256, WebCrypto): verification only.
+p256 = { version = "0.13.2", default-features = false, features = ["ecdsa", "std"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tempfile = "3"
+tokio-tungstenite = "0.29"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

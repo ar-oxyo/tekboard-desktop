@@ -6,7 +6,7 @@ import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { Button, cn, Dot, DoneCheck, Field, IconButton, Input, SectionLabel } from "../../components/ui";
 import type { PlanEvent, PlanEventKind, PlanTask } from "../../lib/api";
-import { useNow } from "../../lib/hooks";
+import { useNow, usePref } from "../../lib/hooks";
 import { TimeField } from "../../components/TimeField";
 import { DateField } from "../../components/DateField";
 import { addDays, dayKey, dayStartOf, durInput, endFromClock, fmtDur, freeSlots, hhmm, hhmmOf, MIN, minutesOf, missed, parseDur, PRIORITY, startOfWeek, type PlanPrefs, type RhythmMode, RHYTHMS, withMode, type PlanProject } from "../../lib/plan";
@@ -380,6 +380,8 @@ export function RhythmSettings() {
       />
     </Field>
   );
+  const [logtimePlan] = usePref<unknown>("logtime.plan", null);
+  const linked = !!logtimePlan;
   const lunch = p.protected[0] ?? null;
   const save = () => {
     if (p.dayEnd - p.dayStart < 60) return setError(tr("Les horaires de travail couvrent au moins une heure."));
@@ -387,7 +389,7 @@ export function RhythmSettings() {
     if (p.dayEnd > p.dayStart + 23 * 60) return setError(tr("Garde au moins une heure entre la fin et la reprise du lendemain."));
     if (p.sessionMinutes < 15 || p.sessionMinutes > 180) return setError(tr("Une session dure entre 15 min et 3 h."));
     if (p.maxMinutesPerDay < 30 || p.maxMinutesPerDay > 720) return setError(tr("Le plafond quotidien est entre 30 min et 12 h."));
-    if (p.workDays.length === 0) return setError(tr("Choisis au moins un jour."));
+    if (!linked && p.workDays.length === 0) return setError(tr("Choisis au moins un jour."));
     setPrefs(p);
     setError(null);
     toast({ kind: "ok", title: tr("Rythme enregistré") });
@@ -413,6 +415,11 @@ export function RhythmSettings() {
             <TimeField className="w-full" aria-label={tr("Fin de journée")} value={p.dayEnd % 1440} suffix={p.dayEnd > 1440 ? tr("+1 j") : undefined} title={tr("Une heure avant le début finit le lendemain (09:00 → 02:00)")} onChange={(m) => m !== null && setP({ ...p, dayEnd: endFromClock(p.dayStart, m) })} />
           </Field>
         </div>
+        {linked ? (
+          <Field label={tr("Jours travaillés")} hint={tr("Réglés dans Logtime : jours de présence, repos et vacances.")}>
+            <p className="text-sm text-muted">{p.workDays.map((d) => new Date(2024, 0, d === 0 ? 7 : d).toLocaleDateString(locale(), { weekday: "short" })).join(" · ")}</p>
+          </Field>
+        ) : (
         <Field label={tr("Jours travaillés")}>
           <div className="flex gap-1">
             {WEEK.map((d) => {
@@ -425,6 +432,7 @@ export function RhythmSettings() {
             })}
           </div>
         </Field>
+        )}
         <div className="grid grid-cols-3 gap-2">
           {num("Plafond par jour", p.maxMinutesPerDay, "maxMinutesPerDay", "240, 4h…", p.mode !== "custom")}
           {num("Session", p.sessionMinutes, "sessionMinutes", "50, 1h15…")}

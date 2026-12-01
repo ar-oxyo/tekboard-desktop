@@ -43,6 +43,10 @@ pub struct Rhythm {
     pub buffer_days: i64,
     /// Offer a plan for the day on the dashboard when nothing is planned yet.
     pub morning_plan: bool,
+    /// The personal logtime plan, when the user saved one: then it decides which days are
+    /// worked (rest days, absences, periods) instead of `work_days` alone. Not stored here.
+    #[serde(skip)]
+    pub logtime: Option<crate::logplan::LogtimePlan>,
 }
 
 impl Default for Rhythm {
@@ -61,6 +65,7 @@ impl Default for Rhythm {
             protected: vec![[12 * 60 + 30, 13 * 60 + 30]],
             buffer_days: 1,
             morning_plan: true,
+            logtime: None,
         }
     }
 }
@@ -129,7 +134,22 @@ impl Rhythm {
         if stored.is_object() && stored.get("mode").is_none() {
             r.mode = "custom".into();
         }
-        r.sanitized()
+        let mut r = r.sanitized();
+        // The logtime plan, when saved, is the single source of the working days and absences.
+        if let Some(plan) = crate::logplan::LogtimePlan::load(conn) {
+            r.work_days = plan.days.iter().map(|d| (d + 1) % 7).collect();
+            r.work_days.sort_unstable();
+            r.logtime = Some(plan);
+        }
+        r
+    }
+
+    /// Whether the day starting at `day` (local midnight, unix seconds) is a working day.
+    pub fn works(&self, day: i64) -> bool {
+        match &self.logtime {
+            Some(plan) => plan.is_work_day(date_of(day + 3600)),
+            None => self.work_days.contains(&weekday(day)),
+        }
     }
 }
 
@@ -170,7 +190,8 @@ pub fn busy_from(events: &[crate::planner::PlanEvent], agenda: &[crate::mydata::
         if a.kind != "activity" && !(a.kind == "event" && a.mine) {
             continue;
         }
-        if a.status.as_deref() == Some("not_registered") {
+        // Not registered, or cancelled in the agenda feed: not busy time.
+        if a.status.as_deref() == Some("not_registered") || a.cancelled {
             continue;
         }
         let (Some(s), Some(e)) = (a.start.as_deref().and_then(rfc), a.end.as_deref().and_then(rfc)) else { continue };
@@ -289,7 +310,7 @@ pub fn free_slots(busy: &[Busy], r: &Rhythm, from: i64, to: i64, min_minutes: i6
     // The working day before `from` may still run past midnight into it.
     let mut day = work_day_of(from, r);
     while day < to {
-        if r.work_days.contains(&weekday(day)) {
+        if r.works(day) {
             let (start, stop) = work_window(r, day);
             let mut blocks: Vec<(i64, i64)> = busy.iter().filter(|b| b.end > start - pad && b.start < stop + pad).map(|b| if b.kind == "protected" { (b.start, b.end) } else { (b.start - pad, b.end + pad) }).collect();
             blocks.extend(protected_of(r, day).iter().map(|b| (b.start, b.end)));
@@ -345,7 +366,7 @@ pub fn day_load(busy: &[Busy], r: &Rhythm, day: i64) -> DayLoad {
     let clip = |b: &Busy| (b.end.min(end_day) - b.start.max(lo)).max(0) / MIN;
     let work_min: i64 = busy.iter().filter(|b| b.is_work()).map(clip).sum();
     let school_min: i64 = busy.iter().filter(|b| b.kind == "school").map(clip).sum();
-    let working_day = r.work_days.contains(&weekday(day));
+    let working_day = r.works(day);
     let free_min: i64 = if working_day { free_slots(busy, r, lo, end_day, 15).iter().filter(|s| work_day_of(s.start, r) == day).map(|s| (s.end - s.start) / MIN).sum() } else { 0 };
     // School counts toward the day: a day of classes is not a day for four more hours of work.
     let total = work_min + school_min / 2;
@@ -397,7 +418,7 @@ pub fn validate(placements: &[Placement], busy: &[Busy], r: &Rhythm, now: i64) -
         if len > r.session_minutes + r.session_minutes / 2 {
             err(p.index, format!("{label} dure {len} min : au-delà de {} min, coupe en plusieurs blocs avec une pause.", r.session_minutes + r.session_minutes / 2));
         }
-        if !r.work_days.contains(&weekday(day)) {
+        if !r.works(day) {
             err(p.index, format!("{label} tombe un jour non travaillé."));
         }
         let (open, close) = work_window(r, day);
@@ -520,7 +541,7 @@ struct Placer<'a> {
 impl Placer<'_> {
     /// Room left on `day` under the ceiling, keeping the flexible time free.
     fn room(&self, day: i64) -> i64 {
-        if !self.r.work_days.contains(&weekday(day)) {
+        if !self.r.works(day) {
             return 0;
         }
         let cap = self.r.max_minutes_per_day - used_today(&self.busy, self.r, day);
@@ -612,7 +633,7 @@ pub fn suggest(needs: &[Need], busy: &[Busy], r: &Rhythm, now: i64, horizon_days
         let mut d = day_of(from);
         let mut k = 0;
         while d < to {
-            if r.work_days.contains(&weekday(d)) {
+            if r.works(d) {
                 k += 1;
             }
             d = next_day(d);
@@ -797,6 +818,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_logtime_plan_decides_which_days_are_worked() {
+        use crate::logplan::{Exception, LogtimePlan, Vacation};
+        let conn = crate::db::open_in_memory().unwrap();
+        // Without a plan, the preferences' days stay in charge (Monday to Saturday by default).
+        let r = Rhythm::load(&conn);
+        let mon = midnight(NaiveDate::from_ymd_opt(2026, 11, 23).unwrap());
+        let day = |n: i64| midnight(NaiveDate::from_ymd_opt(2026, 11, 23).unwrap() + chrono::Duration::days(n));
+        assert!(r.logtime.is_none() && r.works(day(5)) && !r.works(day(6)));
+        let plan = LogtimePlan {
+            vacations: vec![Vacation { from: "2026-11-25".into(), to: "2026-11-25".into(), label: None }],
+            exceptions: vec![Exception { date: "2026-11-26".into(), rest: true, goal_hours: None }, Exception { date: "2026-11-29".into(), rest: false, goal_hours: Some(2.0) }],
+            ..Default::default()
+        };
+        LogtimePlan::save(&conn, plan).unwrap();
+        let r = Rhythm::load(&conn);
+        // Monday and Tuesday worked; the absence, the rest exception and the weekend are not; a Sunday goal makes Sunday one.
+        assert_eq!((0..7).map(|n| r.works(day(n))).collect::<Vec<_>>(), vec![true, true, false, false, true, false, true]);
+        assert_eq!(r.work_days, vec![1, 2, 3, 4, 5], "JS numbering: Monday to Friday");
+        assert!(r.works(mon));
+        // Nothing can be placed on the absence.
+        assert!(free_slots(&[], &r, day(2), day(3), 30).is_empty());
+        assert!(!free_slots(&[], &r, day(0), day(1), 30).is_empty());
+    }
+
+    #[test]
     fn a_working_day_can_end_after_midnight() {
         // 09:00 → 02:00 (+1 j), no protected span to keep the arithmetic readable.
         let r = Rhythm { day_end: 26 * 60, protected: vec![], work_days: vec![1, 2, 3, 4, 5], ..Rhythm::default() }.sanitized();
@@ -878,5 +924,13 @@ pub(crate) mod tests {
         let p = Placement { index: 0, event_id: None, start: at(sunday, 600), end: at(sunday, 660), work: true, title: "x".into() };
         let v = validate(&[p], &[], &r, monday());
         assert!(v.iter().any(|x| x.message.contains("non travaillé")) && v.iter().any(|x| x.message.contains("passé")), "{v:?}");
+    }
+
+    #[test]
+    fn cancelled_or_unregistered_sessions_are_not_busy_time() {
+        let item = |title: &str, status: Option<&str>, cancelled: bool| crate::mydata::AgendaItem { kind: "activity", title: title.into(), day: "2026-03-02".into(), start: Some("2026-03-02T09:00:00Z".into()), end: Some("2026-03-02T10:00:00Z".into()), module: None, detail: None, mine: true, mandatory: false, exam: false, repo_path: None, until: None, status: status.map(str::to_string), event_id: None, project_key: None, account: "student", room: None, cancelled, changed: None, feed: true };
+        let agenda = [item("Kept", Some("registered"), false), item("Cancelled", Some("registered"), true), item("Not mine", Some("not_registered"), false)];
+        let busy = busy_from(&[], &agenda);
+        assert_eq!(busy.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["Kept"]);
     }
 }

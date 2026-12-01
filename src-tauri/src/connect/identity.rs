@@ -4,7 +4,6 @@
 
 use crate::error::{AppError, Result};
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 #[derive(Clone)]
@@ -40,7 +39,7 @@ pub fn is_fingerprint(s: &str) -> bool {
 /// Loads the identity in `dir`, or makes one.
 pub fn load_or_create(dir: &Path) -> Result<Identity> {
     std::fs::create_dir_all(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    crate::platform::restrict_dir(dir)?;
     let (cert_path, key_path) = (dir.join("device.crt.der"), dir.join("device.key.der"));
     if let (Ok(cert_der), Ok(key_der)) = (std::fs::read(&cert_path), std::fs::read(&key_path)) {
         if !cert_der.is_empty() && !key_der.is_empty() {
@@ -57,7 +56,7 @@ pub fn load_or_create(dir: &Path) -> Result<Identity> {
     for (path, bytes) in [(&key_path, &key_der), (&cert_path, &cert_der)] {
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, bytes)?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        crate::platform::restrict_file(&tmp)?;
         std::fs::rename(&tmp, path)?;
     }
     Ok(Identity { fp: fingerprint(&cert_der), cert_der, key_der })
@@ -74,8 +73,9 @@ mod tests {
         let b = load_or_create(dir.path()).unwrap();
         assert_eq!(a.fp, b.fp);
         assert!(is_fingerprint(&a.fp));
-        let mode = std::fs::metadata(dir.path().join("device.key.der")).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        if cfg!(unix) {
+            assert_eq!(crate::platform::mode_of(&std::fs::metadata(dir.path().join("device.key.der")).unwrap()), Some(0o600));
+        }
         let other = load_or_create(&dir.path().join("other")).unwrap();
         assert_ne!(a.fp, other.fp);
     }

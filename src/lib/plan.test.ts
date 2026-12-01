@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanEvent } from "./api";
-import { DEFAULT_PREFS, type PlanProject, type Span, addDays, busySpans, calItems, durInput, fmtDur, freeSlots, fromLocalIso, layoutDay, nextUp, parseDur, projectLoad, startOfWeek, toRegister, toLocalIso, workload } from "./plan";
+import { DEFAULT_PREFS, type PlanProject, type Span, addDays, busySpans, calItems, durInput, hubProjectOf, fmtDur, freeSlots, fromLocalIso, layoutDay, nextUp, parseDur, projectLoad, startOfWeek, toRegister, toLocalIso, workload } from "./plan";
 
 // Monday 16 November 2026, local time.
 const at = (day: number, h: number, m = 0) => new Date(2026, 10, day, h, m).getTime();
@@ -56,16 +56,19 @@ describe("load and next step", () => {
   });
 });
 
+/** Agenda items MY Epitech lists, untouched by the subscription feed. */
+const FEED = { room: null, cancelled: false, changed: null, feed: false } as const;
+
 describe("calendar", () => {
   it("merges MY Epitech items read-only: hand-ins as markers, holidays as whole days", () => {
     const items = calItems(
       { tasks: [], events: [event(1, at(16, 14), at(16, 15))], projects: [], log: [] },
       [
-        { kind: "deadline", title: "MyRPG", day: "2026-11-20", start: new Date(at(20, 19, 42)).toISOString(), end: null, module: "G-MUL-200", detail: null, mine: true, mandatory: true, exam: false, repoPath: "/p/rpg", until: null, status: null, eventId: null, projectKey: null, account: "student" },
-        { kind: "event", title: "Kick-off", day: "2026-11-16", start: new Date(at(16, 10)).toISOString(), end: new Date(at(16, 12)).toISOString(), module: "G-MUL-200", detail: null, mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: "registered", eventId: 1, projectKey: null, account: "student" },
-        { kind: "event", title: "Other promo", day: "2026-11-16", start: new Date(at(16, 10)).toISOString(), end: new Date(at(16, 12)).toISOString(), module: "X", detail: null, mine: false, mandatory: false, exam: false, repoPath: null, until: null, status: null, eventId: null, projectKey: null, account: "student" },
-        { kind: "activity", title: "Defense", day: "2026-11-18", start: new Date(at(18, 9)).toISOString(), end: new Date(at(18, 12)).toISOString(), module: "G-MUL-200", detail: "not registered", mine: true, mandatory: true, exam: false, repoPath: null, until: null, status: "not_registered", eventId: 2, projectKey: null, account: "student" },
-        { kind: "holiday", title: "Break", day: "2026-11-21", start: null, end: null, module: null, detail: null, mine: true, mandatory: false, exam: false, repoPath: null, until: "2026-11-22", status: null, eventId: null, projectKey: null, account: "student" },
+        { kind: "deadline", title: "MyRPG", day: "2026-11-20", start: new Date(at(20, 19, 42)).toISOString(), end: null, module: "G-MUL-200", detail: null, mine: true, mandatory: true, exam: false, repoPath: "/p/rpg", until: null, status: null, eventId: null, projectKey: null, account: "student", ...FEED },
+        { kind: "event", title: "Kick-off", day: "2026-11-16", start: new Date(at(16, 10)).toISOString(), end: new Date(at(16, 12)).toISOString(), module: "G-MUL-200", detail: null, mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: "registered", eventId: 1, projectKey: null, account: "student", ...FEED },
+        { kind: "event", title: "Other promo", day: "2026-11-16", start: new Date(at(16, 10)).toISOString(), end: new Date(at(16, 12)).toISOString(), module: "X", detail: null, mine: false, mandatory: false, exam: false, repoPath: null, until: null, status: null, eventId: null, projectKey: null, account: "student", ...FEED },
+        { kind: "activity", title: "Defense", day: "2026-11-18", start: new Date(at(18, 9)).toISOString(), end: new Date(at(18, 12)).toISOString(), module: "G-MUL-200", detail: "not registered", mine: true, mandatory: true, exam: false, repoPath: null, until: null, status: "not_registered", eventId: 2, projectKey: null, account: "student", ...FEED },
+        { kind: "holiday", title: "Break", day: "2026-11-21", start: null, end: null, module: null, detail: null, mine: true, mandatory: false, exam: false, repoPath: null, until: "2026-11-22", status: null, eventId: null, projectKey: null, account: "student", ...FEED },
       ],
       [project()],
     );
@@ -78,6 +81,29 @@ describe("calendar", () => {
     expect(busySpans(items)).toEqual([{ start: at(16, 10), end: at(16, 12) }, { start: at(16, 14), end: at(16, 15) }]);
     const week = workload(items, prefs, at(16, 0), 5);
     expect([week[0].school, week[0].work, week[4].handIns]).toEqual([120, 60, ["MyRPG"]]);
+  });
+  it("keeps a session cancelled in the agenda feed in sight, but never as busy time", () => {
+    const items = calItems(
+      { tasks: [], events: [], projects: [], log: [] },
+      [
+        { kind: "activity", title: "Review", day: "2026-11-17", start: new Date(at(17, 9)).toISOString(), end: new Date(at(17, 10)).toISOString(), module: null, detail: null, mine: true, mandatory: true, exam: false, repoPath: null, until: null, status: "registered", eventId: 3, projectKey: null, account: "student", room: "Salle 204", cancelled: true, changed: "cancelled", feed: true },
+        { kind: "activity", title: "Workshop", day: "2026-11-17", start: new Date(at(17, 14)).toISOString(), end: new Date(at(17, 15)).toISOString(), module: null, detail: null, mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: null, eventId: null, projectKey: null, account: "student", room: "Lab", cancelled: false, changed: "new", feed: true },
+      ],
+      [],
+    );
+    expect(items.map((i) => [i.title, i.cancelled])).toEqual([["Review", true], ["Workshop", false]]);
+    expect(busySpans(items)).toEqual([{ start: at(17, 14), end: at(17, 15) }]);
+    expect(workload(items, prefs, at(17, 0), 1)[0].school).toBe(60);
+  });
+  it("draws an open HUB milestone on its day, never as busy time, and opens its project", () => {
+    const items = calItems(
+      { tasks: [], events: [], projects: [], log: [] },
+      [{ kind: "milestone", title: "Covoit · Prototype", day: "2026-11-19", start: null, end: null, module: null, detail: "Lou", mine: true, mandatory: false, exam: false, repoPath: null, until: null, status: null, eventId: null, projectKey: "hub:7", account: "student", ...FEED }],
+      [],
+    );
+    expect([items[0].kind, items[0].allDay, items[0].start, items[0].detail, hubProjectOf(items[0])]).toEqual(["milestone", true, at(19, 0), "Responsable : Lou", 7]);
+    expect(busySpans(items)).toEqual([]);
+    expect(workload(items, prefs, at(19, 0), 1)[0].handIns).toEqual([]);
   });
   it("places overlapping entries side by side", () => {
     const placed = layoutDay([{ start: 0, end: 60 }, { start: 30, end: 90 }, { start: 100, end: 120 }, { start: 40, end: 50 }]);

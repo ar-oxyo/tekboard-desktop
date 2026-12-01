@@ -1,197 +1,263 @@
 {
- "schemaVersion": 2,
- "generatedAt": "2026-11-25T19:00:56.888443+00:00",
- "title": "Design System: TekBoard",
- "extensions": {
-  "colorMeta": {
-   "riso-blue": {
-    "role": "primary",
-    "displayName": "Riso Blue",
-    "canonical": "#006bab",
-    "tonalRamp": [
-     "rgb(0 107 171 / 0.12)",
-     "#006bab",
-     "#00578b"
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-30T12:00:00+00:00",
+  "title": "Design System: TekBoard",
+  "extensions": {
+    "colorMeta": {
+      "riso-blue": {
+        "role": "primary",
+        "displayName": "Riso Blue",
+        "canonical": "#006bab",
+        "tonalRamp": [
+          "rgb(0 107 171 / 0.12)",
+          "#006bab",
+          "#00578b"
+        ]
+      },
+      "fluo-orange": {
+        "role": "secondary",
+        "displayName": "Fluorescent Orange",
+        "canonical": "#ff6c2f",
+        "tonalRamp": [
+          "color-mix(in srgb, #ff6c2f 26%, transparent)",
+          "#ff6c2f",
+          "#a8450b"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Warm Paper",
+        "canonical": "#f3efe6",
+        "tonalRamp": [
+          "#fdfcf8",
+          "#f9f7f1",
+          "#f3efe6",
+          "#ebe6da",
+          "#e6e0d3",
+          "#ddd6c7",
+          "#c4bba8"
+        ]
+      },
+      "black-stock": {
+        "role": "neutral",
+        "displayName": "Black Stock",
+        "canonical": "#181715",
+        "tonalRamp": [
+          "#121110",
+          "#181715",
+          "#201f1c",
+          "#272623",
+          "#2b2a26",
+          "#2e2c28",
+          "#423f39"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1d1b19",
+        "tonalRamp": [
+          "#1d1b19",
+          "#58534b",
+          "#6b655a"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The single most important name or figure on a screen."
+      },
+      "headline": {
+        "displayName": "Page title",
+        "purpose": "Page bar titles."
+      },
+      "title": {
+        "displayName": "Section title",
+        "purpose": "Section headings over a hairline."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "All UI text, 13px, tabular figures."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Metadata, column headers, group names; sentence case."
+      },
+      "mono": {
+        "displayName": "Data",
+        "purpose": "Times, dates, module codes, paths, hashes."
+      }
+    },
+    "shadows": [
+      {
+        "name": "pop",
+        "value": "0 1px 2px rgb(29 27 25 / 0.08), 0 14px 36px -12px rgb(29 27 25 / 0.28)",
+        "purpose": "Menus, dialogs, palette, toasts, tooltips only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "All transitions."
+      },
+      {
+        "name": "dur-fast",
+        "value": "120ms",
+        "purpose": "Hover and state changes."
+      },
+      {
+        "name": "dur-base",
+        "value": "180ms",
+        "purpose": "Entrances and layout changes."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "today-two-columns",
+        "value": "56rem (container)"
+      },
+      {
+        "name": "projects-activity-column",
+        "value": "48rem (container)"
+      }
     ]
-   },
-   "fluo-orange": {
-    "role": "secondary",
-    "displayName": "Fluorescent Orange",
-    "canonical": "#ff6c2f",
-    "tonalRamp": [
-     "color-mix(in srgb, #ff6c2f 26%, transparent)",
-     "#ff6c2f",
-     "#a8450b"
-    ]
-   },
-   "paper": {
-    "role": "neutral",
-    "displayName": "Warm Paper",
-    "canonical": "#f3efe6",
-    "tonalRamp": [
-     "#fdfcf8",
-     "#f9f7f1",
-     "#f3efe6",
-     "#ebe6da",
-     "#e6e0d3",
-     "#ddd6c7",
-     "#c4bba8"
-    ]
-   },
-   "black-stock": {
-    "role": "neutral",
-    "displayName": "Black Stock",
-    "canonical": "#181715",
-    "tonalRamp": [
-     "#121110",
-     "#181715",
-     "#201f1c",
-     "#272623",
-     "#2b2a26",
-     "#2e2c28",
-     "#423f39"
-    ]
-   },
-   "ink": {
-    "role": "neutral",
-    "displayName": "Ink",
-    "canonical": "#1d1b19",
-    "tonalRamp": [
-     "#1d1b19",
-     "#58534b",
-     "#6b655a"
-    ]
-   }
   },
-  "typographyMeta": {
-   "display": {
-    "displayName": "Display",
-    "purpose": "The single most important name or figure on a screen."
-   },
-   "headline": {
-    "displayName": "Page title",
-    "purpose": "Page bar titles."
-   },
-   "title": {
-    "displayName": "Section title",
-    "purpose": "Section headings over a hairline."
-   },
-   "body": {
-    "displayName": "Body",
-    "purpose": "All UI text, 13px, tabular figures."
-   },
-   "label": {
-    "displayName": "Label",
-    "purpose": "Metadata, column headers, group names; sentence case."
-   },
-   "mono": {
-    "displayName": "Data",
-    "purpose": "Times, dates, module codes, paths, hashes."
-   }
-  },
-  "shadows": [
-   {
-    "name": "pop",
-    "value": "0 1px 2px rgb(29 27 25 / 0.08), 0 14px 36px -12px rgb(29 27 25 / 0.28)",
-    "purpose": "Menus, dialogs, palette, toasts, tooltips only."
-   }
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action of a screen: a block of ink printed as a stamp, with a solid blue shadow offset 2px. On hover the shadow grows, on press the button sinks onto it; kept in lite mode (static).",
+      "html": "<button class=\"ds-btn\">Y travailler maintenant</button>",
+      "css": ".ds-btn{background:#1d1b19;color:#f3efe6;height:32px;padding:0 12px;border:0;border-radius:6px;font:500 13px/1 'Inter Variable',system-ui,sans-serif;box-shadow:2px 2px 0 0 #006bab}.ds-btn:hover{box-shadow:3px 3px 0 0 #006bab;transform:translate(-1px,-1px)}.ds-btn:active{box-shadow:0 0 0 0 #006bab;transform:translate(2px,2px)}"
+    },
+    {
+      "name": "Ink Row",
+      "kind": "custom",
+      "refersTo": "nav-item-active",
+      "description": "A clickable list row; hovering lays down blue ink, an urgent date block overprints.",
+      "html": "<div class=\"ds-row\"><span class=\"ds-date\">ven. 27 23:42</span><span>secured</span><span class=\"ds-due\">dans 2 jours</span></div>",
+      "css": ".ds-row{display:grid;grid-template-columns:112px 1fr auto;gap:12px;align-items:center;height:44px;padding:0 4px;border-bottom:1px solid #ddd6c7;font:13px 'Inter Variable',sans-serif;color:#1d1b19;background:#f3efe6;border-radius:6px}.ds-row:hover{background:rgb(0 107 171/.12)}.ds-date{font:12px 'JetBrains Mono Variable',monospace;background:color-mix(in srgb,#ff6c2f 26%,transparent);mix-blend-mode:multiply;padding:2px 6px;border-radius:4px}.ds-due{color:#a8450b;font-size:12px}"
+    },
+    {
+      "name": "Tooltip",
+      "kind": "custom",
+      "refersTo": "tooltip",
+      "description": "Printed in reverse: paper text on a block of ink.",
+      "html": "<span class=\"ds-tip\">Ouvrir le Doctor</span>",
+      "css": ".ds-tip{background:#1d1b19;color:#f3efe6;border-radius:5px;padding:4px 8px;font:12px/16px 'Inter Variable',sans-serif}"
+    },
+    {
+      "name": "Generated Cover",
+      "kind": "custom",
+      "refersTo": "hub-cover",
+      "description": "A HUB project's cover: two Riso inks in two passes, one through a halftone screen, slightly off register, shapes drawn from the project as a seed.",
+      "html": "<span class=\"ds-cover\"><i></i><b></b></span>",
+      "css": ".ds-cover{position:relative;display:block;width:160px;height:100px;border:1px solid #ddd6c7;border-radius:4px;background:#f9f7f1;overflow:hidden}.ds-cover i{position:absolute;left:70px;top:14px;width:70px;height:70px;border-radius:50%;background:radial-gradient(#ff48b0 35%,transparent 38%) 0 0/5px 5px;transform:translate(2px,1px)}.ds-cover b{position:absolute;left:24px;top:30px;width:40px;height:40px;border-radius:50%;background:#5ec8e5;mix-blend-mode:multiply}"
+    },
+    {
+      "name": "Maturity Mark",
+      "kind": "custom",
+      "refersTo": "hub-mark",
+      "description": "The atelier's signature: an idea is a circle that fills with ink as it matures (dot, half, full); a small teal square once it became a project. Other kinds keep their own shape (diamond, dashed ring, folded sheet, hexagon).",
+      "html": "<span class=\"ds-marks\"><i class=\"m1\"></i><i class=\"m2\"></i><i class=\"m3\"></i><b></b></span>",
+      "css": ".ds-marks{display:inline-flex;gap:10px;align-items:center;padding:8px;background:#f3efe6}.ds-marks i{width:14px;height:14px;border:1.5px solid #1d1b19;border-radius:50%}.ds-marks .m1{background:radial-gradient(#1d1b19 22%,transparent 26%)}.ds-marks .m2{background:linear-gradient(90deg,#1d1b19 50%,transparent 50%)}.ds-marks .m3{background:#1d1b19}.ds-marks b{width:10px;height:10px;background:#0f8b8d}"
+    },
+    {
+      "name": "Stage Track",
+      "kind": "custom",
+      "refersTo": "hub-stage-track",
+      "description": "A HUB project's maturity on a portfolio card: eight working steps, those up to the current one in blue, the rest in pale ink, next to the stage's name. A position, never a percentage. In the project space the same eight steps are buttons, choosable in any order.",
+      "html": "<span class=\"ds-track\"><i class=\"on\"></i><i class=\"on\"></i><i class=\"on\"></i><i></i><i></i><i></i><i></i><i></i></span>",
+      "css": ".ds-track{display:inline-flex;gap:2px;align-items:center;padding:8px;background:#f3efe6}.ds-track i{width:12px;height:4px;border-radius:2px;background:rgb(29 27 25/.1)}.ds-track .on{background:#006bab}"
+    },
+    {
+      "name": "Celebration Stamp",
+      "kind": "custom",
+      "refersTo": "hub-stamp",
+      "description": "Reaching a milestone or a later stage prints a small stamp in ink only (never blue or orange), slightly rotated, a second pass off register; rises and fades in 1.9 s; never shown when animations are off.",
+      "html": "<span class=\"ds-stamp\">Prototype</span>",
+      "css": ".ds-stamp{display:inline-block;transform:rotate(-4deg);border:2px solid #1d1b19;border-radius:4px;padding:2px 8px;font:600 12px/1.4 'Archivo',sans-serif;letter-spacing:.02em;color:#1d1b19;text-shadow:1.5px 1px 0 rgb(29 27 25/.35);background:#f3efe6}"
+    },
+    {
+      "name": "Pixel Campus",
+      "kind": "custom",
+      "refersTo": "space-campus",
+      "description": "TekSpace's campus is drawn on a canvas in pixel art (crisp, no smoothing). Walls and floor follow light or dark mode, the accent follows the theme, furniture keeps its own pixel colours; each room is recognised by its furniture and a small name plate. The only place besides charts where literal colours are allowed.",
+      "html": "<span class=\"ds-campus\"><i></i><b></b></span>",
+      "css": ".ds-campus{position:relative;display:block;width:160px;height:96px;background:#ebe6da;image-rendering:pixelated;border:1px solid #ddd6c7;border-radius:4px}.ds-campus i{position:absolute;left:16px;top:16px;width:48px;height:32px;background:#c9b48e;box-shadow:0 4px 0 #8a6f47}.ds-campus b{position:absolute;left:96px;top:40px;width:12px;height:20px;background:#006bab;box-shadow:0 -6px 0 #f1c27d}"
+    },
+    {
+      "name": "Skeleton",
+      "kind": "custom",
+      "refersTo": "skeleton",
+      "description": "What a screen looks like before its data: still blocks in the final layout (covers grid or rows), no shimmer, so content lands where the placeholder was. Replaces a bare spinner on whole-page loads.",
+      "html": "<div class=\"ds-sk\"><i></i><b></b><b></b></div>",
+      "css": ".ds-sk{width:220px}.ds-sk i{display:block;aspect-ratio:16/10;border:1px solid #d6cdbb;border-radius:4px;background:#ece6d8}.ds-sk b{display:block;height:12px;margin-top:8px;border-radius:4px;background:rgba(29,27,25,.05)}"
+    },
+    {
+      "name": "Checkbox",
+      "kind": "input",
+      "refersTo": "checkbox",
+      "description": "Native checkbox drawn with the tokens (1rem square, line-strong border, accent fill and a border-drawn tick), so it sits with the other controls in light, dark and every ambiance.",
+      "html": "<input type=\"checkbox\" checked>",
+      "css": "input[type=checkbox]{appearance:none;width:16px;height:16px;border:1px solid #c4bba8;border-radius:4px;background:#fff}input[type=checkbox]:checked{background:#006bab;border-color:#006bab}"
+    }
   ],
-  "motion": [
-   {
-    "name": "ease",
-    "value": "cubic-bezier(0.22, 1, 0.36, 1)",
-    "purpose": "All transitions."
-   },
-   {
-    "name": "dur-fast",
-    "value": "120ms",
-    "purpose": "Hover and state changes."
-   },
-   {
-    "name": "dur-base",
-    "value": "180ms",
-    "purpose": "Entrances and layout changes."
-   }
-  ],
-  "breakpoints": [
-   {
-    "name": "today-two-columns",
-    "value": "56rem (container)"
-   },
-   {
-    "name": "projects-activity-column",
-    "value": "48rem (container)"
-   }
-  ]
- },
- "components": [
-  {
-   "name": "Primary Button",
-   "kind": "button",
-   "refersTo": "button-primary",
-   "description": "The one main action of a screen: a block of ink.",
-   "html": "<button class=\"ds-btn\">Y travailler maintenant</button>",
-   "css": ".ds-btn{background:#1d1b19;color:#f3efe6;height:32px;padding:0 12px;border:0;border-radius:6px;font:500 13px/1 'Inter Variable',system-ui,sans-serif}.ds-btn:hover{filter:brightness(1.1)}"
-  },
-  {
-   "name": "Ink Row",
-   "kind": "custom",
-   "refersTo": "nav-item-active",
-   "description": "A clickable list row; hovering lays down blue ink, an urgent date block overprints.",
-   "html": "<div class=\"ds-row\"><span class=\"ds-date\">ven. 27 23:42</span><span>secured</span><span class=\"ds-due\">dans 2 jours</span></div>",
-   "css": ".ds-row{display:grid;grid-template-columns:112px 1fr auto;gap:12px;align-items:center;height:44px;padding:0 4px;border-bottom:1px solid #ddd6c7;font:13px 'Inter Variable',sans-serif;color:#1d1b19;background:#f3efe6;border-radius:6px}.ds-row:hover{background:rgb(0 107 171/.12)}.ds-date{font:12px 'JetBrains Mono Variable',monospace;background:color-mix(in srgb,#ff6c2f 26%,transparent);mix-blend-mode:multiply;padding:2px 6px;border-radius:4px}.ds-due{color:#a8450b;font-size:12px}"
-  },
-  {
-   "name": "Tooltip",
-   "kind": "custom",
-   "refersTo": "tooltip",
-   "description": "Printed in reverse: paper text on a block of ink.",
-   "html": "<span class=\"ds-tip\">Ouvrir le Doctor</span>",
-   "css": ".ds-tip{background:#1d1b19;color:#f3efe6;border-radius:5px;padding:4px 8px;font:12px/16px 'Inter Variable',sans-serif}"
+  "narrative": {
+    "northStar": "The student print shop's working sheet",
+    "overview": "Two Riso inks on warm stock: blue for what you can act on, fluorescent orange for what is pressing, black ink for everything else. Quiet, dense, hairline-structured; light (paper) and dark (black stock).",
+    "keyCharacteristics": [
+      "Two inks with fixed meanings",
+      "Hairlines and spacing instead of cards",
+      "Narrow Archivo titles, Inter UI, mono for data",
+      "Layouts follow the content width"
+    ],
+    "rules": [
+      {
+        "name": "The Two Inks Rule",
+        "body": "Blue = act/selected, orange = pressing. No third accent, no decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The Overprint Rule",
+        "body": "Urgent marks under a hovered row overprint with the blue film.",
+        "section": "colors"
+      },
+      {
+        "name": "The Narrow Voice Rule",
+        "body": "Archivo only for page titles and the single key figure.",
+        "section": "typography"
+      },
+      {
+        "name": "The No Ghost Card Rule",
+        "body": "Hairline or shadow, never both; shadows only on floating layers.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Atelier Rule",
+        "body": "HUB adds paper tooth and Riso cover inks (teal, aqua, sun, pink, green, red) only for generated covers and group envelopes; blue and orange keep their meaning, never decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The Pixel Campus Rule",
+        "body": "TekSpace is pixel art on a canvas: its furniture keeps literal pixel colours, while walls, floor and the accent follow the mode and the theme. Light mode drops textures, books, lighting, breathing and music notes, never rooms, furniture or plates; animations off means no frame at all.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Use semantic tokens and ink/N",
+      "Give every disabled control its reason",
+      "Keep one ink-black primary action per screen",
+      "Check light and dark"
+    ],
+    "donts": [
+      "Hex, white/N or text-[px] in components",
+      "Cards inside cards",
+      "Gradient text, glows, glass, eyebrows, uppercase labels",
+      "Hard-coded English"
+    ]
   }
- ],
- "narrative": {
-  "northStar": "The student print shop's working sheet",
-  "overview": "Two Riso inks on warm stock: blue for what you can act on, fluorescent orange for what is pressing, black ink for everything else. Quiet, dense, hairline-structured; light (paper) and dark (black stock).",
-  "keyCharacteristics": [
-   "Two inks with fixed meanings",
-   "Hairlines and spacing instead of cards",
-   "Narrow Archivo titles, Inter UI, mono for data",
-   "Layouts follow the content width"
-  ],
-  "rules": [
-   {
-    "name": "The Two Inks Rule",
-    "body": "Blue = act/selected, orange = pressing. No third accent, no decoration.",
-    "section": "colors"
-   },
-   {
-    "name": "The Overprint Rule",
-    "body": "Urgent marks under a hovered row overprint with the blue film.",
-    "section": "colors"
-   },
-   {
-    "name": "The Narrow Voice Rule",
-    "body": "Archivo only for page titles and the single key figure.",
-    "section": "typography"
-   },
-   {
-    "name": "The No Ghost Card Rule",
-    "body": "Hairline or shadow, never both; shadows only on floating layers.",
-    "section": "elevation"
-   }
-  ],
-  "dos": [
-   "Use semantic tokens and ink/N",
-   "Give every disabled control its reason",
-   "Keep one ink-black primary action per screen",
-   "Check light and dark"
-  ],
-  "donts": [
-   "Hex, white/N or text-[px] in components",
-   "Cards inside cards",
-   "Gradient text, glows, glass, eyebrows, uppercase labels",
-   "Hard-coded English"
-  ]
- }
 }

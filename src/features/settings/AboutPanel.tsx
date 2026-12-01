@@ -1,3 +1,4 @@
+import { useIsDev } from "../../lib/channel";
 // Settings → About: what this copy is, its updates, and the way into the developer mode
 // (seven taps on the version, like Android; see lib/devmode.ts).
 import { useQuery } from "@tanstack/react-query";
@@ -12,9 +13,10 @@ import { plural, t } from "../../lib/i18n";
 import { useUi } from "../../lib/store";
 import { UpdatesCard } from "./UpdatesCard";
 
-const KIND: Record<string, string> = { appimage: "AppImage", deb: t("Paquet .deb"), manual: t("Compilé à la main") };
+const KIND: Record<string, string> = { appimage: "AppImage", deb: t("Paquet .deb"), nsis: t("Installateur Windows"), manual: t("Compilé à la main") };
 
 export function AboutPanel({ settings }: { settings: Settings }) {
+  const devChannel = useIsDev();
   const info = useQuery({ queryKey: ["update-info"], queryFn: api.updateInfo, staleTime: Infinity });
   const [dev, setDev] = useDevMode();
   const toast = useUi((s) => s.toast);
@@ -45,7 +47,7 @@ export function AboutPanel({ settings }: { settings: Settings }) {
       <section className="flex items-center gap-5">
         <Logo className="size-16 shrink-0" />
         <div className="min-w-0">
-          <p className="display text-2xl font-medium">TekBoard</p>
+          <p className="display text-2xl font-medium">{devChannel ? "TekBoard Dev" : "TekBoard"}</p>
           <button
             key={pulse}
             type="button"

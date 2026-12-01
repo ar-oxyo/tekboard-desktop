@@ -1,3 +1,4 @@
+import { useCloudUnread } from "../features/connect/social";
 import { useMyFreshness } from "../features/myepitech/freshness";
 import { Inbox, PanelLeftClose, PanelLeftOpen, RefreshCw, Search } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
@@ -11,12 +12,19 @@ import { useDevMode, useEnv, useNow, usePref, useRepos } from "../lib/hooks";
 import { displayName } from "../lib/repos";
 import { useUi, type Page } from "../lib/store";
 import { PAGE_ICON } from "./pageIcons";
-import { entryOf, pageLabel, SECTIONS, sectionOf, visiblePages } from "./sections";
+import { preloadPages } from "./lazyPages";
+import { entryOf, pageLabel, sectionKey, SECTIONS, sectionOf, visiblePages } from "./sections";
 import { t } from "../lib/i18n";
+import { useFeature, useIsDev } from "../lib/channel";
+
+/** Dots along the progress arc of the Dev logo (as scripts/theme-icons.mjs draws its icon). */
+const RING_DOTS = [...Array(14).fill("0 50"), "0 242.48"].join(" ");
 
 export function Logo({ className }: { className?: string }) {
   // Same drawing as public/tekboard.svg: a T inside a progress ring. The ink is the design's
   // accent (or the personal one), like the window and tray icons (src-tauri/icons/themes).
+  // TekBoard Dev draws the ring as dots and the rim dotted, like its app icon.
+  const dev = useIsDev();
   return (
     <svg viewBox="0 0 512 512" className={className} aria-hidden>
       <defs>
@@ -30,19 +38,20 @@ export function Logo({ className }: { className?: string }) {
         </linearGradient>
       </defs>
       <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#tb-logo-bg)" />
-      <rect x="21" y="21" width="470" height="470" rx="107" fill="none" stroke="#fff" strokeOpacity=".09" strokeWidth="10" />
+      <rect x="21" y="21" width="470" height="470" rx="107" fill="none" stroke="#fff" strokeOpacity={dev ? ".34" : ".09"} strokeWidth="10" strokeLinecap="round" strokeDasharray={dev ? "0 23.2" : undefined} />
       <circle cx="256" cy="256" r="150" fill="none" style={{ stroke: "var(--color-accent)" }} strokeOpacity=".16" strokeWidth="34" />
-      <circle cx="256" cy="256" r="150" fill="none" stroke="url(#tb-logo-ink)" strokeWidth="34" strokeLinecap="round" strokeDasharray="700 243" transform="rotate(-90 256 256)" />
+      <circle cx="256" cy="256" r="150" fill="none" stroke="url(#tb-logo-ink)" strokeWidth="34" strokeLinecap="round" strokeDasharray={dev ? RING_DOTS : "700 243"} transform="rotate(-90 256 256)" />
       <path d="M194 202H318M256 202V318" fill="none" stroke="url(#tb-logo-ink)" strokeWidth="50" strokeLinecap="round" />
     </svg>
   );
 }
 
 
-/** Ctrl+N of the section a screen opens with, when it is the section's entry. */
+/** Ctrl+N (Ctrl+, for Settings) of the section a screen belongs to. */
 function shortcutOf(page: Page): string | undefined {
-  const i = SECTIONS.findIndex((s) => s.pages[0].page === page);
-  return i >= 0 && i < 9 ? `Ctrl+${i + 1}` : undefined;
+  const s = SECTIONS.find((x) => x.pages.some((p) => p.page === page));
+  const key = s ? sectionKey(s) : null;
+  return key ? `Ctrl+${key}` : undefined;
 }
 
 export function Sidebar() {
@@ -56,6 +65,8 @@ export function Sidebar() {
   const repos = useRepos();
   const pinned = (repos.data ?? []).filter((r) => r.meta.favorite && r.meta.visibility === null).slice(0, 5);
   const current = sectionOf(page);
+  const hasPhone = useFeature("cloud");
+  const connectUnread = useCloudUnread();
   useEffect(() => {
     const on = () => setRail(!rail);
     window.addEventListener("tekboard:toggle-rail", on);
@@ -63,11 +74,12 @@ export function Sidebar() {
   }, [rail, setRail]);
 
   /** A screen of a tabbed section (Projects, Settings) lights its section's entry. */
-  const isOn = (p: Page) => (sectionOf(p).tabs ? current.id === sectionOf(p).id : page === p);
-  const go = (p: Page) => setPage(sectionOf(p).tabs ? entryOf(sectionOf(p)) : p);
+  const isOn = (p: Page) => (sectionOf(p).tabs || p === "settings" ? current.id === sectionOf(p).id : page === p);
+  const target = (p: Page) => (sectionOf(p).tabs ? entryOf(sectionOf(p)) : p);
+  const go = (p: Page) => setPage(target(p));
 
   const item = (p: Page, extra?: ReactNode) => (
-    <NavItem key={p} rail={rail} on={isOn(p)} icon={PAGE_ICON[p]} label={sectionOf(p).tabs ? sectionOf(p).label : pageLabel(p)} hint={shortcutOf(p)} onClick={() => go(p)}>
+    <NavItem key={p} rail={rail} on={isOn(p)} icon={PAGE_ICON[p]} label={sectionOf(p).tabs ? sectionOf(p).label : pageLabel(p)} hint={shortcutOf(p)} onClick={() => go(p)} onPreload={() => preloadPages([target(p)])}>
       {extra}
     </NavItem>
   );
@@ -78,7 +90,10 @@ export function Sidebar() {
         {!rail && (
           <>
             <Logo className="logo-glow size-[22px] shrink-0" />
-            <span className="display flex-1 truncate text-md font-bold tracking-[-0.01em]">TekBoard</span>
+            <span className="display flex min-w-0 flex-1 items-center gap-1.5 truncate text-md font-bold tracking-[-0.01em]">
+              TekBoard
+              <DevMark />
+            </span>
           </>
         )}
         <button
@@ -112,6 +127,7 @@ export function Sidebar() {
         <div className="flex flex-col gap-px">
           {item("overview")}
           {item("projects")}
+          {item("ideas")}
           {item("agenda")}
           <NavItem rail={rail} on={inboxOpen} icon={<Inbox className="size-4" />} label={t("Inbox")} hint={t("Captures à ranger · Ctrl+I pour noter")} onClick={() => useUi.getState().openInbox()}>
             {(inbox.data ?? 0) > 0 && <Count rail={rail} n={inbox.data ?? 0} />}
@@ -123,7 +139,8 @@ export function Sidebar() {
           {item("logtime")}
           {item("analytics")}
           {item("playground")}
-          {item("connect")}
+          {item("connect", connectUnread > 0 && <Count rail={rail} n={connectUnread} />)}
+          {hasPhone && item("phone")}
         </div>
 
         {pinned.length > 0 && <Pinned rail={rail} repos={pinned} />}
@@ -140,12 +157,14 @@ export function Sidebar() {
   );
 }
 
-function NavItem({ rail, on, icon, label, hint, onClick, children }: { rail: boolean; on: boolean; icon: ReactNode; label: string; hint?: string; onClick: () => void; children?: ReactNode }) {
+function NavItem({ rail, on, icon, label, hint, onClick, onPreload, children }: { rail: boolean; on: boolean; icon: ReactNode; label: string; hint?: string; onClick: () => void; onPreload?: () => void; children?: ReactNode }) {
   return (
     <button
       type="button"
       aria-current={on ? "page" : undefined}
       onClick={onClick}
+      onPointerEnter={onPreload}
+      onFocus={onPreload}
       title={rail ? (hint ? `${label} · ${hint}` : label) : hint}
       className={cn("nav-item relative flex h-7 shrink-0 items-center gap-2.5 text-sm", rail ? "justify-center" : "px-2.5", on ? "font-medium text-fg" : "text-muted hover:bg-ink/5 hover:text-fg")}
     >
@@ -199,6 +218,17 @@ function Pinned({ repos, rail }: { repos: RepoInfo[]; rail: boolean }) {
   );
 }
 
+/** A small dotted stamp next to the name in TekBoard Dev, nothing in the release. */
+function DevMark() {
+  const dev = useIsDev();
+  if (!dev) return null;
+  return (
+    <span title={t("TekBoard Dev : version de développement, données séparées de TekBoard")} className="rounded-sm border border-dashed border-line-strong px-1 font-sans text-2xs font-semibold tracking-wide text-muted">
+      DEV
+    </span>
+  );
+}
+
 /** Tools and GitHub in one line: quiet when all is well, the first problem otherwise. */
 function Health({ rail }: { rail: boolean }) {
   const env = useEnv();
@@ -239,6 +269,8 @@ export function SectionTabs() {
           role="tab"
           aria-selected={p.page === page}
           onClick={() => setPage(p.page)}
+          onPointerEnter={() => preloadPages([p.page])}
+          onFocus={() => preloadPages([p.page])}
           className={cn("h-7 rounded-(--btn-radius) px-2.5 text-sm transition-colors duration-(--dur-fast)", p.page === page ? "bg-ink/7 font-medium text-fg" : "text-muted hover:bg-ink/4 hover:text-fg")}
         >
           {p.label}
@@ -256,6 +288,8 @@ function SyncLine({ rail }: { rail: boolean }) {
   const last = status.data?.lastSync ?? null;
   // The data itself may be older than the last sync (a part failed): the oldest answer decides.
   const { at, stale } = useMyFreshness();
+  // Its line is kept while the status loads, so the footer does not jump up when it arrives.
+  if (status.isPending && !my.busy) return <div aria-hidden className="mt-1 h-7" />;
   if (last === null && !my.busy) return null;
   const label = my.busy ? my.label : t("MY Epitech · {ago}", { ago: timeAgo(last!) });
   return (

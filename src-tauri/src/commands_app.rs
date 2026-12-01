@@ -26,6 +26,25 @@ fn idle(state: &AppState) -> Result<()> {
     Ok(())
 }
 
+/// Which copy of TekBoard this is (release or Dev), what it was built with and where it keeps
+/// its data: the DEV mark and the diagnostic panel read it.
+#[tauri::command]
+pub fn app_channel(app: AppHandle, state: State<'_, AppState>) -> crate::channel::Channel {
+    use crate::channel as c;
+    c::Channel {
+        channel: c::NAME,
+        features: c::features(),
+        identifier: app.config().identifier.clone(),
+        version: app.package_info().version.to_string(),
+        data_dir: state.data_dir.display().to_string(),
+        cache_dir: state.cache_dir.display().to_string(),
+        runtime_dir: c::runtime_dir().display().to_string(),
+        lan_service: c::LAN_SERVICE,
+        link_scheme: c::LINK_SCHEME,
+        updates: !c::DEV,
+    }
+}
+
 /// The window and tray icon follow the design shown (`theme` must be a known design).
 #[tauri::command]
 pub fn app_set_icon(app: tauri::AppHandle, theme: String) -> Result<()> {
@@ -176,7 +195,7 @@ pub async fn update_save_package(app: AppHandle) -> Result<String> {
 /// Opens the releases page (a fixed address) in the default browser.
 #[tauri::command(async)]
 pub fn update_open_releases() -> Result<()> {
-    workspace::spawn_detached(&["xdg-open".to_string(), updates::RELEASES_URL.to_string()], &std::env::temp_dir())
+    crate::platform::open_url(updates::RELEASES_URL, &std::env::temp_dir())
 }
 
 /// Help pages TekBoard links to (creating a key, installing a tool). Nothing else is opened.
@@ -191,7 +210,7 @@ pub fn open_help_url(url: String) -> Result<()> {
     if !allowed_help_url(&url) {
         return Err(crate::error::AppError::new("url_refused", "Ce lien ne fait pas partie des pages d'aide que TekBoard ouvre."));
     }
-    workspace::spawn_detached(&["xdg-open".to_string(), url], &std::env::temp_dir()).map_err(|e| crate::error::AppError::new("no_browser", format!("Le navigateur par défaut n'a pas pu démarrer : {e}")))
+    crate::platform::open_url(&url, &std::env::temp_dir()).map_err(|e| crate::error::AppError::new("no_browser", format!("Le navigateur par défaut n'a pas pu démarrer : {e}")))
 }
 
 #[cfg(test)]

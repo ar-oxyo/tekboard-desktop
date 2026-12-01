@@ -34,7 +34,7 @@ export function AvatarCanvas({ look, size = 32, className }: { look: Look; size?
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, size * dpr, size * dpr);
     c.setTransform((size * dpr) / 20, 0, 0, (size * dpr) / 20, 0, 0);
-    drawAvatar(c, look, 2, 3, "down", 0, false);
+    drawAvatar(c, look, 2, 3, "down");
   }, [look, size]);
   const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
   return <canvas ref={ref} width={size * dpr} height={size * dpr} className={className} style={{ width: size, height: size, imageRendering: "pixelated" }} aria-hidden />;

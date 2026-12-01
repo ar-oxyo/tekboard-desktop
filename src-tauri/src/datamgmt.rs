@@ -5,7 +5,8 @@
 //!
 //! A backup is a zip: `manifest.json`, a consistent copy of the database (`VACUUM INTO`),
 //! `templates/`, `subjects/` and `libraries/`. It never holds the MY Epitech browser session
-//! (cookies) nor the cache, and the database holds no token or password.
+//! (cookies), `secrets.json` (API keys, calendar subscription links) nor the cache, and the
+//! database holds no token, password or subscription link.
 
 use crate::db;
 use crate::error::{AppError, Result};
@@ -343,6 +344,7 @@ mod tests {
         fs::write(data.join("templates/c-minimal/Makefile"), "all:\n").unwrap();
         fs::write(data.join("subjects/ab-my_ls.pdf"), "%PDF").unwrap();
         fs::write(data.join(SESSION_DIR).join("Cookies"), "secret-cookie").unwrap();
+        crate::ai::secrets::set_in(&data.join("secrets.json"), &crate::calfeed::secret_key("student"), Some(crate::calfeed::tests::LINK)).unwrap();
         fs::write(cache.join("testrepo/x/a.o"), "obj").unwrap();
         (tmp, data, cache)
     }
@@ -357,7 +359,18 @@ mod tests {
         let sum = export(&conn, &data, &cache, &dest, "0.6.0", 7).unwrap();
         assert_eq!(sum.files, 4);
         let names: Vec<String> = { let z = zip::ZipArchive::new(fs::File::open(&dest).unwrap()).unwrap(); z.file_names().map(|n| n.unwrap_or_default().into_owned()).collect() };
-        assert!(names.iter().all(|n| !n.contains(SESSION_DIR) && !n.contains("testrepo")), "{names:?}");
+        assert!(names.iter().all(|n| !n.contains(SESSION_DIR) && !n.contains("testrepo") && !n.contains("secrets")), "{names:?}");
+        // Nothing of the calendar link anywhere in the archive, database included.
+        let raw = fs::read(&dest).unwrap();
+        let mut zip = zip::ZipArchive::new(fs::File::open(&dest).unwrap()).unwrap();
+        let mut all = String::from_utf8_lossy(&raw).into_owned();
+        for i in 0..zip.len() {
+            let mut f = zip.by_index(i).unwrap();
+            let mut bytes = Vec::new();
+            f.read_to_end(&mut bytes).unwrap();
+            all.push_str(&String::from_utf8_lossy(&bytes));
+        }
+        assert!(!all.contains("FAKE0token0for0tests0only42"));
 
         // Restored on another computer, whose data folder is elsewhere.
         let other = tmp.path().join("home2/share/dev.tekboard.app");
@@ -414,6 +427,7 @@ mod tests {
         assert!(data.join("subjects/ab-my_ls.pdf").is_file());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_full_reset_erases_tekboard_files_and_never_a_repository() {
         let (tmp, data, cache) = setup();

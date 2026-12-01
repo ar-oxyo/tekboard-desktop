@@ -15,6 +15,7 @@
 
 pub mod identity;
 pub mod inbox;
+pub mod invites;
 pub mod netdiag;
 pub mod proto;
 pub mod share;
@@ -181,6 +182,8 @@ pub fn init(data_dir: PathBuf, cache_dir: PathBuf, db: Arc<Mutex<Connection>>) -
     if let Some(s) = SERVICE.get() {
         return Ok(s.clone());
     }
+    // A TekSpace space lives in the window that hosts it: none survives a restart, nor its invitations.
+    let _ = invites::reset(&lock(&db));
     let s = Arc::new(Service::new(&data_dir.join("connect"), db.clone())?);
     let _ = SERVICE.set(s.clone());
     share::init(&s, db, cache_dir.join("tekshare"));
@@ -738,6 +741,8 @@ impl Service {
         peers.insert(fp.to_string(), peer);
         drop(peers);
         lock(&self.pending).retain(|p| p.fp != fp);
+        // TekSpace invitations written while this contact was away.
+        self.deliver_invites(fp);
         self.changed();
     }
 
@@ -839,6 +844,7 @@ impl Service {
     pub fn block(&self, fp: &str, blocked: bool) -> Result<()> {
         store::set_blocked(&lock(&self.db), fp, blocked, now())?;
         if blocked {
+            let _ = invites::drop_for(&lock(&self.db), fp);
             if let Some(p) = lock(&self.peers).remove(fp) {
                 let _ = p.tx.send(Message::Close(None));
             }
@@ -850,6 +856,7 @@ impl Service {
 
     pub fn forget(&self, fp: &str) -> Result<()> {
         store::forget(&lock(&self.db), fp)?;
+        let _ = invites::drop_for(&lock(&self.db), fp);
         if let Some(p) = lock(&self.peers).remove(fp) {
             let _ = p.tx.send(Message::Close(None));
         }

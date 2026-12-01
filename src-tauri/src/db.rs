@@ -447,6 +447,150 @@ const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL
      );
      CREATE INDEX hub_items_project ON hub_items(project_id, kind);",
+    // How far along the student says the project is (0 to 100). Never guessed: NULL until typed.
+    "ALTER TABLE repo_meta ADD COLUMN progress_pct INTEGER;",
+    // 1.3: calendar subscription feeds (`calfeed`), one per account (`student`, `aer`). The
+    // link itself is a credential and lives in `secrets.json`, never here.
+    "CREATE TABLE cal_feed_state (
+        account TEXT PRIMARY KEY,
+        etag TEXT,
+        last_modified TEXT,
+        fetched_at INTEGER,
+        ok_at INTEGER,
+        error TEXT,
+        failures INTEGER NOT NULL DEFAULT 0
+     );
+     CREATE TABLE cal_feed_events (
+        account TEXT NOT NULL,
+        uid TEXT NOT NULL,
+        recurrence_id TEXT NOT NULL DEFAULT '',
+        start_at TEXT NOT NULL,
+        end_at TEXT,
+        all_day INTEGER NOT NULL DEFAULT 0,
+        title TEXT NOT NULL,
+        location TEXT,
+        status TEXT NOT NULL DEFAULT 'CONFIRMED',
+        hash TEXT NOT NULL,
+        first_seen INTEGER NOT NULL,
+        changed_at INTEGER,
+        change TEXT,
+        PRIMARY KEY (account, uid, recurrence_id)
+     );",
+    // v1.3: HUB ideas (see `hub_ideas`). An idea exists without a project; `project_id` is set
+    // once it became one (it stays, with its history). Links join any two nodes (an idea, a HUB
+    // project, a Brain Dump capture, a Skill Tree skill) once, in a canonical order. Places are
+    // the positions of the nodes that are not ideas on the constellation.
+    "CREATE TABLE hub_groups (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL DEFAULT 'teal',
+        created_at INTEGER NOT NULL
+     );
+     CREATE TABLE hub_ideas (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL DEFAULT 'idea',
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'idea',
+        maturity TEXT NOT NULL DEFAULT 'raw',
+        x REAL,
+        y REAL,
+        group_id INTEGER REFERENCES hub_groups(id) ON DELETE SET NULL,
+        project_id INTEGER REFERENCES hub_projects(id) ON DELETE SET NULL,
+        source TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+     );
+     CREATE INDEX hub_ideas_group ON hub_ideas(group_id);
+     CREATE TABLE hub_links (
+        id INTEGER PRIMARY KEY,
+        a_kind TEXT NOT NULL,
+        a_id TEXT NOT NULL,
+        b_kind TEXT NOT NULL,
+        b_id TEXT NOT NULL,
+        origin TEXT NOT NULL DEFAULT 'user',
+        reason TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        UNIQUE (a_kind, a_id, b_kind, b_id)
+     );
+     CREATE TABLE hub_places (
+        kind TEXT NOT NULL,
+        id TEXT NOT NULL,
+        x REAL NOT NULL,
+        y REAL NOT NULL,
+        PRIMARY KEY (kind, id)
+     );",
+    // HUB, pass 2: the wider maturity scale (1.2's `prep` is now `concept`, `testing` is
+    // `final`), the date a milestone was reached (the project's timeline), and dependencies
+    // between planning tasks (cycles are refused by `planner::add_dep`).
+    "UPDATE hub_projects SET stage = 'concept' WHERE stage = 'prep';
+     UPDATE hub_projects SET stage = 'final' WHERE stage = 'testing';
+     ALTER TABLE hub_items ADD COLUMN done_at INTEGER;
+     CREATE TABLE task_deps (
+        task_id INTEGER NOT NULL,
+        depends_on INTEGER NOT NULL,
+        PRIMARY KEY (task_id, depends_on),
+        CHECK (task_id <> depends_on)
+     );
+     CREATE INDEX task_deps_on ON task_deps (depends_on);",
+    // v1.3: TekSpace invitations to contacts who are away (see `connect::invites`), handed
+    // over when their device reconnects. Names and the host's public fingerprint only.
+    "CREATE TABLE space_invites (
+        to_fp TEXT NOT NULL,
+        space TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        host_nick TEXT NOT NULL DEFAULT '',
+        host_fp TEXT NOT NULL,
+        v INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (to_fp, space)
+     );",
+    // MY Epitech pre-registrations (`myprereg`, used by the `my-write` alpha only) and the local
+    // journal of writes to MY Epitech (redacted, kept 90 days). Empty in every other build.
+    "CREATE TABLE my_prereg (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id INTEGER NOT NULL,
+        activity_id INTEGER,
+        title TEXT NOT NULL DEFAULT '',
+        module TEXT,
+        start_iso TEXT NOT NULL,
+        end_iso TEXT,
+        closes_at INTEGER NOT NULL,
+        slot_ids TEXT NOT NULL DEFAULT '[]',
+        priority INTEGER NOT NULL DEFAULT 0,
+        auto INTEGER NOT NULL DEFAULT 0,
+        consent_at INTEGER,
+        state TEXT NOT NULL DEFAULT 'waiting',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        sends INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0,
+        last_try_at INTEGER,
+        next_try_at INTEGER,
+        result TEXT,
+        slot_id INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        CHECK (state IN ('waiting','available','registering','registered','full','expired','failed','cancelled'))
+     );
+     CREATE UNIQUE INDEX my_prereg_one_active ON my_prereg (event_id) WHERE state IN ('waiting','available','registering','full');
+     CREATE TABLE my_write_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        origin TEXT NOT NULL,
+        action TEXT NOT NULL,
+        method TEXT NOT NULL,
+        route TEXT NOT NULL,
+        event_id INTEGER NOT NULL,
+        slot_id INTEGER,
+        title TEXT NOT NULL DEFAULT '',
+        dry_run INTEGER NOT NULL,
+        sent INTEGER NOT NULL,
+        status INTEGER,
+        outcome TEXT NOT NULL,
+        detail TEXT
+     );
+     CREATE INDEX my_write_log_at ON my_write_log (at);",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -556,7 +700,7 @@ pub struct RepoMeta {
     pub deadline_at: Option<String>,
     /// `manual` or `my`. `None` for dates saved before 0.3.
     pub deadline_source: Option<String>,
-    /// `todo`, `in_progress` or `done`, when the user chose one.
+    /// One of `STATUSES`, when the user chose one. Personal: never a hand-in or a grade.
     pub status: Option<String>,
     /// `epitech` or `personal`, when the user corrected the classification.
     pub kind_override: Option<String>,
@@ -567,14 +711,18 @@ pub struct RepoMeta {
     /// `hidden` (a copy, a zombie: out of every list and of the matching with MY Epitech) or
     /// `archived` (kept, out of the everyday lists). `None` = shown. The folder is never touched.
     pub visibility: Option<String>,
+    /// Progress the student estimated, 0 to 100. `None` = not given (nothing is guessed).
+    pub progress_pct: Option<i64>,
 }
 
 pub const VISIBILITIES: &[&str] = &["hidden", "archived"];
 
-pub const STATUSES: &[&str] = &["todo", "in_progress", "done"];
+/// The student's own status of a project: to start, in development, paused, final review,
+/// finished. It says nothing official: a hand-in, a validation or a grade come from MY Epitech.
+pub const STATUSES: &[&str] = &["todo", "in_progress", "paused", "review", "done"];
 
 pub fn all_meta(conn: &Connection) -> Result<HashMap<String, RepoMeta>> {
-    let mut stmt = conn.prepare("SELECT path, favorite, archived, last_opened_at, deadline, deadline_at, deadline_source, status, kind_override, my_project_id, run_bin, run_args, visibility FROM repo_meta")?;
+    let mut stmt = conn.prepare("SELECT path, favorite, archived, last_opened_at, deadline, deadline_at, deadline_source, status, kind_override, my_project_id, run_bin, run_args, visibility, progress_pct FROM repo_meta")?;
     let rows = stmt.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -591,6 +739,7 @@ pub fn all_meta(conn: &Connection) -> Result<HashMap<String, RepoMeta>> {
                 run_bin: r.get(10)?,
                 run_args: r.get(11)?,
                 visibility: r.get(12)?,
+                progress_pct: r.get(13)?,
             },
         ))
     })?;
@@ -671,6 +820,15 @@ pub fn set_status(conn: &Connection, path: &str, status: &str) -> Result<()> {
         "INSERT INTO repo_meta (path, status, archived) VALUES (?1, ?2, ?3) ON CONFLICT(path) DO UPDATE SET status = excluded.status, archived = excluded.archived",
         params![path, status, archived],
     )?;
+    Ok(())
+}
+
+/// The progress the student estimated, or `None` to forget it. Out-of-range values are refused.
+pub fn set_progress_pct(conn: &Connection, path: &str, pct: Option<i64>) -> Result<()> {
+    if pct.is_some_and(|p| !(0..=100).contains(&p)) {
+        return Err(AppError::new("invalid_progress", "L'avancement va de 0 à 100 %"));
+    }
+    conn.execute("INSERT INTO repo_meta (path, progress_pct) VALUES (?1, ?2) ON CONFLICT(path) DO UPDATE SET progress_pct = excluded.progress_pct", params![path, pct])?;
     Ok(())
 }
 
@@ -873,6 +1031,112 @@ mod tests {
     }
 
     #[test]
+    fn the_calendar_feed_migration_adds_its_tables_to_an_older_database() {
+        // A database written by 1.2 (every migration before the calendar one) gains the two tables, empty.
+        let conn = Connection::open_in_memory().unwrap();
+        let cal_at = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE cal_feed_state")).unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(cal_at) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        let has = |t: &str| conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [t], |r| r.get::<_, i64>(0)).unwrap() == 1;
+        assert!(!has("cal_feed_state") && !has("cal_feed_events"));
+        migrate(&conn).unwrap();
+        assert!(has("cal_feed_state") && has("cal_feed_events"));
+        conn.execute("INSERT INTO cal_feed_events (account, uid, start_at, title, hash, first_seen) VALUES ('student', 'u1', '2026-11-27T08:00:00Z', 'Kick-off', 'h', 1)", []).unwrap();
+        // One row per (account, uid, recurrence_id): an instance of a series has its own.
+        assert!(conn.execute("INSERT INTO cal_feed_events (account, uid, start_at, title, hash, first_seen) VALUES ('student', 'u1', '2026-11-27T08:00:00Z', 'Again', 'h', 1)", []).is_err());
+        conn.execute("INSERT INTO cal_feed_events (account, uid, recurrence_id, start_at, title, hash, first_seen) VALUES ('student', 'u1', '20261204T080000Z', '2026-12-04T08:00:00Z', 'Again', 'h', 1)", []).unwrap();
+        let failures: i64 = { conn.execute("INSERT INTO cal_feed_state (account) VALUES ('aer')", []).unwrap(); conn.query_row("SELECT failures FROM cal_feed_state", [], |r| r.get(0)).unwrap() };
+        assert_eq!(failures, 0);
+    }
+
+    #[test]
+    fn the_space_invites_migration_adds_an_empty_table_to_an_older_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        let at = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE space_invites")).unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(at) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        conn.execute("INSERT INTO connect_contacts (fp, nick, avatar, trusted, blocked, first_seen, last_seen) VALUES ('f', 'Léa', '', 1, 0, 1, 1)", []).unwrap();
+        migrate(&conn).unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM space_invites", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        let trusted: i64 = conn.query_row("SELECT trusted FROM connect_contacts WHERE fp = 'f'", [], |r| r.get(0)).unwrap();
+        assert_eq!(trusted, 1, "contacts are kept");
+        conn.execute("INSERT INTO space_invites (to_fp, space, host_fp, created_at, expires_at) VALUES ('f', 's1', 'h', 1, 2)", []).unwrap();
+        assert!(conn.execute("INSERT INTO space_invites (to_fp, space, host_fp, created_at, expires_at) VALUES ('f', 's1', 'h', 3, 4)", []).is_err(), "one per contact and space");
+    }
+
+    #[test]
+    fn the_my_prereg_migration_comes_last_and_adds_empty_tables_to_an_older_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        let at = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE my_prereg")).unwrap();
+        assert_eq!(at, MIGRATIONS.len() - 1, "appended at the end");
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(at) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        conn.execute("INSERT INTO my_cache (route, fetched_at, status, body) VALUES ('/events', 1, 200, '[]')", []).unwrap();
+        migrate(&conn).unwrap();
+        for table in ["my_prereg", "my_write_log"] {
+            let n: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM my_cache", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "the cache is kept");
+        let add = |state: &str| conn.execute("INSERT INTO my_prereg (event_id, start_iso, closes_at, state, created_at, updated_at) VALUES (5, 'x', 1, ?1, 1, 1)", [state]);
+        add("waiting").unwrap();
+        assert!(add("full").is_err(), "one active request per session");
+        add("cancelled").unwrap();
+        add("registered").unwrap();
+        assert!(add("whatever").is_err(), "known states only");
+        let (auto, slots): (bool, String) = conn.query_row("SELECT auto, slot_ids FROM my_prereg LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((auto, slots.as_str()), (false, "[]"), "no consent by default");
+    }
+
+    #[test]
+    fn hub_ideas_migration_upgrades_a_1_2_database_and_keeps_its_projects() {
+        // A database at the 1.2 schema (every migration before the ideas one), with a project.
+        let conn = Connection::open_in_memory().unwrap();
+        let ideas_at = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE hub_ideas")).unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(ideas_at) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        conn.execute("INSERT INTO hub_projects (name, created_at, updated_at) VALUES ('Covoit', 1, 1)", []).unwrap();
+        migrate(&conn).unwrap();
+        let name: String = conn.query_row("SELECT name FROM hub_projects", [], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Covoit");
+        conn.execute("INSERT INTO hub_ideas (title, created_at, updated_at) VALUES ('Une idée', 1, 1)", []).unwrap();
+        let (kind, maturity, category): (String, String, String) = conn.query_row("SELECT kind, maturity, category FROM hub_ideas", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((kind.as_str(), maturity.as_str(), category.as_str()), ("idea", "raw", "idea"));
+        conn.execute("INSERT INTO hub_links (a_kind, a_id, b_kind, b_id, created_at) VALUES ('idea', '1', 'project', '1', 1)", []).unwrap();
+        assert!(conn.execute("INSERT INTO hub_links (a_kind, a_id, b_kind, b_id, created_at) VALUES ('idea', '1', 'project', '1', 2)", []).is_err(), "a link exists once");
+    }
+
+    #[test]
+    fn hub_maturity_migration_renames_old_stages_and_adds_task_dependencies() {
+        // A database just before this migration, with projects at 1.2's stages.
+        let conn = Connection::open_in_memory().unwrap();
+        let at = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE task_deps")).unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(at) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        for (name, stage) in [("A", "prep"), ("B", "testing"), ("C", "dev")] {
+            conn.execute("INSERT INTO hub_projects (name, stage, created_at, updated_at) VALUES (?1, ?2, 1, 1)", [name, stage]).unwrap();
+        }
+        migrate(&conn).unwrap();
+        let stages: Vec<String> = conn.prepare("SELECT stage FROM hub_projects ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(stages, ["concept", "final", "dev"]);
+        conn.execute("INSERT INTO hub_items (project_id, kind, title, created_at, done_at) VALUES (1, 'milestone', 'M', 1, 2)", []).unwrap();
+        conn.execute("INSERT INTO task_deps (task_id, depends_on) VALUES (1, 2)", []).unwrap();
+        assert!(conn.execute("INSERT INTO task_deps (task_id, depends_on) VALUES (1, 2)", []).is_err(), "a dependency exists once");
+        assert!(conn.execute("INSERT INTO task_deps (task_id, depends_on) VALUES (3, 3)", []).is_err(), "never on itself");
+    }
+
+    #[test]
     fn settings_roundtrip() {
         let conn = open_in_memory().unwrap();
         assert_eq!(get_setting(&conn, "k").unwrap(), None);
@@ -917,6 +1181,45 @@ mod tests {
             assert_eq!((meta.status.as_deref(), meta.archived), (Some(status), archived));
             assert_eq!(meta.deadline.as_deref(), Some("2026-11-13"), "the deadline survives a status change");
         }
+    }
+
+    #[test]
+    fn every_status_is_kept_and_only_done_archives() {
+        let conn = open_in_memory().unwrap();
+        for status in STATUSES {
+            set_status(&conn, "/r", status).unwrap();
+            let meta = &all_meta(&conn).unwrap()["/r"];
+            assert_eq!((meta.status.as_deref(), meta.archived), (Some(*status), *status == "done"));
+        }
+    }
+
+    #[test]
+    fn progress_is_bounded_and_can_be_forgotten() {
+        let conn = open_in_memory().unwrap();
+        set_status(&conn, "/r", "review").unwrap();
+        assert_eq!(all_meta(&conn).unwrap()["/r"].progress_pct, None, "nothing is guessed");
+        set_progress_pct(&conn, "/r", Some(75)).unwrap();
+        assert_eq!(all_meta(&conn).unwrap()["/r"].progress_pct, Some(75));
+        assert!(set_progress_pct(&conn, "/r", Some(101)).is_err());
+        assert!(set_progress_pct(&conn, "/r", Some(-1)).is_err());
+        assert_eq!(all_meta(&conn).unwrap()["/r"].progress_pct, Some(75), "a refused value changes nothing");
+        set_progress_pct(&conn, "/r", None).unwrap();
+        let meta = &all_meta(&conn).unwrap()["/r"];
+        assert_eq!((meta.progress_pct, meta.status.as_deref()), (None, Some("review")));
+    }
+
+    #[test]
+    fn progress_column_arrives_empty_on_an_existing_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        let progress_at = MIGRATIONS.iter().position(|m| m.contains("ADD COLUMN progress_pct")).unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(progress_at) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        conn.execute("INSERT INTO repo_meta (path, status, archived) VALUES ('/old', 'in_progress', 0)", []).unwrap();
+        migrate(&conn).unwrap();
+        let meta = &all_meta(&conn).unwrap()["/old"];
+        assert_eq!((meta.status.as_deref(), meta.progress_pct), (Some("in_progress"), None));
     }
 
     #[test]

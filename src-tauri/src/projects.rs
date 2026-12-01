@@ -157,8 +157,9 @@ pub fn mark_duplicates(repos: &mut [RepoInfo]) {
 
 const ACTIVE_DAYS: i64 = 21;
 
-/// The status the user chose, else one that follows the facts: handed in according to
-/// MY Epitech → done; touched recently → in progress; otherwise to do.
+/// The status the user chose (any of `db::STATUSES`), else one that follows the facts: the
+/// MY Epitech end date has passed → done (inferred, shown as "closed": never a proof of
+/// hand-in); touched recently → in progress; otherwise to do.
 fn status_of(meta: &RepoMeta, my: Option<&MyLink>, last_commit: Option<&str>, now: DateTime<Utc>) -> (String, bool) {
     if let Some(s) = meta.status.as_deref().filter(|s| db::STATUSES.contains(s)) {
         return (s.to_string(), false);
@@ -466,6 +467,15 @@ mod tests {
         load(&conn, &mut rs);
         let st = |path: &str| rs.iter().find(|r| r.path == path).map(|r| (r.progress.clone(), r.progress_inferred)).unwrap();
         assert_eq!(st("/r/Tek/G-PSU-100-LYN-1-1-myls-1"), ("todo".into(), false), "a choice always wins");
+        // The newer statuses are choices like the others; an unknown value falls back to the facts.
+        db::set_status(&conn, "/r/Perso/tool", "paused").unwrap();
+        db::set_status(&conn, "/r/Perso/old", "review").unwrap();
+        db::set_status(&conn, "/r/Tek/G-MUL-100-LYN-1-1-myhunter-13", "someday").unwrap();
+        load(&conn, &mut rs);
+        let st = |path: &str| rs.iter().find(|r| r.path == path).map(|r| (r.progress.clone(), r.progress_inferred)).unwrap();
+        assert_eq!(st("/r/Perso/tool"), ("paused".into(), false));
+        assert_eq!(st("/r/Perso/old"), ("review".into(), false));
+        assert_eq!(st("/r/Tek/G-MUL-100-LYN-1-1-myhunter-13"), ("in_progress".into(), true));
     }
 
     #[test]

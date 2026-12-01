@@ -1,8 +1,9 @@
 import { useStaleMyPrompt } from "../features/myepitech/freshness";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useState } from "react";
-import { PageBarSlot, PageHeader, Spinner } from "../components/ui";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useChannel, useFeature } from "../lib/channel";
+import { PageBarSlot, PageHeader, Skeleton, Spinner } from "../components/ui";
 import { Toaster } from "../components/Toaster";
 import { Tooltips } from "../components/Tooltips";
 import { LauncherDialog } from "../features/launcher/LauncherDialog";
@@ -15,14 +16,18 @@ import { SubjectsPage } from "../features/subjects/SubjectsPage";
 import { TemplatesPage } from "../features/templates/TemplatesPage";
 import { keys, useAccent, useAutoAmbiance, useColorMode, useDevMode, useLitePref, useMotionPref, useSettings } from "../lib/hooks";
 import { THEME_KEY } from "../lib/appearance";
-import { api, asAppError } from "../lib/api";
+import { api, asAppError, type MyPreregNotice } from "../lib/api";
+import { noticeText } from "../lib/activities";
 
 type Startup = Awaited<ReturnType<typeof api.startup>>;
 import { listenJobs } from "../lib/jobs";
 import { invalidate, listenData, setQueryClient } from "../lib/sync";
 import { listenConnect } from "../lib/connect";
+import { changesTitle } from "../lib/calfeed";
 import { ConnectPage } from "../features/connect/ConnectPage";
+import { useSocialEvents } from "../features/connect/social";
 import { ShareDialog } from "../features/connect/ShareDialog";
+import { ReceivedDialog } from "../features/connect/Received";
 import { LIVE_KEY, LivePage } from "../features/connect/LivePage";
 import "../features/space/lobby";
 import { listenSessions } from "../lib/sessionBus";
@@ -33,7 +38,6 @@ import { SkillTreePage } from "../features/skilltree/SkillTreePage";
 import { CreditsPage } from "../features/myepitech/CreditsPage";
 import { PAGES, useUi, type Page } from "../lib/store";
 import { AnalyticsPage } from "../features/analytics/AnalyticsPage";
-import { CozyPage } from "../features/cozy/CozyPage";
 import { GitPage } from "../features/git/GitPage";
 import { LibraryPage } from "../features/library/LibraryPage";
 import { MyEpitechPage } from "../features/myepitech/MyEpitechPage";
@@ -44,26 +48,31 @@ import { InboxDialog } from "../features/brain/InboxDialog";
 import { FocusBar } from "../features/planning/Focus";
 import { ArtixPanel } from "../features/artix/ArtixPanel";
 import { useNudges } from "../features/artix/Insights";
-import { PromptsPage } from "../features/prompts/PromptsPage";
 import { TestingPage } from "../features/testing/TestingPage";
 import { PackageDialog } from "../features/tools/PackageDialog";
 import { ReadmeDialog } from "../features/tools/ReadmeDialog";
-import { remember, entryOf, isDevPage, SECTIONS, sectionOf } from "./sections";
+import { remember, entryOf, isDevPage, sectionForKey, sectionOf } from "./sections";
 import { goBack, goForward } from "./history";
 import { ShortcutsDialog } from "./ShortcutsDialog";
+import { InviteHost } from "../features/cloud/InviteCard";
 import { SectionTabs, Sidebar } from "./Sidebar";
 import { runMySync } from "../features/myepitech/useMySync";
 import { applyLang, t } from "../lib/i18n";
 import { hideSplash } from "../lib/splash";
 import { OnboardingFlow } from "../features/onboarding/OnboardingFlow";
+import { lazyPage, openPage } from "./lazyPages";
 
-// Heavy screens (code editor, canvas) load the first time they are opened.
-const PlaygroundPage = lazy(() => import("../features/playground/PlaygroundPage"));
-const ArenaPage = lazy(() => import("../features/arena/ArenaPage"));
-const BoardsPage = lazy(() => import("../features/whiteboard/BoardsPage"));
-// TekSpace loads only when opened: nothing of it runs or draws before.
-const SpacePage = lazy(() => import("../features/space/SpacePage"));
-const HubPage = lazy(() => import("../features/hub/HubPage"));
+// Heavy screens load the first time they are opened (or hovered in the sidebar): see lazyPages.tsx.
+// TekSpace in particular: nothing of it runs or draws before.
+const PlaygroundPage = lazyPage("playground");
+const ArenaPage = lazyPage("arena");
+const BoardsPage = lazyPage("boards");
+const SpacePage = lazyPage("space");
+const PhonePage = lazyPage("phone");
+const HubPage = lazyPage("hub");
+// HUB's ideas and constellation load the first time HUB is opened (or hovered).
+const IdeasPage = lazyPage("ideas");
+const ConstellationPage = lazyPage("constellation");
 
 const UPDATE_KEY = "tekboard.update.lastCheck";
 
@@ -104,7 +113,7 @@ export function navigateTo(page: string, project: string | null, tab: string | n
     if (tab === "libraries") return ui.openLibrary(project);
     return ui.openSheet(project);
   }
-  const map: Record<string, Page> = { today: "overview", projects: "projects", planning: "agenda", school: "logtime", stats: "analytics", lab: "playground", connect: "connect", resources: "templates", settings: "settings" };
+  const map: Record<string, Page> = { today: "overview", projects: "projects", hub: "ideas", planning: "agenda", school: "logtime", stats: "analytics", lab: "playground", connect: "connect", resources: "templates", settings: "settings" };
   ui.setPage(map[page] ?? "overview");
 }
 
@@ -112,14 +121,22 @@ export function App() {
   const page = useUi((s) => s.page);
   const setPage = useUi((s) => s.setPage);
   useEffect(() => remember(page), [page]);
+  // Ctrl+0 (Phone) only where the cloud feature is compiled in; the key handler reads it from here.
+  const compiled = useChannel().data?.features;
+  const features = useRef<readonly string[]>([]);
+  features.current = compiled ?? [];
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);
   const openLauncher = useUi((s) => s.openLauncher);
   const launch = useUi((s) => s.launch);
   const sheetPath = useUi((s) => s.sheetPath);
   const tool = useUi((s) => s.tool);
   const share = useUi((s) => s.share);
+  const sharePicking = useUi((s) => s.sharePicking);
+  const received = useUi((s) => s.received);
   const settings = useSettings();
   const qc = useQueryClient();
+  const cloudOn = useFeature("cloud");
+  useSocialEvents();
   const tabbed = sectionOf(page).tabs ?? false;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   useCaptureShortcut();
@@ -225,6 +242,15 @@ export function App() {
     const unauth = listen<{ unauthorized: boolean }>("my-synced", (e) => {
       if (e.payload.unauthorized) useUi.getState().toast({ kind: "error", title: t("MY Epitech a refusé la session"), detail: t("La synchronisation automatique est arrêtée. Clique sur « Sync » (École → MY Epitech) pour te reconnecter.") });
     });
+    // Pre-registrations (TekBoard Dev): what the scheduler did, wherever you are.
+    const prereg = listen<MyPreregNotice>("my-prereg", (e) => {
+      const n = noticeText(e.payload);
+      useUi.getState().toast({ kind: e.payload.state === "registered" ? "ok" : e.payload.state === "failed" ? "error" : "info", title: n.title, detail: n.detail, duration: 12_000, action: { label: t("Voir"), run: () => useUi.setState({ page: "agenda", planView: "prereg" }) } });
+    });
+    // The agenda feeds, read in the background: a discreet word when sessions ahead changed.
+    const agenda = listen<number>("cal-changed", (e) => {
+      useUi.getState().toast({ kind: "info", title: changesTitle(e.payload), detail: t("Horaires, salles ou annulations : ton planning est à jour."), action: { label: t("Voir"), run: () => useUi.getState().setPage("agenda") } });
+    });
     // TekBoard Connect pushes its state; a pairing request is worth a notice wherever you are.
     const connect = listenConnect(qc);
     const request = listen<string>("connect-request", () => {
@@ -248,6 +274,8 @@ export function App() {
     return () => {
       void off.then((f) => f());
       void unauth.then((f) => f());
+      void agenda.then((f) => f());
+      void prereg.then((f) => f());
       void connect.then((f) => f());
       void request.then((f) => f());
       void offer.then((f) => f());
@@ -315,9 +343,11 @@ export function App() {
       } else if (key === "n" && !e.shiftKey) {
         e.preventDefault();
         openLauncher({ mode: "new" });
-      } else if (/^[1-9]$/.test(key)) {
+      } else if (/^[0-9,]$/.test(key)) {
+        const section = sectionForKey(key);
+        if (!section || (section.feature && !features.current.includes(section.feature))) return;
         e.preventDefault();
-        setPage(entryOf(SECTIONS[Number(key) - 1]));
+        openPage(entryOf(section));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -408,6 +438,14 @@ export function App() {
     );
   }
 
+  const pageBar = (className: string) => (
+    <div className={className}>
+      <h1 className="display title-gradient shrink-0 text-xl font-(--title-weight) tracking-[-0.01em]">{sectionOf(page).label}</h1>
+      <SectionTabs />
+      <div ref={setBarSlot} className="flex min-w-0 flex-1 items-center justify-end gap-3" />
+    </div>
+  );
+
   return (
     <div className="flex h-full">
       <div className="app-bg" aria-hidden />
@@ -417,19 +455,33 @@ export function App() {
           <div key={page} className="anim-rise h-full">
             <PlanningPage />
           </div>
+        ) : page === "constellation" ? (
+          // The constellation fills the screen under the page bar: nothing here scrolls, the
+          // wheel belongs to the map.
+          <div key={page} className="anim-rise flex h-full flex-col overflow-hidden">
+            {pageBar("mx-auto flex min-h-9 w-full max-w-[1360px] shrink-0 items-center gap-4 px-10 pt-8 pb-4 @[96rem]:px-14")}
+            <PageBarSlot.Provider value={barSlot ?? "pending"}>
+              <Suspense fallback={<Spinner />}>
+                <ConstellationPage />
+              </Suspense>
+            </PageBarSlot.Provider>
+          </div>
         ) : (
         <div key={page} className="anim-rise mx-auto max-w-[1360px] px-10 pt-8 pb-12 @[96rem]:px-14">
-          {tabbed && (
-            <div className="mb-5 flex min-h-9 items-center gap-4">
-              <h1 className="display title-gradient shrink-0 text-xl font-(--title-weight) tracking-[-0.01em]">{sectionOf(page).label}</h1>
-              <SectionTabs />
-              <div ref={setBarSlot} className="flex min-w-0 flex-1 items-center justify-end gap-3" />
-            </div>
-          )}
+          {tabbed && pageBar("mb-5 flex min-h-9 items-center gap-4")}
           <PageBarSlot.Provider value={tabbed ? (barSlot ?? "pending") : null}>
           {page === "overview" && <OverviewPage />}
           {page === "projects" && <ProjectsPage />}
-          {page === "hub" && <HubPage />}
+          {page === "ideas" && (
+            <Suspense fallback={<Skeleton />}>
+              <IdeasPage />
+            </Suspense>
+          )}
+          {page === "hub" && (
+            <Suspense fallback={<Skeleton shape="covers" />}>
+              <HubPage />
+            </Suspense>
+          )}
           {page === "git" && <GitPage />}
           {page === "library" && <LibraryPage />}
           {page === "testing" && <TestingPage />}
@@ -439,18 +491,16 @@ export function App() {
           {page === "skilltree" && <SkillTreePage />}
           {page === "credits" && <CreditsPage />}
           {page === "logtime" && <LogtimePage />}
-          {page === "cozy" && <CozyPage />}
-          {page === "templates" && <TemplatesPage />}
+                    {page === "templates" && <TemplatesPage />}
           {page === "settings" && <SettingsPage />}
-          {page === "prompts" && <PromptsPage />}
-          {page === "playground" && (
+                    {page === "playground" && (
             <Suspense fallback={<Spinner />}>
               <PlaygroundPage />
             </Suspense>
           )}
           {page === "connect" && (
             <>
-              <PageHeader title={t("Personnes")} subtitle={t("Tes contacts TekBoard sur le réseau local")} />
+              <PageHeader title={t("Personnes")} subtitle={cloudOn ? t("Tes amis, en ligne et à proximité") : t("Tes contacts TekBoard sur le réseau local")} />
               <ConnectPage />
             </>
           )}
@@ -459,6 +509,11 @@ export function App() {
               <PageHeader title="TekLive" subtitle={t("Coder à plusieurs sur un projet, en direct")} />
               <LivePage />
             </>
+          )}
+          {page === "phone" && (
+            <Suspense fallback={<Spinner />}>
+              <PhonePage />
+            </Suspense>
           )}
           {page === "space" && (
             <Suspense fallback={<Spinner />}>
@@ -485,11 +540,13 @@ export function App() {
       {launch && <LauncherDialog key={JSON.stringify(launch)} request={launch} />}
       {tool?.kind === "package" && <PackageDialog key={tool.repo} repo={tool.repo} />}
       {tool?.kind === "readme" && <ReadmeDialog key={tool.repo} repo={tool.repo} />}
-      {share && <ShareDialog key={JSON.stringify(share)} resource={share} />}
+      {(share || sharePicking) && <ShareDialog key={share ? JSON.stringify(share) : sharePicking} resource={share} start={sharePicking} />}
+      {received && <ReceivedDialog key={received} id={received} />}
       <EventDialog />
       <TaskDialog />
       <QuickCapture />
       <ShortcutsDialog />
+      <InviteHost />
       <InboxDialog />
       <FocusBar />
       <Toaster />

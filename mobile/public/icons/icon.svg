@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- TekBoard on the phone: a T in a progress ring, printed in two Riso passes on paper -->
+  <rect width="512" height="512" rx="112" fill="#f3efe6"/>
+  <circle cx="256" cy="256" r="150" fill="none" stroke="#ddd6c7" stroke-width="38"/>
+  <circle cx="256" cy="256" r="150" fill="none" stroke="#006bab" stroke-width="38" stroke-linecap="round" stroke-dasharray="700 243" transform="rotate(-90 256 256)"/>
+  <path d="M190 204H322M256 204V324" fill="none" stroke="#1d1b19" stroke-width="52" stroke-linecap="round"/>
+</svg>

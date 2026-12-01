@@ -10,7 +10,7 @@ import { useUi } from "../../lib/store";
 import { recipients } from "../../lib/share";
 import { ProjectPicker } from "../../components/ProjectPicker";
 import { Select } from "../../components/Select";
-import { Badge, Button, Card, CardTitle, Spinner } from "../../components/ui";
+import { Dot, Button, Card, CardTitle, Spinner } from "../../components/ui";
 import { useConnect } from "./ConnectPage";
 import { Avatar } from "./Avatar";
 import { t } from "../../lib/i18n";
@@ -218,7 +218,7 @@ function SessionCard({ s }: { s: LiveSession }) {
   const guests = Math.max(0, s.peers.length - 1);
   return (
     <Card hero>
-      <CardTitle right={<Badge tone={s.state === "live" ? "ok" : "warn"}>{s.state === "live" ? t("En direct · {d}", { d: elapsed(s.startedAt, now) }) : t("En attente de VS Code")}</Badge>}>
+      <CardTitle right={<Dot tone={s.state === "live" ? "ok" : "warn"}>{s.state === "live" ? t("En direct · {d}", { d: elapsed(s.startedAt, now) }) : t("En attente de VS Code")}</Dot>}>
         <Users className="size-4 text-faint" /> {s.name}
       </CardTitle>
       <div className="space-y-4 p-4">

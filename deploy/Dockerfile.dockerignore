@@ -1,0 +1,13 @@
+# The build context is the repository root: send only what the image needs.
+*
+!mobile
+!server
+!deploy
+mobile/node_modules
+mobile/dist
+server/target
+server/data
+deploy/backups
+deploy/.env
+deploy/.env.*
+deploy/.release

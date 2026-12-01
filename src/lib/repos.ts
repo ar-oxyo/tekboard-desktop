@@ -1,7 +1,7 @@
 // Pure helpers over repository data. No I/O: covered by unit tests.
-import type { RepoInfo } from "./api";
+import type { Progress, RepoInfo } from "./api";
 import { locale, plural, t } from "./i18n";
-
+import { isWorking } from "./progress";
 
 /** Short name. A folder renamed after cloning ("… (Copy)") keeps its suffix so two copies stay distinguishable. */
 export function displayName(repo: RepoInfo): string {
@@ -36,7 +36,7 @@ export function attention(repo: RepoInfo): Attention[] {
   return out;
 }
 
-export type RepoFilter = "active" | "todo" | "in_progress" | "done" | "changes" | "favorites" | "archived";
+export type RepoFilter = "active" | "todo" | "in_progress" | "paused" | "done" | "changes" | "favorites" | "archived";
 
 export interface FilterOptions {
   /** Hide repositories that are not part of the curriculum. */
@@ -65,8 +65,11 @@ export function matchesFilter(repo: RepoInfo, filter: RepoFilter): boolean {
       return !isDone(repo);
     case "todo":
       return repo.progress === "todo";
+    // In development or in its final review.
     case "in_progress":
-      return repo.progress === "in_progress";
+      return isWorking(repo.progress);
+    case "paused":
+      return repo.progress === "paused";
     case "done":
       return isDone(repo);
     case "changes":
@@ -209,11 +212,12 @@ export const dueOfItem = (i: { day: string | null; at: string | null; source: st
  * - `upcoming`: MY Epitech says it starts later.
  * - `due_soon`: hand-in today or within `SOON_DAYS` (or a personal date just missed).
  * - `active`: being worked on, or a date further away.
- * - `todo`: nothing started, no date.
+ * - `todo`: nothing started, no date. `paused`: put aside by the student, no date close.
  * - `awaiting`: closed recently, no result known yet. `evaluated`: closed, test results known.
- * - `closed`: closed a while ago. `done`: marked finished. `archived`: out of the daily lists.
+ * - `closed`: closed a while ago. `done`: marked finished by the student (personal: never a
+ *   hand-in nor a grade). `archived`: out of the daily lists.
  */
-export type Phase = "upcoming" | "due_soon" | "active" | "todo" | "awaiting" | "evaluated" | "closed" | "done" | "archived";
+export type Phase = "upcoming" | "due_soon" | "active" | "todo" | "paused" | "awaiting" | "evaluated" | "closed" | "done" | "archived";
 
 export const SOON_DAYS = 3;
 /** How long a closed project stays among the recent ones ("awaiting results"). */
@@ -235,14 +239,15 @@ export function phaseOf(repo: RepoInfo, now: Date = new Date()): Phase {
     const days = repo.meta.deadline ? daysLeft(repo.meta.deadline, now) : null;
     return days !== null && days <= SOON_DAYS ? "due_soon" : "active";
   }
-  return repo.progress === "in_progress" ? "active" : "todo";
+  return isWorking(repo.progress) ? "active" : repo.progress === "paused" ? "paused" : "todo";
 }
 
 export const PHASE_LABEL: Record<Phase, string> = {
   upcoming: t("À venir"),
   due_soon: t("À rendre bientôt"),
   active: t("En cours"),
-  todo: t("À faire"),
+  todo: t("À commencer"),
+  paused: t("En pause"),
   awaiting: t("En attente de résultats"),
   evaluated: t("Évalué"),
   closed: t("Clos"),
@@ -251,25 +256,25 @@ export const PHASE_LABEL: Record<Phase, string> = {
 };
 
 export interface RepoGroup {
-  id: "soon" | "active" | "upcoming" | "todo" | "recent" | "past";
+  id: "soon" | "active" | "upcoming" | "todo" | "paused" | "recent" | "done" | "past";
   label: string;
   repos: RepoInfo[];
   /** Folded until opened: old work stays reachable without taking the screen. */
   folded: boolean;
 }
 
-const GROUP_OF: Record<Phase, RepoGroup["id"]> = { due_soon: "soon", active: "active", upcoming: "upcoming", todo: "todo", awaiting: "recent", evaluated: "recent", closed: "past", done: "past", archived: "past" };
-const GROUP_LABEL: Record<RepoGroup["id"], string> = { soon: t("À rendre bientôt"), active: t("En cours"), upcoming: t("À venir"), todo: t("À faire"), recent: t("Clos récemment"), past: t("Anciens projets") };
+const GROUP_OF: Record<Phase, RepoGroup["id"]> = { due_soon: "soon", active: "active", upcoming: "upcoming", todo: "todo", paused: "paused", awaiting: "recent", evaluated: "recent", closed: "past", done: "done", archived: "past" };
+const GROUP_LABEL: Record<RepoGroup["id"], string> = { soon: t("À rendre bientôt"), active: t("En cours"), upcoming: t("À venir"), todo: t("À commencer"), paused: t("En pause"), recent: t("Clos récemment"), done: t("Terminés"), past: t("Anciens projets") };
 
 /** Groups of an already sorted list, in the order of what needs you first. Empty groups are left out. */
 export function groupRepos(sorted: RepoInfo[], now: Date = new Date()): RepoGroup[] {
-  const order: RepoGroup["id"][] = ["soon", "active", "upcoming", "todo", "recent", "past"];
+  const order: RepoGroup["id"][] = ["soon", "active", "upcoming", "todo", "paused", "recent", "done", "past"];
   const by = new Map<RepoGroup["id"], RepoInfo[]>();
   for (const r of sorted) {
     const g = GROUP_OF[phaseOf(r, now)];
     by.set(g, [...(by.get(g) ?? []), r]);
   }
-  return order.filter((id) => by.has(id)).map((id) => ({ id, label: GROUP_LABEL[id], repos: by.get(id)!, folded: id === "past" }));
+  return order.filter((id) => by.has(id)).map((id) => ({ id, label: GROUP_LABEL[id], repos: by.get(id)!, folded: id === "past" || id === "done" }));
 }
 
 /** Local `HH:MM` of a saved instant, for the time field of the project sheet. */
@@ -305,7 +310,7 @@ export const SORTS: Array<{ id: SortKey; label: string; hint: string }> = [
   { id: "activity", label: t("Activité récente"), hint: t("Dernier commit ou dernière ouverture") },
   { id: "added", label: t("Date d'ajout"), hint: t("Le plus récent sur cet ordinateur d'abord") },
   { id: "name", label: "Nom", hint: t("De A à Z") },
-  { id: "status", label: t("Statut"), hint: t("En cours, à faire, terminé") },
+  { id: "status", label: t("Statut"), hint: t("En développement, review, à commencer, en pause, terminé") },
   { id: "module", label: "Module", hint: t("Par code de module") },
 ];
 
@@ -339,10 +344,10 @@ function smartRank(repo: RepoInfo, now: Date): number {
   if (state === "upcoming") return 1;
   // Closed work after everything still open, most recently closed first.
   if (state === "closed") return 4;
-  return repo.progress === "in_progress" ? 2 : 3;
+  return isWorking(repo.progress) ? 2 : 3;
 }
 
-const STATUS_ORDER = { in_progress: 0, todo: 1, done: 2 } as const;
+const STATUS_ORDER: Record<Progress, number> = { in_progress: 0, review: 1, todo: 2, paused: 3, done: 4 };
 
 /** A new array in the requested order. Every order is total: equal rows fall back to the name, then the path. */
 export function sortRepos(repos: RepoInfo[], key: SortKey, now: Date = new Date()): RepoInfo[] {

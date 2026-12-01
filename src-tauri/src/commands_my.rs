@@ -84,7 +84,7 @@ pub async fn my_connect(app: AppHandle, state: State<'_, AppState>) -> Result<()
     open_window(&app, &state, true)
 }
 
-fn valid_token(state: &AppState) -> Option<String> {
+pub(crate) fn valid_token(state: &AppState) -> Option<String> {
     let token = state.my.lock().unwrap_or_else(|e| e.into_inner()).token.clone()?;
     let expired = myepitech::token_info(&token).and_then(|i| i.expires_at).is_some_and(|e| e <= now());
     (!expired).then_some(token)
@@ -566,6 +566,15 @@ pub fn my_logtime(state: State<'_, AppState>) -> crate::logtime::Logtime {
     crate::logtime::read(&state.conn(), chrono::Local::now().date_naive())
 }
 
+/// Saves the personal logtime plan (checked and bounded here) and gives the week back. It only
+/// changes the user's own preferences: MY Epitech's figures are never touched.
+#[tauri::command(async)]
+pub fn logtime_plan_set(state: State<'_, AppState>, plan: crate::logplan::LogtimePlan) -> Result<crate::logtime::Logtime> {
+    let conn = state.conn();
+    crate::logplan::LogtimePlan::save(&conn, plan)?;
+    Ok(crate::logtime::read(&conn, chrono::Local::now().date_naive()))
+}
+
 /// Credits, units, skills, log time and automated test results, for Analytics.
 #[tauri::command(async)]
 pub fn my_academic(state: State<'_, AppState>) -> Result<crate::mydata::Academic> {
@@ -664,11 +673,11 @@ pub fn credit_scenario_delete(state: State<'_, AppState>, id: i64) -> Result<()>
 // A second MY Epitech account beside the student one (see `myaer`): its own window, browser
 // folder, token in memory, cache and history. Same flow as the student Sync, kept apart.
 
-fn aer_dir(state: &AppState) -> PathBuf {
+pub(crate) fn aer_dir(state: &AppState) -> PathBuf {
     state.data_dir.join(crate::myaer::SESSION_DIR)
 }
 
-fn aer_token(state: &AppState) -> Option<String> {
+pub(crate) fn aer_token(state: &AppState) -> Option<String> {
     let token = state.my_aer.lock().unwrap_or_else(|e| e.into_inner()).token.clone()?;
     let expired = myepitech::token_info(&token).and_then(|i| i.expires_at).is_some_and(|e| e <= now());
     (!expired).then_some(token)
@@ -835,4 +844,42 @@ pub fn my_aer_forget(app: AppHandle, state: State<'_, AppState>) -> Result<()> {
     crate::myaer::clear(&state.conn())?;
     crate::notify::changed(&["my"]);
     Ok(())
+}
+
+// ───────────────────────────── activities (read only) ─────────────────────────────
+
+/// Activities open to registration over the next three weeks (`myactivities`). With `refresh`,
+/// the two answers are read again when older than two minutes; never a write.
+#[tauri::command(async)]
+pub fn my_activities(state: State<'_, AppState>, refresh: bool) -> Result<crate::myactivities::ActivityList> {
+    use crate::myactivities as act;
+    let at = now();
+    let token = valid_token(&state);
+    let mut notes = Vec::new();
+    if let (true, Some(t)) = (refresh, token.as_deref()) {
+        match act::refresh(&state.db, &act::Live(t), at) {
+            Ok(n) => notes = n,
+            Err(why) => {
+                state.my.lock().unwrap_or_else(|e| e.into_inner()).token = None;
+                notes.push(why);
+            }
+        }
+    }
+    let mut list = act::list(&state.conn(), at, &act::rooms_now(at));
+    list.connected = valid_token(&state).is_some();
+    list.notes.extend(notes);
+    Ok(list)
+}
+
+/// The slots of one session of the list (read on demand, kept two minutes).
+#[tauri::command(async)]
+pub fn my_activity_slots(state: State<'_, AppState>, event_id: i64) -> Result<crate::myactivities::SlotList> {
+    use crate::myactivities as act;
+    let at = now();
+    let a = act::find(&state.conn(), at, event_id).ok_or_else(|| AppError::new("my_activity_unknown", "Cette séance n'est plus dans la liste : actualise."))?;
+    if !a.slots {
+        return Err(AppError::new("my_activity_no_slots", "Cette séance n'a pas de créneaux."));
+    }
+    let token = valid_token(&state).ok_or_else(myepitech::not_connected)?;
+    Ok(act::slots(&act::Live(&token), &a, at))
 }

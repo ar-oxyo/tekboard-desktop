@@ -9,11 +9,14 @@
 //! 4. the `PATH` of the login shell, asked once.
 //! Nothing is assumed about where a given tool lives, and the process environment is never
 //! modified: child processes receive the completed `PATH` explicitly.
+//!
+//! Windows: there is no login shell to ask (step 4 is skipped), a bare name also matches
+//! `name` + each `PATHEXT` extension (`git` → `git.exe`, `npm` → `npm.cmd`), and programs
+//! start without a console window.
 
 use serde::Serialize;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -24,12 +27,11 @@ const START: &str = "__TEKBOARD_PATH_START__";
 const END: &str = "__TEKBOARD_PATH_END__";
 
 pub fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    p.metadata().map(|m| crate::platform::is_executable(p, &m)).unwrap_or(false)
 }
 
 fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute())
+    crate::platform::home_dir().filter(|h| h.is_absolute())
 }
 
 fn process_dirs() -> Vec<PathBuf> {
@@ -39,6 +41,9 @@ fn process_dirs() -> Vec<PathBuf> {
 /// Per-user folders installers commonly use. Only the ones that exist are returned.
 pub fn user_dirs(home: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = [".local/bin", "bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin", ".cargo/bin", ".yarn/bin", ".deno/bin", ".local/share/pnpm"].iter().map(|d| home.join(d)).collect();
+    // Per-user installs on Windows: npm's global folder, Scoop's shims.
+    #[cfg(windows)]
+    dirs.extend(["AppData/Roaming/npm", "scoop/shims"].iter().map(|d| home.join(d)));
     // Version managers keep one folder per installed version: newest first.
     for pattern in [".nvm/versions/node", ".local/share/fnm/node-versions", ".asdf/installs/nodejs"] {
         if let Ok(entries) = std::fs::read_dir(home.join(pattern)) {
@@ -66,7 +71,9 @@ pub fn parse_shell_path(output: &str) -> Vec<PathBuf> {
 /// Bounded in time; whatever the startup files print around the markers is ignored.
 fn ask_shell(shell: &Path) -> Vec<PathBuf> {
     let script = format!("printf '%s%s%s' '{START}' \"$PATH\" '{END}'");
-    let Ok(mut child) = Command::new(shell).args(["-l", "-i", "-c", &script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn() else { return vec![] };
+    let mut cmd = Command::new(shell);
+    cmd.args(["-l", "-i", "-c", &script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let Ok(mut child) = crate::platform::own_group(&mut cmd).spawn() else { return vec![] };
     let pid = child.id();
     let Some(mut out) = child.stdout.take() else { return vec![] };
     let reader = std::thread::spawn(move || {
@@ -83,7 +90,7 @@ fn ask_shell(shell: &Path) -> Vec<PathBuf> {
             Ok(Some(_)) => break,
             Ok(None) if started.elapsed() < SHELL_TIMEOUT => std::thread::sleep(Duration::from_millis(25)),
             _ => {
-                let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                crate::platform::kill_tree(pid);
                 let _ = child.kill();
                 let _ = child.wait();
                 break;
@@ -98,8 +105,8 @@ static SHELL_DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
 /// `PATH` of the user's login shell. Asked once per run; callers arriving meanwhile wait for it.
 pub fn shell_dirs() -> &'static [PathBuf] {
     SHELL_DIRS.get_or_init(|| {
-        // Tests and scripted runs can skip the probe.
-        if std::env::var_os("TEKBOARD_NO_SHELL_PATH").is_some() {
+        // Tests and scripted runs can skip the probe; Windows has no login shell to ask.
+        if std::env::var_os("TEKBOARD_NO_SHELL_PATH").is_some() || cfg!(windows) {
             return vec![];
         }
         match std::env::var_os("SHELL").map(PathBuf::from).filter(|s| s.is_absolute() && is_executable(s)) {
@@ -148,12 +155,27 @@ pub fn sources() -> Vec<(&'static str, Vec<PathBuf>)> {
     vec![("path", process_dirs()), ("user", home().map(|h| user_dirs(&h)).unwrap_or_default()), ("shell", shell_dirs().to_vec())]
 }
 
+/// File names `name` may have in a folder: itself, and on Windows with each `PATHEXT` extension.
+fn file_names(name: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let mut v = vec![name.to_string()];
+        v.extend(crate::platform::exe_extensions().into_iter().map(|e| format!("{name}{e}")));
+        v
+    }
+    #[cfg(not(windows))]
+    {
+        vec![name.to_string()]
+    }
+}
+
 pub fn find_in(name: &str, sources: &[(&'static str, Vec<PathBuf>)]) -> Option<Found> {
     // A name with a slash is a path, not something to search for.
-    if name.is_empty() || name.contains('/') {
+    if name.is_empty() || crate::platform::is_path_like(name) {
         return None;
     }
-    sources.iter().find_map(|(source, dirs)| dirs.iter().map(|d| d.join(name)).find(|p| is_executable(p)).map(|path| Found { path, source }))
+    let names = file_names(name);
+    sources.iter().find_map(|(source, dirs)| dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| is_executable(p)).map(|path| Found { path, source }))
 }
 
 /// The program `name`, wherever the user's terminal would find it.
@@ -186,9 +208,10 @@ pub fn child_path() -> OsString {
 
 /// A command for `program` (a name or a path), resolved like `find` and given the completed `PATH`.
 pub fn command(program: &str) -> Command {
-    let resolved = if program.contains('/') { PathBuf::from(program) } else { which(program).unwrap_or_else(|| PathBuf::from(program)) };
+    let resolved = if crate::platform::is_path_like(program) { PathBuf::from(program) } else { which(program).unwrap_or_else(|| PathBuf::from(program)) };
     let mut cmd = Command::new(resolved);
     cmd.env("PATH", child_path());
+    crate::platform::no_window(&mut cmd);
     scrub_env(&mut cmd);
     cmd
 }
@@ -206,7 +229,9 @@ pub fn scrub_env(cmd: &mut Command) {
 
 /// First line a program prints for `args`, within `timeout`. `Err` says why there is none.
 pub fn first_line(path: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
-    let mut child = Command::new(path).args(args).env("PATH", child_path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(path);
+    cmd.args(args).env("PATH", child_path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = crate::platform::no_window(&mut cmd).spawn().map_err(|e| e.to_string())?;
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -232,9 +257,10 @@ pub fn first_line(path: &Path, args: &[&str], timeout: Duration) -> Result<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
+    #[cfg(unix)]
     fn exe(dir: &Path, name: &str, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(dir).unwrap();
         let p = dir.join(name);
         std::fs::write(&p, script).unwrap();
@@ -242,6 +268,7 @@ mod tests {
         p
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_program_missing_from_the_desktop_path_is_found_in_a_user_folder() {
         let tmp = tempfile::tempdir().unwrap();
@@ -255,6 +282,7 @@ mod tests {
         assert_eq!(find_in("claude", &sources), Some(Found { path: tool, source: "user" }));
     }
 
+    #[cfg(unix)]
     #[test]
     fn sources_are_tried_in_order_and_only_executables_count() {
         let tmp = tempfile::tempdir().unwrap();
@@ -272,6 +300,7 @@ mod tests {
         assert_eq!(find_in("absent", &sources), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn version_managers_are_looked_up_newest_first() {
         let tmp = tempfile::tempdir().unwrap();
@@ -291,6 +320,7 @@ mod tests {
         assert!(parse_shell_path(&format!("{START}/usr/bin")).is_empty(), "a cut answer is not trusted");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_real_shell_is_asked_and_a_hanging_one_is_given_up_on() {
         let tmp = tempfile::tempdir().unwrap();
@@ -303,6 +333,7 @@ mod tests {
         assert!(ask_shell(Path::new("/nonexistent/shell")).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn first_line_reports_version_failure_and_silence() {
         let tmp = tempfile::tempdir().unwrap();
@@ -316,5 +347,20 @@ mod tests {
         let slow = exe(tmp.path(), "slow", "#!/bin/sh\nsleep 30\n");
         assert!(first_line(&slow, &[], Duration::from_millis(200)).unwrap_err().contains("no answer"));
         assert!(first_line(&tmp.path().join("gone"), &[], t).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_bare_name_finds_the_program_with_its_windows_extension() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("tool.txt"), "not a program").unwrap();
+        std::fs::write(b.join("tool.cmd"), "@echo 1.0").unwrap();
+        let sources = vec![("path", vec![a.clone()]), ("user", vec![b.clone()])];
+        assert_eq!(find_in("tool", &sources), Some(Found { path: b.join("tool.cmd"), source: "user" }));
+        assert_eq!(find_in(r"..\b\tool", &sources), None, "a path is not searched");
+        assert_eq!(first_line(&b.join("tool.cmd"), &[], Duration::from_secs(10)).unwrap(), "1.0");
     }
 }

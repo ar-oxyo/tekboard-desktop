@@ -1,4 +1,4 @@
-// Today's widgets on a 12-column grid (one column below 56rem of content). Out of edit mode
+// Today's widgets on a 12-column grid (two columns below 56rem of content: the indicators side by side). Out of edit mode
 // nothing moves: no handle, no drag. In edit mode each widget gets a frame with a grip (drag
 // it, or arrow keys), its width and a remove button; a dashed box shows where it will land.
 import { GripVertical, LayoutGrid, Plus, RotateCcw, X } from "lucide-react";
@@ -8,6 +8,8 @@ import { Button, cn, IconButton } from "../../components/ui";
 import { t } from "../../lib/i18n";
 import { addWidget, available, DEFAULT_LAYOUT, dropIndex, moveTo, nextSize, removeWidget, WIDGETS, type TodayLayout, type WidgetId } from "./layout";
 
+/** Narrow: the four indicators go two by two, everything else takes the full row. */
+const narrow = (id: string) => (id.startsWith("tile.") ? "col-span-1" : "col-span-2");
 const SPAN: Record<number, string> = { 3: "@4xl:col-span-3", 4: "@4xl:col-span-4", 6: "@4xl:col-span-6", 8: "@4xl:col-span-8", 12: "@4xl:col-span-12" };
 const LABEL = new Map(WIDGETS.map((w) => [w.id, w.label]));
 
@@ -72,12 +74,12 @@ export function WidgetGrid({ layout, onChange, edit, onDone, render }: { layout:
         </div>
       )}
       {layout.items.length === 0 && <p className="py-10 text-center text-sm text-muted">{t("Aucun widget. Ajoute-en, ou reviens à la disposition d'origine.")}</p>}
-      <div className="grid grid-cols-1 items-start gap-x-4 gap-y-7 @4xl:grid-cols-12">
+      <div className="grid grid-cols-2 items-start gap-x-4 gap-y-7 @4xl:grid-cols-12">
         {shown.map((item) =>
           item.ghost ? (
-            <div key={`ghost-${item.id}`} className={cn("min-h-24 rounded-(--radius-card) border-2 border-dashed border-accent/50 bg-accent-soft/40", SPAN[item.size])} aria-hidden />
+            <div key={`ghost-${item.id}`} className={cn("min-h-24 rounded-(--radius-card) border-2 border-dashed border-accent/50 bg-accent-soft/40", narrow(item.id), SPAN[item.size])} aria-hidden />
           ) : (
-            <div key={item.id} ref={(el) => { if (el) refs.current.set(item.id, el); else refs.current.delete(item.id); }} className={cn("relative min-w-0", SPAN[item.size], edit && "rounded-(--radius-card) outline-1 outline-offset-4 outline-line-strong outline-dashed")}>
+            <div key={item.id} ref={(el) => { if (el) refs.current.set(item.id, el); else refs.current.delete(item.id); }} className={cn("relative min-w-0", narrow(item.id), SPAN[item.size], edit && "rounded-(--radius-card) outline-1 outline-offset-4 outline-line-strong outline-dashed")}>
               {edit && (
                 <div className="absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-(--btn-radius) bg-raised px-1 shadow-(--shadow-pop)">
                   <button type="button" className="flex h-7 cursor-grab items-center gap-1 px-1.5 text-xs text-muted active:cursor-grabbing" onPointerDown={(e) => start(e, item.id)} onKeyDown={(e) => key(e, item.id)} aria-label={t("Déplacer {w} (flèches)", { w: LABEL.get(item.id) ?? item.id })} title={t("Glisser, ou flèches du clavier")}>

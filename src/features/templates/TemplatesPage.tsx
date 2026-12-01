@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Copy, FileText, FolderInput, LayoutTemplate, Pencil, Share2, Star, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Menu, MenuItem } from "../../components/Menu";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { Badge, Button, Card, cn, EmptyState, ErrorNote, Field, Input, PageHeader, Spinner } from "../../components/ui";
@@ -10,7 +11,7 @@ import { formatBytes, tildify } from "../../lib/format";
 import { keys, useHome, useRepos, useSettings, useTemplates } from "../../lib/hooks";
 import { repoOptions } from "../../lib/repos";
 import { useUi } from "../../lib/store";
-import { t } from "../../lib/i18n";
+import { plural, t } from "../../lib/i18n";
 
 export function TemplatesPage() {
   const templates = useTemplates();
@@ -63,7 +64,7 @@ export function TemplatesPage() {
         <ErrorNote>{asAppError(templates.error).message}</ErrorNote>
       ) : list.length === 0 ? (
         <Card>
-          <EmptyState icon={<LayoutTemplate className="size-6" />} title={t("Aucun modèle")} action={<Button onClick={() => void browse()}>{t("Importer un dossier…")}</Button>}>
+          <EmptyState seed="templates" icon={<LayoutTemplate className="size-6" />} title={t("Aucun modèle")} action={<Button onClick={() => void browse()}>{t("Importer un dossier…")}</Button>}>
             Importe n'importe quel dossier (un ancien projet, ton propre squelette) pour le réutiliser au prochain.
           </EmptyState>
         </Card>
@@ -100,7 +101,7 @@ function TemplateCard({ template, active, onSelect }: { template: TemplateSummar
         {isDefault && <Star className="size-3.5 text-accent" fill="currentColor" aria-label={t("Modèle par défaut")} />}
       </span>
       <span className="mt-1 flex items-center gap-1.5">
-        <Badge>{template.fileCount} files</Badge>
+        <Badge>{plural(template.fileCount, "{n} fichier", "{n} fichiers")}</Badge>
         {template.builtin && <Badge>built-in</Badge>}
       </span>
     </button>
@@ -165,31 +166,33 @@ function TemplateDetail({ template, onDeleted, onCreated }: { template: Template
         {template.description && <p className="selectable mt-1 text-sm text-muted">{template.description}</p>}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Select className="w-56" value={null} label={t("Appliquer à un projet")} placeholder={t("Appliquer à un projet")} search onChange={(path) => path && openLauncher({ mode: "existing", path, templateId: template.id })} options={repoOptions(repos.data ?? [])} />
-          <Button size="sm" variant="ghost" icon={<Star className="size-3.5" fill={isDefault ? "currentColor" : "none"} />} onClick={() => setDefault.mutate()}>
-            {isDefault ? t("Par défaut pour les nouveaux projets") : t("Définir par défaut")}
-          </Button>
-          <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} title={t("Ouvre le dossier du modèle dans ton IDE")} onClick={() => edit.mutate()}>
-            Modifier les fichiers
-          </Button>
-          <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} busy={duplicate.isPending} onClick={() => duplicate.mutate()}>
-            Dupliquer
-          </Button>
-          <Button size="sm" variant="ghost" icon={<Share2 className="size-3.5" />} onClick={() => useUi.getState().openShare({ kind: "template", id: template.id })}>
-            {t("Partager")}
+          <Button size="sm" icon={<Pencil className="size-3.5" />} title={t("Ouvre le dossier du modèle dans ton IDE")} onClick={() => edit.mutate()}>
+            {t("Modifier les fichiers")}
           </Button>
           {armed ? (
             <>
               <Button size="sm" variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
-                Supprimer définitivement
+                {t("Supprimer définitivement")}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setArmed(false)}>
                 {t("Garder")}
               </Button>
             </>
           ) : (
-            <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={() => setArmed(true)}>
-              {t("Supprimer")}
-            </Button>
+            <Menu label={t("Autres actions")}>
+              <MenuItem icon={<Star className="size-4" fill={isDefault ? "currentColor" : "none"} />} onSelect={() => setDefault.mutate()}>
+                {isDefault ? t("Par défaut pour les nouveaux projets") : t("Définir par défaut")}
+              </MenuItem>
+              <MenuItem icon={<Copy className="size-4" />} onSelect={() => duplicate.mutate()}>
+                {t("Dupliquer")}
+              </MenuItem>
+              <MenuItem icon={<Share2 className="size-4" />} onSelect={() => useUi.getState().openShare({ kind: "template", id: template.id })}>
+                {t("Partager")}
+              </MenuItem>
+              <MenuItem icon={<Trash2 className="size-4" />} danger onSelect={() => setArmed(true)}>
+                {t("Supprimer")}
+              </MenuItem>
+            </Menu>
           )}
         </div>
       </div>
@@ -227,7 +230,7 @@ function TemplateDetail({ template, onDeleted, onCreated }: { template: Template
               <ErrorNote>{asAppError(preview.error).message}</ErrorNote>
             </div>
           ) : preview.data?.text == null ? (
-            <p className="p-4 text-xs text-muted">{preview.data ? `Binary file · ${formatBytes(preview.data.size)}` : t("Choisis un fichier")}</p>
+            <p className="p-4 text-xs text-muted">{preview.data ? t("Fichier binaire · {s}", { s: formatBytes(preview.data.size) }) : t("Choisis un fichier")}</p>
           ) : (
             <pre className="p-4 font-mono text-xs leading-[1.6] whitespace-pre text-fg" style={{ tabSize: 4 }}>
               {preview.data.text}

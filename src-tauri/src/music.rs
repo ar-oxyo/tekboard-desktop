@@ -61,6 +61,9 @@ pub fn parse_mpris(json: &str, player: &str) -> Option<NowPlaying> {
 }
 
 pub fn mpris_now() -> Result<Option<NowPlaying>> {
+    if crate::platform::linux_only() {
+        return Err(AppError::new("no_mpris", "Le lecteur de musique de l'ordinateur (MPRIS) ne se lit que sous Linux : connecte ton compte Spotify à la place."));
+    }
     if crate::toolenv::which("busctl").is_none() {
         return Err(AppError::new("no_busctl", "busctl est introuvable : la lecture du lecteur de musique (MPRIS) demande systemd."));
     }
@@ -92,7 +95,7 @@ pub fn cover_allowed(url: &str) -> bool {
 /// A cover the player saved locally (`file://…` in the home folder): a small PNG or JPEG only.
 fn local_cover(url: &str) -> Option<String> {
     let path = std::path::PathBuf::from(url.strip_prefix("file://")?);
-    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    let home = crate::platform::home_canonical()?;
     let real = std::fs::canonicalize(&path).ok()?;
     let meta = std::fs::metadata(&real).ok()?;
     let kind = match real.extension()?.to_str()?.to_ascii_lowercase().as_str() {
@@ -146,10 +149,7 @@ static ACCESS: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
 
 fn random_token(n: usize) -> String {
     let mut bytes = vec![0u8; n];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut bytes);
-    }
+    crate::platform::fill_random(&mut bytes);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 

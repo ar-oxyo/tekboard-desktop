@@ -7,6 +7,7 @@ import { api, asAppError, type Analytics, type DayCount, type RepoStat } from ".
 import { timeAgo } from "../../lib/format";
 import { useSettings } from "../../lib/hooks";
 import { AcademicSection, useCapped } from "./Academic";
+import { useLite } from "../../components/lite";
 import { locale, plural, t } from "../../lib/i18n";
 
 // Chart colours come from the design: your work in blue ink, others' in teal.
@@ -71,7 +72,7 @@ function Body({ a }: { a: Analytics }) {
     <div className="flex flex-col gap-10">
       <Section id="rythme" className="scroll-mt-4" title={t("Rythme")} meta={t("53 dernières semaines, d'après git")}>
         <div className="mt-3 flex flex-col gap-4">
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 @3xl:grid-cols-4">
             <Stat label={t("Tes commits")} value={a.myCommits.toLocaleString(locale())} note={plural(a.repos.filter((r) => r.mine > 0).length, "{n} dépôt", "{n} dépôts")} />
             <Stat label={t("Jours actifs")} value={String(a.activeDays)} note={t("sur les 53 dernières semaines")} />
             <Stat label={t("Série en cours")} value={plural(a.currentStreak, "{n} jour", "{n} jours")} note={t("record : {n}", { n: a.longestStreak })} />
@@ -83,7 +84,7 @@ function Body({ a }: { a: Analytics }) {
               <Heatmap days={a.days} />
             </div>
           </Card>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
             <Card>
               <CardTitle>{t("Tes commits par mois")}</CardTitle>
               <div className="px-4 pt-4 pb-3">
@@ -102,7 +103,7 @@ function Body({ a }: { a: Analytics }) {
       </Section>
 
       <Section id="projets" className="scroll-mt-4" title={t("Projets")} meta={t("{solo} en solo · {shared} partagés", { solo: a.soloRepos, shared: a.sharedRepos })}>
-        <div className="mt-3 grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        <div className="mt-3 grid grid-cols-1 items-start gap-4 @5xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
           <RepoCard repos={a.repos} />
           <Card>
             <CardTitle>{t("Langages")}</CardTitle>
@@ -124,12 +125,20 @@ function Body({ a }: { a: Analytics }) {
   );
 }
 
-export function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
-  return (
-    <Card className="px-4 py-4">
+/** A key figure. In light mode the same figure without its card: less decoration, same content. */
+export function Stat({ label, value, note, title }: { label: string; value: string; note?: string; title?: string }) {
+  const lite = useLite();
+  const body = (
+    <>
       <p className="text-xs text-muted">{label}</p>
-      <p className="display number-gradient mt-1 text-2xl leading-tight font-medium">{value}</p>
-      {note && <p className="mt-0.5 truncate text-xs text-faint">{note}</p>}
+      <p className="display number-gradient mt-1 text-2xl leading-tight font-medium tabular-nums">{value}</p>
+      {note && <p className="mt-0.5 truncate text-xs text-faint" title={note}>{note}</p>}
+    </>
+  );
+  if (lite) return <div className="min-w-0 py-1" title={title}>{body}</div>;
+  return (
+    <Card className="min-w-0 px-4 py-4">
+      <div title={title}>{body}</div>
     </Card>
   );
 }

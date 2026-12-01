@@ -1,9 +1,10 @@
 // Planning data for every screen that shows it: the user's entries, MY Epitech's, and what follows from both.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef } from "react";
-import { api, asAppError, type ScheduleAction, type PlanEvent, type PlanState, type PlanTask } from "../../lib/api";
+import { api, asAppError, type LogtimePlan, type ScheduleAction, type PlanEvent, type PlanState, type PlanTask } from "../../lib/api";
 import { useBoard, usePref, useRepos } from "../../lib/hooks";
 import { busySpans, calItems, DEFAULT_PREFS, withMode, planProjects, projectLoad, type Load, type PlanPrefs } from "../../lib/plan";
+import { planWorkDays } from "../../lib/logtimePlan";
 import { useUi } from "../../lib/store";
 import { t } from "../../lib/i18n";
 
@@ -12,8 +13,15 @@ const EMPTY: PlanState = { tasks: [], events: [], projects: [], log: [] };
 
 export function usePlanPrefs(): [PlanPrefs, (p: PlanPrefs) => void] {
   const [stored, set] = usePref<Partial<PlanPrefs>>("plan.prefs", DEFAULT_PREFS);
+  // The logtime plan, when saved, is the single source of the working days and absences (as in Rust).
+  const [logtime] = usePref<LogtimePlan | null>("logtime.plan", null);
   // Preferences saved before the rhythms had no mode: their ceiling was the user's own.
-  return [useMemo(() => withMode({ ...DEFAULT_PREFS, ...(stored && Object.keys(stored).length && !("mode" in stored) ? { mode: "custom" as const } : {}), ...stored }), [stored]), set];
+  const prefs = useMemo(() => {
+    const base = withMode({ ...DEFAULT_PREFS, ...(stored && Object.keys(stored).length && !("mode" in stored) ? { mode: "custom" as const } : {}), ...stored });
+    return logtime && Array.isArray(logtime.days) ? { ...base, ...planWorkDays(logtime) } : base;
+  }, [stored, logtime]);
+  // Only what the user chose is saved: the days and absences stay derived from the logtime plan.
+  return [prefs, (p) => set({ ...p, workDays: logtime ? (stored?.workDays ?? DEFAULT_PREFS.workDays) : p.workDays, offDates: undefined })];
 }
 
 export function usePlanData() {

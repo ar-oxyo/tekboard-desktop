@@ -1,7 +1,7 @@
 // Prompt manager: read, edit and personalise the instructions TekBoard gives to Claude Code.
 // Defaults ship with the application; your variants ("presets") are stored with your settings.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Copy, Eye, RotateCcw, Save, Share2, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, Copy, Eye, RotateCcw, Save, Share2, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Select } from "../../components/Select";
 import { Badge, Button, Card, cn, ErrorNote, IconButton, Input, PageHeader, Spinner } from "../../components/ui";
@@ -58,22 +58,17 @@ function Editor({ value, onChange, known, readOnly, areaRef }: { value: string; 
   );
 }
 
-export function PromptsPage() {
+export function PromptsPage({ embedded }: { embedded?: boolean } = {}) {
+  const intro = t("Les instructions que TekBoard donne à Claude Code (Artix, moulinette, tests…). Modifie une copie, garde le texte par défaut sous la main.");
   const list = useQuery({ queryKey: ["prompts"], queryFn: api.promptsList, staleTime: 0 });
-  const setPage = useUi((s) => s.setPage);
   const [id, setId] = useState<string | null>(null);
   const current = list.data?.find((p) => p.id === id) ?? list.data?.[0];
   return (
     <>
-      <PageHeader
-        title="Prompts"
-        subtitle={t("Les instructions que TekBoard donne à Claude Code (Artix, moulinette, tests…). Modifie une copie, garde le texte par défaut sous la main.")}
-        actions={
-          <Button variant="ghost" icon={<ArrowLeft className="size-3.5" />} onClick={() => setPage("settings")}>
-            {t("Réglages")}
-          </Button>
-        }
-      />
+      {!embedded && (
+        <PageHeader title="Prompts" subtitle={intro} />
+      )}
+      {embedded && <p className="mb-4 max-w-3xl text-sm text-muted">{intro}</p>}
       {list.isLoading ? (
         <p className="flex items-center gap-2 py-16 text-muted">
           <Spinner /> {t("Chargement…")}

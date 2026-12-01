@@ -2,9 +2,10 @@
 // own. Every action changes the same row (a capture turned into a task is that task), and
 // suggestions (local rules, or Artix when asked) are applied only when clicked.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, Bookmark, Check, Code2, FolderGit2, ListTodo, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Send, Sparkles, SquareTerminal, StickyNote, Trash2, ExternalLink, Inbox as InboxIcon } from "lucide-react";
+import { Archive, ArchiveRestore, Bookmark, Lightbulb, Check, Code2, FolderGit2, ListTodo, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Send, Sparkles, SquareTerminal, StickyNote, Trash2, ExternalLink, Inbox as InboxIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, asAppError, type Capture, type CaptureKind, type CaptureSuggestion, type CaptureView } from "../../lib/api";
+import { guessCategory } from "../../lib/hubIdeas";
 import { codeOf, CTYPE_LABEL, isC, KIND_LABEL, linksOf, shareOf, suggestProject } from "../../lib/brain";
 import { useRepos } from "../../lib/hooks";
 import { useJob } from "../../lib/jobs";
@@ -24,9 +25,9 @@ const VIEWS: Array<{ id: CaptureView; label: string }> = [
   { id: "pinned", label: t("Épinglées") },
   { id: "notes", label: t("Notes") },
   { id: "snippets", label: t("Snippets") },
-  { id: "archived", label: t("Archivées") },
   { id: "all", label: t("Tout") },
 ];
+const ARCHIVED = { id: "archived" as CaptureView, label: t("Archivées") };
 
 export function InboxDialog() {
   const inbox = useUi((s) => s.inbox);
@@ -57,26 +58,32 @@ function Inbox({ initial }: { initial: { view: CaptureView; query: string; focus
   const current = items.find((c) => c.id === selected) ?? items[0] ?? null;
 
   return (
-    <Modal open onClose={close} title={t("Inbox")} description={t("Tes captures, à ranger quand tu as le temps. Recherche : mots, #tag, projet:nom, type:bug, hier.")} width="w-[1080px]">
+    <Modal open onClose={close} title={t("Inbox")} description={t("Tes captures, à ranger quand tu as le temps.")} width="w-[1080px]">
       <div className="flex h-[72vh] min-h-[440px] gap-5">
         <div className="flex w-[340px] shrink-0 flex-col gap-2">
+          <Button variant="primary" size="sm" icon={<Plus className="size-3.5" />} onClick={() => setWriting(true)}>
+            {t("Nouvelle capture")}
+          </Button>
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-            <Input autoFocus={!initial.focus} className="h-8 pl-8 text-sm" placeholder={t("Rechercher une idée…")} value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Input autoFocus={!initial.focus} className="h-8 pl-8 text-sm" placeholder={t("Rechercher… (#tag, projet:nom)")} value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="flex items-center gap-1">
             {VIEWS.map((v) => (
               <button key={v.id} type="button" onClick={() => setView(v.id)} className={cn("h-6 rounded-md px-2 text-2xs transition-colors duration-150", view === v.id ? "bg-accent-soft text-accent-strong" : "text-faint hover:bg-ink/5 hover:text-fg")}>
                 {v.label}
                 {v.id === "inbox" && (count.data ?? 0) > 0 && <span className="ml-1 tabular-nums opacity-70">{count.data}</span>}
               </button>
             ))}
+            <button type="button" onClick={() => setView(ARCHIVED.id)} title={ARCHIVED.label} className={cn("ml-auto h-6 rounded-md px-2 text-2xs transition-colors duration-150", view === ARCHIVED.id ? "bg-accent-soft text-accent-strong" : "text-faint hover:bg-ink/5 hover:text-fg")}>
+              {ARCHIVED.label}
+            </button>
           </div>
           <div className="-mx-1 flex-1 overflow-y-auto px-1">
             {list.isLoading && <Spinner />}
             {list.error && <p className="text-xs text-danger">{asAppError(list.error).message}</p>}
             {!list.isLoading && items.length === 0 && (
-              <EmptyState icon={<InboxIcon className="size-5" />} title={q ? t("Rien ne correspond") : view === "inbox" ? t("Inbox vide") : t("Rien ici")}>
+              <EmptyState seed="inbox" icon={<InboxIcon className="size-5" />} title={q ? t("Rien ne correspond") : view === "inbox" ? t("Inbox vide") : t("Rien ici")}>
                 {!q && view === "inbox" && t("Ctrl+I depuis TekBoard, ou ton raccourci global, pour noter une idée en deux secondes.")}
               </EmptyState>
             )}
@@ -110,9 +117,6 @@ function Inbox({ initial }: { initial: { view: CaptureView; query: string; focus
               ))}
             </ul>
           </div>
-          <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setWriting(true)}>
-            {t("Nouvelle capture")}
-          </Button>
         </div>
         <div className="min-w-0 flex-1 overflow-y-auto border-l border-ink/6 pl-4">
           {writing ? (
@@ -128,7 +132,11 @@ function Inbox({ initial }: { initial: { view: CaptureView; query: string; focus
             </div>
           ) : current ? (
             <Detail key={current.id} c={current} onGone={() => setSelected(null)} />
-          ) : null}
+          ) : (
+            <EmptyState seed="inbox-detail" title={t("Choisis une capture")}>
+              {t("Ou note une idée en deux secondes.")}
+            </EmptyState>
+          )}
         </div>
       </div>
     </Modal>
@@ -192,6 +200,22 @@ function Detail({ c, onGone }: { c: Capture; onGone: () => void }) {
       toast({ kind: "error", title: t("Artix n'est pas disponible"), detail: asAppError(e).message });
     }
   };
+  // A capture that is an idea goes to HUB: it becomes a HUB idea and leaves the inbox.
+  const toHub = async () => {
+    try {
+      const idea = await api.hubIdeaFromCapture(c.id, guessCategory(c.text || c.title));
+      onGone();
+      toast({
+        kind: "ok",
+        title: t("Envoyée vers HUB"),
+        detail: t("Elle t'attend dans HUB › Idées."),
+        action: { label: t("Annuler"), run: () => void api.hubIdeaDelete(idea.id).then(() => api.brainArchive(c.id, false)).catch((e) => toast({ kind: "error", title: t("Impossible"), detail: asAppError(e).message })) },
+      });
+    } catch (e) {
+      toast({ kind: "error", title: t("Capture non envoyée vers HUB"), detail: asAppError(e).message });
+    }
+  };
+  const canHub = c.kind === "idea" && !c.archivedAt;
   const aiReady = provider.data ? provider.data.provider !== "none" && provider.data.configured : false;
 
   return (
@@ -222,6 +246,11 @@ function Detail({ c, onGone }: { c: Capture; onGone: () => void }) {
           </MenuItem>
           {/* What it becomes: one entry instead of four. */}
           <SubMenu icon={<ListTodo className="size-3.5" />} label={t("Transformer en…")}>
+            {canHub && (
+              <MenuItem icon={<Lightbulb className="size-3.5" />} onSelect={() => void toHub()}>
+                {t("Idée HUB")}
+              </MenuItem>
+            )}
             {c.kind !== "task" && (
               <MenuItem icon={<ListTodo className="size-3.5" />} onSelect={() => void convert("task")}>
                 {t("Tâche")}
@@ -344,6 +373,7 @@ function Detail({ c, onGone }: { c: Capture; onGone: () => void }) {
           projectName={projectName}
           similar={similar.data ?? []}
           onConvert={convert}
+          onHub={canHub ? () => void toHub() : undefined}
           onLink={(p) => void run(api.brainSetProject(c.id, p), t("Associée au projet"))}
         />
       )}
@@ -373,8 +403,9 @@ function Chip({ icon, children, onClick }: { icon?: React.ReactNode; children: R
 }
 
 /** Found locally, never applied by themselves. */
-function Suggestions({ c, suggested, projectName, similar, onConvert, onLink }: { c: Capture; suggested: string | null; projectName: (p: string | null) => string | null; similar: Capture[]; onConvert: (k: CaptureKind) => void; onLink: (p: string) => void }) {
+function Suggestions({ c, suggested, projectName, similar, onConvert, onLink, onHub }: { c: Capture; suggested: string | null; projectName: (p: string | null) => string | null; similar: Capture[]; onConvert: (k: CaptureKind) => void; onLink: (p: string) => void; onHub?: () => void }) {
   const chips: React.ReactNode[] = [];
+  if (onHub && (c.ctype === "idea" || !c.ctype)) chips.push(<Chip key="hub" icon={<Lightbulb className="size-3.5" />} onClick={onHub}>{t("Vers HUB")}</Chip>);
   if (suggested && c.ctype === "task") chips.push(<Chip key="tp" icon={<ListTodo className="size-3.5" />} onClick={() => void api.brainSetProject(c.id, suggested).then(() => onConvert("task"))}>{t("Tâche du projet {p}", { p: projectName(suggested) ?? "" })}</Chip>);
   else if (suggested) chips.push(<Chip key="p" icon={<FolderGit2 className="size-3.5" />} onClick={() => onLink(suggested)}>{t("Lier à {p}", { p: projectName(suggested) ?? "" })}</Chip>);
   if (c.ctype === "task" && !(suggested && c.ctype === "task")) chips.push(<Chip key="t" icon={<ListTodo className="size-3.5" />} onClick={() => onConvert("task")}>{t("Transformer en tâche")}</Chip>);

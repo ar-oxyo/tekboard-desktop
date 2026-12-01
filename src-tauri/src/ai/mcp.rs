@@ -1,25 +1,67 @@
 //! `tekboard mcp --socket <path>`: the MCP server Claude Code starts (stdio, JSON-RPC 2.0, one
 //! message per line). It only relays: `tools/list` and `tools/call` go to the running app over
-//! its socket with the run's token (`TEKBOARD_TOKEN`), and the answer comes back as MCP content.
+//! its socket (a named pipe on Windows) with the run's token (`TEKBOARD_TOKEN`), and the answer comes back as MCP content.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 
 const VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+
+#[cfg(unix)]
+type Conn = (std::os::unix::net::UnixStream, BufReader<std::os::unix::net::UnixStream>);
+#[cfg(windows)]
+type Conn = (Pipe, BufReader<Pipe>);
+
+/// One end of the app's named pipe, shared by the reader and the writer (`&Stream` reads
+/// and writes).
+#[cfg(windows)]
+#[derive(Clone)]
+struct Pipe(std::sync::Arc<interprocess::local_socket::Stream>);
+
+#[cfg(windows)]
+impl std::io::Read for Pipe {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        (&*self.0).read(buf)
+    }
+}
+
+#[cfg(windows)]
+impl Write for Pipe {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        (&*self.0).write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        (&*self.0).flush()
+    }
+}
+
+#[cfg(unix)]
+fn connect(socket: &str) -> Result<Conn, String> {
+    let s = std::os::unix::net::UnixStream::connect(socket).map_err(|e| format!("TekBoard n'est pas joignable ({e}). Est-il ouvert ?"))?;
+    let r = BufReader::new(s.try_clone().map_err(|e| e.to_string())?);
+    Ok((s, r))
+}
+
+/// Windows: `socket` is the name of the app's named pipe.
+#[cfg(windows)]
+fn connect(socket: &str) -> Result<Conn, String> {
+    use interprocess::local_socket::{prelude::*, GenericNamespaced, Stream};
+    let unreachable = |e: std::io::Error| format!("TekBoard n'est pas joignable ({e}). Est-il ouvert ?");
+    let s = Stream::connect(socket.to_ns_name::<GenericNamespaced>().map_err(unreachable)?).map_err(unreachable)?;
+    let p = Pipe(std::sync::Arc::new(s));
+    Ok((p.clone(), BufReader::new(p)))
+}
 
 struct Link {
     token: String,
     socket: String,
-    conn: Option<(UnixStream, BufReader<UnixStream>)>,
+    conn: Option<Conn>,
 }
 
 impl Link {
     fn ask(&mut self, op: &str, name: Option<&str>, args: Option<&Value>) -> Result<Value, String> {
         if self.conn.is_none() {
-            let s = UnixStream::connect(&self.socket).map_err(|e| format!("TekBoard n'est pas joignable ({e}). Est-il ouvert ?"))?;
-            let r = BufReader::new(s.try_clone().map_err(|e| e.to_string())?);
-            self.conn = Some((s, r));
+            self.conn = Some(connect(&self.socket)?);
         }
         let (w, r) = self.conn.as_mut().ok_or("pas de connexion")?;
         let req = json!({"token": self.token, "op": op, "name": name, "args": args});
@@ -107,27 +149,22 @@ pub fn main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::net::UnixListener;
 
-    #[test]
-    fn json_rpc_round_trip_through_a_fake_app() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("s.sock");
-        let listener = UnixListener::bind(&path).unwrap();
-        std::thread::spawn(move || {
-            let (s, _) = listener.accept().unwrap();
-            let mut w = s.try_clone().unwrap();
-            for line in BufReader::new(s).lines() {
-                let req: Value = serde_json::from_str(&line.unwrap()).unwrap();
-                let ans = match (req["token"].as_str(), req["op"].as_str()) {
-                    (Some("t"), Some("list")) => json!({"ok": true, "result": [{"name": "get_today", "description": "d", "inputSchema": {"type": "object"}}]}),
-                    (Some("t"), Some("call")) if req["name"] == "get_today" => json!({"ok": true, "result": {"jour": "lundi 2"}}),
-                    _ => json!({"ok": false, "error": "refusé"}),
-                };
-                writeln!(w, "{ans}").unwrap();
-            }
-        });
-        let mut link = Link { token: "t".into(), socket: path.to_string_lossy().into_owned(), conn: None };
+    /// What the running app answers, over whatever local socket the system has.
+    fn fake_app(input: impl std::io::Read, mut w: impl Write) {
+        for line in BufReader::new(input).lines() {
+            let req: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            let ans = match (req["token"].as_str(), req["op"].as_str()) {
+                (Some("t"), Some("list")) => json!({"ok": true, "result": [{"name": "get_today", "description": "d", "inputSchema": {"type": "object"}}]}),
+                (Some("t"), Some("call")) if req["name"] == "get_today" => json!({"ok": true, "result": {"jour": "lundi 2"}}),
+                _ => json!({"ok": false, "error": "refusé"}),
+            };
+            writeln!(w, "{ans}").unwrap();
+        }
+    }
+
+    fn round_trip(socket: String) {
+        let mut link = Link { token: "t".into(), socket, conn: None };
         let init = reply(&mut link, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
         assert!(reply(&mut link, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_none(), "notifications get no answer");
@@ -140,5 +177,33 @@ mod tests {
         assert_eq!(refused["result"]["isError"], true);
         let unknown = reply(&mut link, &json!({"jsonrpc": "2.0", "id": 5, "method": "nope"})).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn json_rpc_round_trip_through_a_fake_app() {
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            let w = s.try_clone().unwrap();
+            fake_app(s, w);
+        });
+        round_trip(path.to_string_lossy().into_owned());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn json_rpc_round_trip_through_a_fake_app_over_a_named_pipe() {
+        use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions};
+        let name = format!("tekboard-test-{}-{}", std::process::id(), crate::ai::ipc::random_hex(6));
+        let listener = ListenerOptions::new().name(name.as_str().to_ns_name::<GenericNamespaced>().unwrap()).create_sync().unwrap();
+        std::thread::spawn(move || {
+            let s = listener.accept().unwrap();
+            fake_app(&s, &s);
+        });
+        round_trip(name);
     }
 }

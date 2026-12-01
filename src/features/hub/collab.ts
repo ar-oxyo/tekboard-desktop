@@ -8,6 +8,11 @@
 //   member → owner  hub.join    { id }                       (accept, or refresh a copy)
 //   owner → member  hub.state   { id, role, owner, snapshot } | hub.denied { id }
 //   editor → owner  hub.op      { id, op: { add: item } | { toggle: { title, done } } }
+//
+// The messages travel through a `HubTransport`. The stable app has one, Connect on the local
+// network; another one (the alpha cloud relay) can be plugged in with `setHubTransport`
+// without this file, or the stable app, depending on it. Every rule above stays the same
+// whatever carries the messages: the owner's device still checks each role.
 import { create } from "zustand";
 import { api, type HubProject } from "../../lib/api";
 import { t } from "../../lib/i18n";
@@ -41,7 +46,37 @@ async function myNick(): Promise<string> {
   return nick;
 }
 
-const send = (fp: string, msg: Record<string, unknown>) => api.sessionSend(fp, msg).catch(() => undefined);
+/** What carries HUB messages between devices. `to`/`from` are device fingerprints. */
+export interface HubTransport {
+  id: string;
+  /** Sends one message; rejects when the device cannot be reached. */
+  send: (to: string, msg: Record<string, unknown>) => Promise<void>;
+  /** Receives `hub.*` messages; returns how to stop. */
+  listen: (handler: (from: string, msg: Record<string, unknown>) => void) => () => void;
+}
+
+/** Connect: paired devices on the same network, mutual TLS with pinned fingerprints. */
+export const connectTransport: HubTransport = {
+  id: "connect",
+  send: async (to, msg) => void (await api.sessionSend(to, msg)),
+  listen: (handler) => {
+    onSession("hub.", handler);
+    return () => onSession("hub.", () => undefined);
+  },
+};
+
+let transport: HubTransport = connectTransport;
+let stop: (() => void) | null = null;
+
+/** Uses another transport from now on (the previous one stops listening). */
+export function setHubTransport(next: HubTransport) {
+  stop?.();
+  transport = next;
+  stop = transport.listen((from, msg) => void handle(from, msg));
+}
+export const hubTransport = () => transport;
+
+const send = (fp: string, msg: Record<string, unknown>) => transport.send(fp, msg).catch(() => undefined);
 
 /** One of my projects changed: its members that are online get the new state. */
 export async function broadcast(id: number): Promise<number> {
@@ -58,14 +93,14 @@ export async function broadcast(id: number): Promise<number> {
 /** Adds a paired device as a member and sends it the invitation. */
 export async function invite(project: HubProject, fp: string, memberNick: string, memberRole: "editor" | "viewer") {
   await api.hubItemSave({ projectId: project.id, kind: "member", title: memberNick, url: fp, role: memberRole });
-  await api.sessionSend(fp, { t: "hub.invite", id: project.id, name: project.name, role: memberRole, owner: await myNick() });
+  await transport.send(fp, { t: "hub.invite", id: project.id, name: project.name, role: memberRole, owner: await myNick() });
 }
 
 /** Accepts an invitation: asks the owner's device for the project. */
 export async function accept(i: HubInvite) {
   asked.add(keyOf(i.from, i.id));
   useHubInvites.getState().drop(i);
-  await api.sessionSend(i.from, { t: "hub.join", id: i.id });
+  await transport.send(i.from, { t: "hub.join", id: i.id });
 }
 
 /** Asks the owner's device for the latest state of a copy. */
@@ -73,7 +108,7 @@ export async function refresh(copy: HubProject): Promise<boolean> {
   if (!copy.owner || copy.remoteId === null) return false;
   asked.add(keyOf(copy.owner, copy.remoteId));
   try {
-    await api.sessionSend(copy.owner, { t: "hub.join", id: copy.remoteId });
+    await transport.send(copy.owner, { t: "hub.join", id: copy.remoteId });
     return true;
   } catch {
     return false;
@@ -86,7 +121,7 @@ export type HubOp = { add: { kind: "milestone" | "link" | "log" | "decision"; ti
 export async function propose(copy: HubProject, op: HubOp) {
   if (!copy.owner || copy.remoteId === null) throw new Error(t("Copie sans propriétaire"));
   asked.add(keyOf(copy.owner, copy.remoteId));
-  await api.sessionSend(copy.owner, { t: "hub.op", id: copy.remoteId, op: { ...op, author: await myNick() } });
+  await transport.send(copy.owner, { t: "hub.op", id: copy.remoteId, op: { ...op, author: await myNick() } });
 }
 
 async function handle(from: string, msg: Record<string, unknown>) {
@@ -147,4 +182,4 @@ async function handle(from: string, msg: Record<string, unknown>) {
   }
 }
 
-onSession("hub.", (from, msg) => void handle(from, msg));
+setHubTransport(connectTransport);

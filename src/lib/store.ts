@@ -1,10 +1,10 @@
 import { create } from "zustand";
 import type { PlanEvent, PlanTask } from "./api";
 
-export type Page = "overview" | "projects" | "hub" | "git" | "library" | "testing" | "subjects" | "analytics" | "templates" | "myepitech" | "logtime" | "cozy" | "settings" | "prompts" | "agenda" | "skilltree" | "credits" | "playground" | "arena" | "boards" | "connect" | "live" | "space";
+export type Page = "overview" | "projects" | "ideas" | "constellation" | "hub" | "git" | "library" | "testing" | "subjects" | "analytics" | "templates" | "myepitech" | "logtime" | "cozy" | "settings" | "prompts" | "agenda" | "skilltree" | "credits" | "playground" | "arena" | "boards" | "connect" | "live" | "space" | "phone";
 
 /** Sidebar order. Ctrl+1 to Ctrl+9 open the first nine. */
-export const PAGES: Page[] = ["overview", "projects", "hub", "agenda", "git", "testing", "library", "templates", "myepitech", "skilltree", "credits", "logtime", "subjects", "analytics", "cozy", "settings", "prompts", "playground", "arena", "boards", "connect", "live", "space"];
+export const PAGES: Page[] = ["overview", "projects", "ideas", "constellation", "hub", "agenda", "git", "testing", "library", "templates", "myepitech", "skilltree", "credits", "logtime", "subjects", "analytics", "cozy", "settings", "prompts", "playground", "arena", "boards", "connect", "live", "space", "phone"];
 
 export interface Toast {
   id: number;
@@ -82,6 +82,12 @@ interface UiState {
   /** People preselected in the share dialog (a TekSpace table). */
   shareTo: string[];
   openShare: (r: import("./api").ShareResource | null, to?: string[]) => void;
+  /** The share sheet is open on its own picker (no resource yet): `note` starts on the note editor. */
+  sharePicking: "pick" | "note" | null;
+  openSharePicker: (start?: "pick" | "note", to?: string[]) => void;
+  /** A received TekShare transfer shown in its "Reçu" card. */
+  received: string | null;
+  openReceived: (id: string | null) => void;
   closeAssistant: () => void;
   /** Conversation shown in Artix's panel, and the turn being answered. */
   artixThread: number | null;
@@ -102,6 +108,8 @@ interface UiState {
   closeInbox: () => void;
   /** Day the Planning screen should show next time it opens (ms). */
   planDate: number | null;
+  /** One-shot: Planning opens on this view (`agenda`, `activities`, `prereg`, `journal`). */
+  planView: "agenda" | "activities" | "prereg" | "journal" | null;
   openPlanning: (date?: number) => void;
   toasts: Toast[];
   toast: (t: Omit<Toast, "id">) => void;
@@ -112,7 +120,8 @@ let nextToast = 1;
 
 export const useUi = create<UiState>((set, get) => ({
   page: "overview",
-  setPage: (page) => set({ page }),
+  // Prompts and Cozy Fox live inside Settings (one level of tabs): the old page ids still work.
+  setPage: (page) => set(page === "prompts" || page === "cozy" ? { page: "settings", settingsTab: page } : { page }),
   shortcutsOpen: false,
   gitRepo: null,
   openGit: (gitRepo) => set({ gitRepo, page: "git", sheetPath: null, paletteOpen: false }),
@@ -153,7 +162,11 @@ export const useUi = create<UiState>((set, get) => ({
   },
   share: null,
   shareTo: [],
-  openShare: (share, to) => set({ share, shareTo: to ?? [], paletteOpen: false }),
+  openShare: (share, to) => set({ share, sharePicking: null, shareTo: to ?? [], paletteOpen: false }),
+  sharePicking: null,
+  openSharePicker: (start = "pick", to) => set({ share: null, sharePicking: start, shareTo: to ?? [], paletteOpen: false }),
+  received: null,
+  openReceived: (received) => set({ received }),
   closeAssistant: () => set({ assistantOpen: false, assistantAsk: null }),
   artixThread: (() => {
     // `tekboard.tikaThread`: the same conversation, saved before the assistant was renamed.
@@ -183,6 +196,7 @@ export const useUi = create<UiState>((set, get) => ({
   openInbox: (o) => set({ inbox: { view: o?.view ?? "inbox", query: o?.query ?? "", focus: o?.focus ?? null }, paletteOpen: false, captureOpen: false }),
   closeInbox: () => set({ inbox: null }),
   planDate: null,
+  planView: null,
   openPlanning: (date) => set({ page: "agenda", planDate: date ?? null, sheetPath: null, paletteOpen: false }),
   toasts: [],
   toast: (t) => {

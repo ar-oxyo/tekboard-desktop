@@ -42,7 +42,8 @@ fn local_day(iso: &str) -> Option<String> {
 #[serde(rename_all = "camelCase")]
 pub struct AgendaItem {
     /// `deadline` (hand-in), `start` (a project opens), `activity` (a session of one of your
-    /// projects), `event` (a session listed for the campus), `holiday`.
+    /// projects), `event` (a session listed for the campus), `holiday`, `milestone` (an open
+    /// HUB milestone with a date; `detail` = member in charge).
     pub kind: &'static str,
     pub title: String,
     /// Local day the item is listed under (`YYYY-MM-DD`).
@@ -70,6 +71,14 @@ pub struct AgendaItem {
     /// Whose agenda it comes from: `student`, `aer` (the AER account, see `myaer`) or `both`
     /// (the same session in both agendas, shown once).
     pub account: &'static str,
+    /// Room, from the calendar subscription feed (`calfeed`).
+    pub room: Option<String>,
+    /// Cancelled in the feed, or gone from it while still ahead. Shown struck out, never busy.
+    pub cancelled: bool,
+    /// What the feed changed lately (`new`, `moved`, `room`, `cancelled`), for a few days.
+    pub changed: Option<String>,
+    /// Read from the subscription feed, or confirmed by it.
+    pub feed: bool,
 }
 
 /// `not_registered` → `not registered`.
@@ -116,8 +125,146 @@ pub fn agenda(conn: &Connection, overview: &Overview, board: &[BoardItem]) -> Ag
             merge_aer(&mut a.items, &v);
         }
     }
+    // The calendar subscription feeds, read on their own schedule (`calfeed`).
+    let now = chrono::Utc::now().timestamp();
+    for (account, wanted, my_synced_at, my_events) in [("student", sources.student, overview.synced_at, conn.query_row("SELECT fetched_at FROM my_cache WHERE route = ?1 AND status BETWEEN 200 AND 299", [MY_EVENTS], |r| r.get::<_, i64>(0)).ok()), ("aer", sources.aer, crate::myaer::last_sync(conn), conn.query_row("SELECT fetched_at FROM my_cache_aer WHERE route = ?1 AND status BETWEEN 200 AND 299", [MY_EVENTS], |r| r.get::<_, i64>(0)).ok())] {
+        if !wanted {
+            continue;
+        }
+        let Ok(events) = crate::calfeed::events(conn, account) else { continue };
+        if events.is_empty() {
+            continue;
+        }
+        let ok_at = crate::calfeed::state(conn, account).ok().flatten().and_then(|s| s.ok_at);
+        // MY Epitech's timetable covers a week back and 37 days ahead of its sync.
+        let my_cover = my_events.map(|at| (at - 7 * 86_400, at + 37 * 86_400));
+        merge_feed(&mut a.items, &FeedSide { account, events: &events, ok_at, my_synced_at, my_cover }, now);
+    }
+    a.items.extend(hub_milestones(conn));
     a.items.sort_by_key(sort_key);
     a
+}
+
+/// HUB milestones still open, on their day: your own dates, never busy time.
+fn hub_milestones(conn: &Connection) -> Vec<AgendaItem> {
+    let Ok(all) = crate::hub::dated_milestones(conn) else { return Vec::new() };
+    all.into_iter()
+        .map(|m| AgendaItem {
+            kind: "milestone",
+            title: format!("{} · {}", m.project, m.title),
+            day: m.day,
+            start: None,
+            end: None,
+            module: None,
+            detail: m.assignee,
+            mine: true,
+            mandatory: false,
+            exam: false,
+            repo_path: None,
+            until: None,
+            status: None,
+            event_id: None,
+            project_key: Some(crate::hub::key(m.project_id)),
+            account: "student",
+            room: None,
+            cancelled: false,
+            changed: None,
+            feed: false,
+        })
+        .collect()
+}
+
+/// One account's subscription feed, and how fresh MY Epitech's own answers are beside it.
+pub struct FeedSide<'a> {
+    pub account: &'static str,
+    pub events: &'a [crate::calfeed::FeedEvent],
+    pub ok_at: Option<i64>,
+    pub my_synced_at: Option<i64>,
+    /// Instants (Unix) the cached MY Epitech timetable of this account covers.
+    pub my_cover: Option<(i64, i64)>,
+}
+
+/// Days a change of the feed stays marked on its session.
+const CHANGE_DAYS: i64 = 3;
+
+/// Merges a subscription feed into the agenda. A session MY Epitech already lists (same id in
+/// the feed's UID, or same title at the same start and end) is not repeated: when the feed is
+/// fresher than MY Epitech's cache, its hours and room win and its cancellation is marked.
+/// Other occurrences are added, except those gone from the feed (never invented) and those MY
+/// Epitech, fresher, does not list. TekBoard's own events are not part of this list at all.
+pub fn merge_feed(items: &mut Vec<AgendaItem>, side: &FeedSide, now: i64) {
+    let fresher = side.ok_at.is_some_and(|ok| side.my_synced_at.is_none_or(|my| ok > my));
+    let instant = |x: &str| DateTime::parse_from_rfc3339(x).ok().map(|d| d.timestamp());
+    let (from, to) = (now - crate::calfeed::PAST_DAYS * 86_400, now + crate::calfeed::AHEAD_DAYS * 86_400);
+    let mut taken: HashSet<usize> = HashSet::new();
+    for e in side.events {
+        let (day, at) = if e.all_day {
+            let Ok(d) = NaiveDate::parse_from_str(&e.start, "%Y-%m-%d") else { continue };
+            (e.start.clone(), d.and_hms_opt(12, 0, 0).map(|x| x.and_utc().timestamp()).unwrap_or(0))
+        } else {
+            let (Some(day), Some(at)) = (local_day(&e.start), instant(&e.start)) else { continue };
+            (day, at)
+        };
+        if at < from || at >= to {
+            continue;
+        }
+        let change = (fresher && e.changed_at.is_some_and(|c| now - c <= CHANGE_DAYS * 86_400)).then(|| e.change.clone()).flatten();
+        let id = e.event_id();
+        let title = e.title.trim().to_lowercase();
+        let found = items.iter().enumerate().find(|(i, it)| {
+            !taken.contains(i) && matches!(it.kind, "activity" | "event") && ((id.is_some() && it.event_id == id) || (!e.all_day && it.title.trim().to_lowercase() == title && it.start.as_deref().and_then(instant) == Some(at) && it.end.as_deref().and_then(instant) == e.end.as_deref().and_then(instant)))
+        });
+        if let Some((i, _)) = found {
+            taken.insert(i);
+            let it = &mut items[i];
+            it.feed = true;
+            if it.account != side.account && it.account != "both" {
+                it.account = "both";
+                it.mine = true;
+            }
+            if fresher {
+                if !e.all_day && it.start.as_deref().and_then(instant) != Some(at) {
+                    it.start = Some(e.start.clone());
+                    it.end = e.end.clone();
+                    it.day = day;
+                } else if !e.all_day && e.end.is_some() {
+                    it.end = e.end.clone();
+                }
+                it.room = e.location.clone().or(it.room.take());
+                it.cancelled = e.cancelled();
+                it.changed = change;
+            } else if it.room.is_none() {
+                it.room = e.location.clone();
+            }
+            continue;
+        }
+        if e.status == crate::calfeed::REMOVED || (!fresher && side.my_cover.is_some_and(|(a, b)| at >= a && at < b)) {
+            continue;
+        }
+        let until = e.all_day.then(|| e.end.as_deref().and_then(|x| NaiveDate::parse_from_str(x, "%Y-%m-%d").ok()).map(|d| (d - chrono::Duration::days(1)).format("%Y-%m-%d").to_string())).flatten().filter(|u| *u != e.start);
+        items.push(AgendaItem {
+            kind: "activity",
+            title: e.title.clone(),
+            day,
+            start: (!e.all_day).then(|| e.start.clone()),
+            end: if e.all_day { None } else { e.end.clone() },
+            module: None,
+            detail: None,
+            mine: true,
+            mandatory: false,
+            exam: false,
+            repo_path: None,
+            until,
+            status: None,
+            event_id: id,
+            project_key: None,
+            account: side.account,
+            room: e.location.clone(),
+            cancelled: e.cancelled(),
+            changed: change,
+            feed: true,
+        });
+    }
 }
 
 /// Adds the sessions of the AER account. A session already in the student's agenda (same
@@ -138,7 +285,7 @@ pub fn merge_aer(items: &mut Vec<AgendaItem>, events: &Value) {
             continue;
         }
         let detail = [Some("AER".to_string()), s(&e["unitName"])].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        items.push(AgendaItem { kind: "activity", title, day, start: Some(start), end, module: s(&e["unitCode"]), detail: Some(detail), mine: true, mandatory: false, exam: e["isExam"].as_bool().unwrap_or(false), repo_path: None, until: None, status: Some("registered".into()), event_id: id, project_key: None, account: "aer" });
+        items.push(AgendaItem { kind: "activity", title, day, start: Some(start), end, module: s(&e["unitCode"]), detail: Some(detail), mine: true, mandatory: false, exam: e["isExam"].as_bool().unwrap_or(false), repo_path: None, until: None, status: Some("registered".into()), event_id: id, project_key: None, account: "aer", room: None, cancelled: false, changed: None, feed: false });
     }
 }
 
@@ -157,12 +304,12 @@ fn student_agenda(conn: &Connection, overview: &Overview, board: &[BoardItem]) -
             Some("manual") => "hand-in, typed by you",
             _ => "hand-in",
         };
-        a.items.push(AgendaItem { kind: "deadline", title: b.title.clone(), day: day.clone(), start: b.at.clone(), end: None, module: b.module.clone(), detail: Some(if b.cloned { origin.to_string() } else { format!("{origin} · not cloned") }), mine: true, mandatory: true, exam: false, repo_path: b.repo_path.clone(), until: None, status: None, event_id: None, project_key: b.repo_path.clone().or_else(|| b.my_id.map(|i| format!("my:{i}"))), account: "student" });
+        a.items.push(AgendaItem { kind: "deadline", title: b.title.clone(), day: day.clone(), start: b.at.clone(), end: None, module: b.module.clone(), detail: Some(if b.cloned { origin.to_string() } else { format!("{origin} · not cloned") }), mine: true, mandatory: true, exam: false, repo_path: b.repo_path.clone(), until: None, status: None, event_id: None, project_key: b.repo_path.clone().or_else(|| b.my_id.map(|i| format!("my:{i}"))), account: "student", room: None, cancelled: false, changed: None, feed: false });
     }
     // Projects that open later.
     for p in overview.projects.iter().filter(|p| p.upcoming) {
         if let Some(due) = p.start.as_deref().and_then(deadlines::from_instant) {
-            a.items.push(AgendaItem { kind: "start", title: format!("{} opens", p.name), day: due.day, start: due.at, end: None, module: Some(p.unit_code.clone()).filter(|u| !u.is_empty()), detail: p.unit_name.clone(), mine: true, mandatory: false, exam: false, repo_path: p.repo_path.clone(), until: None, status: None, event_id: None, project_key: Some(p.repo_path.clone().unwrap_or_else(|| format!("my:{}", p.id))), account: "student" });
+            a.items.push(AgendaItem { kind: "start", title: format!("{} opens", p.name), day: due.day, start: due.at, end: None, module: Some(p.unit_code.clone()).filter(|u| !u.is_empty()), detail: p.unit_name.clone(), mine: true, mandatory: false, exam: false, repo_path: p.repo_path.clone(), until: None, status: None, event_id: None, project_key: Some(p.repo_path.clone().unwrap_or_else(|| format!("my:{}", p.id))), account: "student", room: None, cancelled: false, changed: None, feed: false });
         }
     }
     // Your attendance per session, from the activities of your projects: `registered`,
@@ -212,6 +359,10 @@ fn student_agenda(conn: &Connection, overview: &Overview, board: &[BoardItem]) -
                 event_id: id,
                 project_key: project.map(|p| p.repo_path.clone().unwrap_or_else(|| format!("my:{}", p.id))),
                 account: "student",
+                room: None,
+                cancelled: false,
+                changed: None,
+                feed: false,
             });
         }
     }
@@ -224,7 +375,7 @@ fn student_agenda(conn: &Connection, overview: &Overview, board: &[BoardItem]) -
             continue;
         }
         let status = s(&x["status"]);
-        a.items.push(AgendaItem { kind: "activity", title, day, start: Some(start), end: s(&x["endDate"]), module: Some(p.unit_code.clone()).filter(|u| !u.is_empty()), detail: status.as_deref().map(status_text).map(str::to_string), mine: true, mandatory: x["mandatory"].as_bool().unwrap_or(false), exam: false, repo_path: p.repo_path.clone(), until: None, status, event_id: x["eventId"].as_i64(), project_key: Some(p.repo_path.clone().unwrap_or_else(|| format!("my:{}", p.id))), account: "student" });
+        a.items.push(AgendaItem { kind: "activity", title, day, start: Some(start), end: s(&x["endDate"]), module: Some(p.unit_code.clone()).filter(|u| !u.is_empty()), detail: status.as_deref().map(status_text).map(str::to_string), mine: true, mandatory: x["mandatory"].as_bool().unwrap_or(false), exam: false, repo_path: p.repo_path.clone(), until: None, status, event_id: x["eventId"].as_i64(), project_key: Some(p.repo_path.clone().unwrap_or_else(|| format!("my:{}", p.id))), account: "student", room: None, cancelled: false, changed: None, feed: false });
     }
     // Sessions listed for the campus in the synced window.
     match cached(conn, EVENTS) {
@@ -257,6 +408,10 @@ fn student_agenda(conn: &Connection, overview: &Overview, board: &[BoardItem]) -
                     event_id: e["id"].as_i64(),
                     project_key: None,
                     account: "student",
+                    room: None,
+                    cancelled: false,
+                    changed: None,
+                    feed: false,
                 });
             }
         }
@@ -270,7 +425,7 @@ fn student_agenda(conn: &Connection, overview: &Overview, board: &[BoardItem]) -
                 if NaiveDate::parse_from_str(&from, "%Y-%m-%d").is_err() {
                     continue;
                 }
-                a.items.push(AgendaItem { kind: "holiday", title: s(&x["name"]).unwrap_or_else(|| "Public holiday".into()), day: from.clone(), start: None, end: None, module: None, detail: None, mine: true, mandatory: false, exam: false, repo_path: None, until: Some(to).filter(|t| *t != from), status: None, event_id: None, project_key: None, account: "student" });
+                a.items.push(AgendaItem { kind: "holiday", title: s(&x["name"]).unwrap_or_else(|| "Public holiday".into()), day: from.clone(), start: None, end: None, module: None, detail: None, mine: true, mandatory: false, exam: false, repo_path: None, until: Some(to).filter(|t| *t != from), status: None, event_id: None, project_key: None, account: "student", room: None, cancelled: false, changed: None, feed: false });
             }
         }
     }
@@ -335,6 +490,9 @@ pub struct Mark {
     pub mark: Option<f64>,
     pub evaluator: Option<String>,
     pub comment: Option<String>,
+    /// The event part of the title as the site gives it (`Follow-up - 101pong`): the window
+    /// splits the full title into module, kind and name with it.
+    pub event: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -437,7 +595,7 @@ pub fn academic(conn: &Connection, overview: &Overview) -> Academic {
         a.xp_to_next = v["xpToNext"].as_i64();
     }
     if let Ok(v) = cached(conn, "/students/evaluations/marks") {
-        a.marks = v.as_array().into_iter().flatten().filter_map(|m| Some(Mark { date: s(&m["date"]), title: s(&m["activityTitle"]).or_else(|| s(&m["eventTitle"]))?, mark: m["mark"].as_f64(), evaluator: s(&m["evaluator"]), comment: s(&m["comment"]) })).collect();
+        a.marks = v.as_array().into_iter().flatten().filter_map(|m| Some(Mark { date: s(&m["date"]), title: s(&m["activityTitle"]).or_else(|| s(&m["eventTitle"]))?, mark: m["mark"].as_f64(), evaluator: s(&m["evaluator"]), comment: s(&m["comment"]), event: s(&m["eventTitle"]) })).collect();
         a.marks.sort_by(|x, y| y.date.cmp(&x.date));
     }
     match cached(conn, "/students/logtime") {
@@ -478,7 +636,7 @@ mod tests {
     use chrono::Utc;
 
     fn session(id: i64, title: &str, start: &str, end: &str) -> AgendaItem {
-        AgendaItem { kind: "activity", title: title.into(), day: "2026-11-20".into(), start: Some(start.into()), end: Some(end.into()), module: None, detail: None, mine: true, mandatory: false, exam: false, repo_path: None, until: None, status: None, event_id: Some(id), project_key: None, account: "student" }
+        AgendaItem { kind: "activity", title: title.into(), day: "2026-11-20".into(), start: Some(start.into()), end: Some(end.into()), module: None, detail: None, mine: true, mandatory: false, exam: false, repo_path: None, until: None, status: None, event_id: Some(id), project_key: None, account: "student", room: None, cancelled: false, changed: None, feed: false }
     }
 
     #[test]
@@ -495,6 +653,50 @@ mod tests {
         merge_aer(&mut items, &aer);
         assert_eq!(items.iter().map(|i| (i.event_id, i.account)).collect::<Vec<_>>(), vec![(Some(7), "both"), (Some(5), "both"), (Some(9), "aer")]);
         assert_eq!(items[2].detail.as_deref(), Some("AER · Pédagogie"));
+    }
+
+    fn feed_event(uid: &str, title: &str, start: &str, end: &str, room: Option<&str>, status: &str) -> crate::calfeed::FeedEvent {
+        crate::calfeed::FeedEvent { uid: uid.into(), start: start.into(), end: Some(end.into()), all_day: false, title: title.into(), location: room.map(str::to_string), status: status.into(), change: Some("moved".into()), changed_at: Some(FEED_NOW - 3600) }
+    }
+
+    const FEED_NOW: i64 = 1_795_600_000; // 2026-11-25, 10:00 UTC
+
+    #[test]
+    fn a_fresher_feed_sets_hours_and_rooms_and_never_repeats_a_session() {
+        let base = || vec![session(7, "Review", "2026-11-27T10:00:00Z", "2026-11-27T11:00:00Z"), session(5, "Bootstrap", "2026-11-27T14:00:00Z", "2026-11-27T16:00:00Z"), session(8, "Kick-off", "2026-11-28T08:00:00Z", "2026-11-28T09:00:00Z")];
+        let events = vec![
+            // Same id in the UID, one hour later and in another room.
+            feed_event("event-7@my", "Review", "2026-11-27T11:00:00Z", "2026-11-27T12:00:00Z", Some("Salle 204"), "CONFIRMED"),
+            // No id: same title at the same instants (another offset).
+            feed_event("x-abc", "bootstrap ", "2026-11-27T15:00:00+01:00", "2026-11-27T17:00:00+01:00", Some("Amphi"), "CONFIRMED"),
+            // Gone from the feed: the MY session is marked, nothing is added for it.
+            feed_event("event-8@my", "Kick-off", "2026-11-28T08:00:00Z", "2026-11-28T09:00:00Z", None, crate::calfeed::REMOVED),
+            feed_event("event-99@my", "Ghost", "2026-11-29T08:00:00Z", "2026-11-29T09:00:00Z", None, crate::calfeed::REMOVED),
+            // Only in the feed, cancelled: shown, marked.
+            feed_event("y-def", "Workshop", "2026-11-30T08:00:00Z", "2026-11-30T09:00:00Z", Some("Lab"), crate::calfeed::CANCELLED),
+            // Outside the window: ignored.
+            feed_event("z", "Far", "2027-06-01T08:00:00Z", "2027-06-01T09:00:00Z", None, "CONFIRMED"),
+        ];
+        let mut items = base();
+        merge_feed(&mut items, &FeedSide { account: "student", events: &events, ok_at: Some(FEED_NOW), my_synced_at: Some(FEED_NOW - 7200), my_cover: Some((FEED_NOW - 7 * 86_400, FEED_NOW + 37 * 86_400)) }, FEED_NOW);
+        assert_eq!(items.len(), 4, "{items:#?}");
+        assert_eq!((items[0].start.as_deref(), items[0].room.as_deref(), items[0].changed.as_deref(), items[0].feed), (Some("2026-11-27T11:00:00Z"), Some("Salle 204"), Some("moved"), true));
+        assert_eq!((items[1].room.as_deref(), items[1].start.as_deref()), (Some("Amphi"), Some("2026-11-27T14:00:00Z")));
+        assert!(items[2].cancelled && !items[0].cancelled);
+        assert_eq!((items[3].title.as_str(), items[3].cancelled, items[3].account, items[3].room.as_deref()), ("Workshop", true, "student", Some("Lab")));
+
+        // MY Epitech fresher than the feed: its hours stay, nothing is marked, and an
+        // occurrence it does not list in its own window is not added.
+        let mut items = base();
+        merge_feed(&mut items, &FeedSide { account: "student", events: &events, ok_at: Some(FEED_NOW - 7200), my_synced_at: Some(FEED_NOW), my_cover: Some((FEED_NOW - 7 * 86_400, FEED_NOW + 37 * 86_400)) }, FEED_NOW);
+        assert_eq!(items.len(), 3);
+        assert_eq!((items[0].start.as_deref(), items[0].room.as_deref(), items[0].changed.as_deref()), (Some("2026-11-27T10:00:00Z"), Some("Salle 204"), None));
+        assert!(!items[2].cancelled);
+
+        // The AER account's feed: a session already in the student agenda is in both.
+        let mut items = base();
+        merge_feed(&mut items, &FeedSide { account: "aer", events: &events[..1], ok_at: Some(FEED_NOW), my_synced_at: None, my_cover: None }, FEED_NOW);
+        assert_eq!((items.len(), items[0].account), (3, "both"));
     }
 
     fn put(conn: &Connection, route: &str, status: i64, body: &str) {
@@ -548,6 +750,18 @@ mod tests {
         put(&conn, "/peer-evaluations/assignments/me", 200, r#"[{"activityName":"Pitch","status":"submitted","submittedAt":"2026-11-09T13:52:18Z"},{"activityName":"E-mail","status":"pending","submittedAt":null}]"#);
         assert_eq!(agenda(&conn, &o, &board).peer_todo, vec!["E-mail"]);
         assert!(a.notes.is_empty());
+    }
+
+    #[test]
+    fn open_hub_milestones_are_on_their_day_and_never_busy() {
+        let conn = db::open_in_memory().unwrap();
+        let o = school(&conn);
+        let p = crate::hub::save(&conn, &crate::hub::Project { name: "Covoit".into(), ..Default::default() }, 1_794_480_000).unwrap();
+        crate::hub::save_item(&conn, &crate::hub::Item { project_id: p.id, kind: "milestone".into(), title: "Prototype".into(), due_day: Some("2026-12-01".into()), ..Default::default() }, 1_794_480_000).unwrap();
+        let a = agenda(&conn, &o, &[]);
+        let m: Vec<_> = a.items.iter().filter(|i| i.kind == "milestone").cloned().collect();
+        assert_eq!(m.iter().map(|i| (i.title.as_str(), i.day.as_str(), i.project_key.clone())).collect::<Vec<_>>(), vec![("Covoit · Prototype", "2026-12-01", Some(crate::hub::key(p.id)))]);
+        assert!(crate::schedule::busy_from(&[], &m).is_empty());
     }
 
     #[test]
@@ -609,8 +823,10 @@ mod tests {
         put(&conn, "/students/logtime", 200, r#"[{"date":"2026-09-17","log_time":"PT1H30M","promo_log_time":null},{"date":"2026-09-16","log_time":"PT5365S","promo_log_time":"PT1576.857S"},{"date":"bad"}]"#);
         put(&conn, "/evaluations/validations/graph/me", 200, r#"{"nodes":[{"kind":"project","status":"completed"},{"kind":"project","status":"completed"},{"kind":"skill","status":"available"},{"kind":"skill"}]}"#);
         put(&conn, "/units/instances/projects/2/test-results", 200, r#"{"results":[{"properties":{"date":"2026-11-10T12:21:47Z"},"achievementSummary":{"passed":20,"total":24},"codingStyle":{"value":{"major":1,"minor":2}}}]}"#);
+        put(&conn, "/students/evaluations/marks", 200, r#"[{"date":"2026-11-02T10:00:00Z","activityTitle":"G1 - Mathematics - Follow-up - 101pong","eventTitle":"Follow-up - 101pong","mark":14.5,"type":"mark"},{"date":"2026-11-16T10:00:00Z","eventTitle":"MCQ"}]"#);
         let o = myview::overview_at(&conn, &[], now());
         let a = academic(&conn, &o);
+        assert_eq!(a.marks.iter().map(|m| (m.title.as_str(), m.event.as_deref(), m.mark)).collect::<Vec<_>>(), vec![("MCQ", Some("MCQ"), None), ("G1 - Mathematics - Follow-up - 101pong", Some("Follow-up - 101pong"), Some(14.5))], "newest first, with the event part kept");
         assert_eq!((a.credits_acquired, a.credits_total, a.semester), (Some(3), Some(5), Some(1)));
         assert_eq!((a.units[0].validated, a.units[0].total, a.units[0].outcomes.len()), (1, 4, 2));
         assert_eq!(a.units[0].outcomes[0], Outcome { title: "Solve".into(), validated: true, mandatory: true, points: Some(3.0), total: Some(4.0) });

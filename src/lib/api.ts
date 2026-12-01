@@ -37,6 +37,8 @@ export interface Settings {
   terminalRunCmd: string;
   mySyncMinutes: number;
   myAutoReconnect: boolean;
+  /** Minutes between two reads of the agenda subscription feeds (0 = only when asked). */
+  calSyncMinutes: number;
   /** Interface language. */
   language: "fr" | "en";
   /** Only Epitech projects in lists, planning and Artix. */
@@ -72,7 +74,7 @@ export interface BackupManifest {
 }
 export interface UpdateInfo {
   version: string;
-  install: "appimage" | "deb" | "manual";
+  install: "appimage" | "deb" | "nsis" | "manual";
   canInstall: boolean;
   needsPassword: boolean;
   releasesUrl: string;
@@ -122,7 +124,8 @@ export interface Commit {
   date: string;
 }
 
-export type Progress = "todo" | "in_progress" | "done";
+/** The student's own status of a project (TekBoard only): never a hand-in, a validation or a grade. */
+export type Progress = "todo" | "in_progress" | "paused" | "review" | "done";
 export type DeadlineState = "upcoming" | "today" | "overdue" | "closed" | "unknown";
 export type RepoKind = "epitech" | "personal";
 export interface RepoMeta {
@@ -141,6 +144,8 @@ export interface RepoMeta {
   runArgs: string | null;
   /** `hidden` (a copy, a zombie) or `archived`; null = shown. The folder is never touched. */
   visibility: "hidden" | "archived" | null;
+  /** Progress the student estimated, 0 to 100; null when not given (never guessed). */
+  progressPct: number | null;
 }
 /** What MY Epitech says about the project behind a repository. */
 export interface MyLink {
@@ -849,6 +854,16 @@ export interface ConnectConfig {
   interface: string;
   space: boolean;
 }
+/** A TekSpace invitation: names and the host's public fingerprint, never a secret. */
+export interface SpaceInvite {
+  to: string;
+  space: string;
+  name: string;
+  hostNick: string;
+  host: string;
+  v: number;
+}
+
 export interface PeerView {
   fp: string;
   short: string;
@@ -962,7 +977,9 @@ export type ShareResource =
   | { kind: "patch"; repo: string }
   | { kind: "note"; title: string; text: string }
   | { kind: "board"; id: string }
-  | { kind: "config" };
+  | { kind: "config" }
+  /** A file kept with a HUB project, found by its item on the Rust side. */
+  | { kind: "hubFile"; item: number };
 export interface ShareCheck {
   kind: string;
   title: string;
@@ -1288,6 +1305,195 @@ export interface PromptPreview {
   error: string | null;
   warnings: string[];
 }
+// ── MY Epitech, private alpha (Cargo feature `my-write`): these commands exist only in that build.
+export type MyWriteAction = "register" | "unregister";
+export interface MyWriteStatus {
+  available: boolean;
+  enabled: boolean;
+  armed: boolean;
+  connected: boolean;
+  lastWrite: number | null;
+  minIntervalSecs: number;
+  nonceTtlSecs: number;
+}
+export interface MyWriteEvent {
+  id: number;
+  title: string;
+  module: string | null;
+  start: string;
+  end: string | null;
+  registrations: number | null;
+  capacity: number | null;
+  seatsLeft: number | null;
+  full: boolean;
+  deadlineHours: number | null;
+  exam: boolean;
+  slots: boolean;
+  registered: boolean | null;
+  checkedAt: number | null;
+}
+export interface MyWriteEvents {
+  events: MyWriteEvent[];
+  syncedAt: number | null;
+  notes: string[];
+}
+export interface MyWriteRequest {
+  method: string;
+  url: string;
+  headers: Array<[string, string]>;
+  body: string | null;
+}
+export interface MyWritePreview {
+  nonce: string;
+  expiresAt: number;
+  action: MyWriteAction;
+  dryRun: boolean;
+  event: MyWriteEvent;
+  /** The slot, for a session with slots. */
+  slot: MySlot | null;
+  request: MyWriteRequest;
+  destination: string;
+  account: string | null;
+  /** What leaves TekBoard, as codes (`token`, `event_id`, `slot_id`, `empty_body`, `no_body`, `user_agent`). */
+  sentData: string[];
+  registered: boolean | null;
+  stateSource: "site" | "sync" | "unknown";
+  notes: string[];
+  overlaps: string[];
+}
+export interface MyWriteOutcome {
+  action: MyWriteAction;
+  eventId: number;
+  slotId: number | null;
+  dryRun: boolean;
+  sent: boolean;
+  request: MyWriteRequest;
+  httpStatus: number | null;
+  error: { kind: string; status: number; serverMessage: string | null } | null;
+  registered: boolean | null;
+  checkedAt: number | null;
+  confirmed: boolean;
+}
+export interface MyWriteJournalEntry {
+  id: number;
+  at: number;
+  origin: "manual" | "auto";
+  action: MyWriteAction;
+  method: string;
+  route: string;
+  eventId: number;
+  slotId: number | null;
+  title: string;
+  dryRun: boolean;
+  sent: boolean;
+  status: number | null;
+  /** `dry_run`, `confirmed`, `unknown`, `mismatch`, or an error kind. */
+  outcome: string;
+  detail: string | null;
+}
+export type PreregState = "waiting" | "available" | "registering" | "registered" | "full" | "expired" | "failed" | "cancelled";
+export interface MyPrereg {
+  id: number;
+  eventId: number;
+  activityId: number | null;
+  title: string;
+  module: string | null;
+  start: string;
+  end: string | null;
+  closesAt: number;
+  slotIds: number[];
+  priority: number;
+  auto: boolean;
+  consentAt: number | null;
+  state: PreregState;
+  attempts: number;
+  sends: number;
+  errors: number;
+  lastTryAt: number | null;
+  nextTryAt: number | null;
+  result: string | null;
+  slotId: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface MyPreregStatus {
+  items: MyPrereg[];
+  maxActive: number;
+  enabled: boolean;
+  armed: boolean;
+  connected: boolean;
+  nextAt: number | null;
+  wait: "session" | "disabled" | null;
+}
+export interface MyPreregPreview {
+  nonce: string;
+  expiresAt: number;
+  auto: boolean;
+  activity: MyActivity;
+  slots: MySlot[];
+  request: MyWriteRequest;
+  destination: string;
+  account: string | null;
+  sentData: string[];
+  notes: string[];
+  armed: boolean;
+}
+export interface MyPreregNotice {
+  id: number;
+  eventId: number;
+  state: "registered" | "available" | "expired" | "failed";
+  title: string;
+  reason: string | null;
+}
+// ── MY Epitech activities (read only, every build)
+export type MyActivityKind = "exam" | "defense" | "review" | "kickoff" | "followup" | "workshop" | "talk" | "session";
+export interface MyActivity {
+  id: number;
+  activityId: number | null;
+  title: string;
+  module: string | null;
+  moduleName: string | null;
+  kind: MyActivityKind;
+  start: string;
+  end: string | null;
+  rooms: string[];
+  registrations: number | null;
+  capacity: number | null;
+  seatsLeft: number | null;
+  /** `soon`: registration closes within a day. */
+  state: "open" | "soon" | "full" | "closed";
+  closesAt: number;
+  deadlineHours: number | null;
+  slots: boolean;
+  slotsCount: number | null;
+  registered: boolean | null;
+  mySlotStart: string | null;
+  mySlotEnd: string | null;
+  exam: boolean;
+  eligible: boolean;
+}
+export interface MyActivityList {
+  activities: MyActivity[];
+  fetchedAt: number | null;
+  windowDays: number;
+  connected: boolean;
+  notes: string[];
+}
+export interface MySlot {
+  id: number;
+  start: string;
+  end: string | null;
+  taken: boolean | null;
+  mine: boolean;
+  closesAt: number;
+  open: boolean;
+}
+export interface MySlotList {
+  eventId: number;
+  slots: MySlot[];
+  fetchedAt: number | null;
+  note: string | null;
+}
 // ── MY Epitech
 export interface MyStatus {
   windowOpen: boolean;
@@ -1354,7 +1560,7 @@ export interface MyOverview {
   exams: Array<{ label: string; best: number | null; required: number | null; max: number | null }>;
 }
 export interface AgendaItem {
-  kind: "deadline" | "start" | "activity" | "event" | "holiday";
+  kind: "deadline" | "start" | "activity" | "event" | "holiday" | "milestone";
   title: string;
   day: string;
   start: string | null;
@@ -1374,10 +1580,47 @@ export interface AgendaItem {
   projectKey: string | null;
   /** Whose agenda: the student account, the AER one, or the same session in both. */
   account: "student" | "aer" | "both";
+  /** Room, from the agenda subscription feed. */
+  room: string | null;
+  /** Cancelled in the feed, or gone from it while still ahead. */
+  cancelled: boolean;
+  /** What the feed changed lately. */
+  changed: "new" | "moved" | "room" | "cancelled" | null;
+  /** Read from the subscription feed, or confirmed by it. */
+  feed: boolean;
+}
+// ── Agenda subscription (src-tauri/src/calfeed.rs, commands_cal.rs)
+export type CalAccount = "student" | "aer";
+/** One account's feed. The link itself never reaches the window: its host and a masked end only. */
+export interface CalFeedStatus {
+  account: CalAccount;
+  configured: boolean;
+  host: string | null;
+  tail: string | null;
+  fetchedAt: number | null;
+  okAt: number | null;
+  error: string | null;
+  failures: number;
+  /** Sessions ahead read from the feed. */
+  events: number;
+  /** A MY Epitech session of this account is in memory: the link can be fetched from it. */
+  canFetch: boolean;
+  /** Offered: always for the student account, once added for the AER one. */
+  available: boolean;
+}
+export interface CalStatus {
+  minutes: number;
+  feeds: CalFeedStatus[];
+}
+export interface CalRefresh {
+  changes: number;
+  failed: number;
+  feeds: CalFeedStatus[];
 }
 // ── Projet HUB (src-tauri/src/hub.rs)
-export type HubStage = "idea" | "prep" | "dev" | "testing" | "pitch" | "done" | "archived";
-export type HubItemKind = "milestone" | "link" | "file" | "log" | "decision" | "member";
+export type HubStage = "idea" | "concept" | "prototype" | "mvp" | "dev" | "final" | "pitch" | "done" | "archived";
+/** `stage` is written by the backend when the maturity changes (the timeline), never by the window. */
+export type HubItemKind = "milestone" | "link" | "file" | "log" | "decision" | "member" | "stage";
 export interface HubProject {
   id: number;
   name: string;
@@ -1412,6 +1655,14 @@ export interface HubItem {
   role: "editor" | "viewer" | null;
   author: string | null;
   createdAt: number;
+  /** When a milestone was reached (absent for older ones). */
+  doneAt?: number | null;
+}
+/** A text Artix proposes for a project (job `hub-structure`), applied only once accepted. */
+export interface HubFieldProposal {
+  key: string;
+  value: string;
+  why: string;
 }
 export interface HubFacts {
   milestones: number;
@@ -1435,6 +1686,71 @@ export interface HubRepoView {
   commits: Array<{ hash: string; subject: string; author: string; date: string }>;
   week: number;
   remote: string | null;
+}
+
+// ── HUB ideas (src-tauri/src/hub_ideas.rs)
+export type IdeaCategory = "idea" | "phrase" | "problem" | "technology" | "inspiration" | "concept" | "improvement" | "reflection";
+/** Free nodes kept with the ideas. */
+export type IdeaKind = "idea" | "technology" | "research" | "objective" | "resource";
+export type IdeaMaturity = "raw" | "explored" | "solid";
+/** What a link joins. */
+export type NodeKind = "idea" | "project" | "note" | "skill";
+export type GroupInk = "teal" | "aqua" | "sun" | "pink" | "green" | "red" | "ink";
+export interface Idea {
+  id: number;
+  kind: IdeaKind;
+  title: string;
+  body: string;
+  category: IdeaCategory;
+  maturity: IdeaMaturity;
+  x: number | null;
+  y: number | null;
+  groupId: number | null;
+  projectId: number | null;
+  source: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface IdeaGroup {
+  id: number;
+  name: string;
+  color: GroupInk;
+}
+export interface NodeRef {
+  kind: NodeKind;
+  id: string;
+}
+export interface IdeaLink {
+  id: number;
+  a: NodeRef;
+  b: NodeRef;
+  origin: "user" | "suggested";
+  reason: string;
+  createdAt: number;
+}
+export interface NodePlace {
+  kind: NodeKind;
+  id: string;
+  x: number;
+  y: number;
+}
+export interface HubGraph {
+  ideas: Idea[];
+  groups: IdeaGroup[];
+  links: IdeaLink[];
+  places: NodePlace[];
+  projects: Array<{ id: number; name: string; stage: HubStage; pitch: string | null; cover: string | null }>;
+  notes: Array<{ id: number; title: string; ctype: string }>;
+}
+/** A link Artix proposes (job value `suggestion.links`). Nothing is stored before it is accepted. */
+export interface LinkSuggestion {
+  a: NodeRef;
+  b: NodeRef;
+  reason: string;
+}
+export interface RemovedIdea {
+  idea: Idea;
+  links: IdeaLink[];
 }
 
 /** The AER account, connected beside the student one (Settings → Accounts). */
@@ -1463,7 +1779,7 @@ export interface Academic {
   units: Array<{ title: string; grade: string | null; credits: number | null; validated: number; total: number; countsInGpa: boolean | null; alert: string | null; outcomes: Array<{ title: string; validated: boolean; mandatory: boolean; points: number | null; total: number | null }> }>;
   competencies: Array<{ name: string; available: number | null; secure: number | null; reachable: number | null; alert: string | null }>;
   exams: Array<{ label: string; best: number | null; required: number | null; max: number | null }>;
-  marks: Array<{ date: string | null; title: string; mark: number | null; evaluator: string | null; comment: string | null }>;
+  marks: Array<{ date: string | null; title: string; mark: number | null; evaluator: string | null; comment: string | null; event: string | null }>;
   logtime: Array<{ date: string; mine: number; promo: number | null }>;
   tests: Array<{ project: string; module: string; date: string | null; passed: number; total: number; runs: number; styleMajor: number; styleMinor: number }>;
   graph: Array<[string, string, number]>;
@@ -1540,6 +1856,51 @@ export interface Logtime {
   unavailable: string | null;
   today: string;
   weekday: number;
+  /** The personal plan (the default one until the user saves) and what it makes of this week. */
+  plan: LogtimePlan;
+  planSaved: boolean;
+  week: WeekPlan;
+}
+/** Days are 0 = Monday … 6 = Sunday. Personal tracking: MY Epitech's figures are never changed. */
+export interface LogtimePlan {
+  days: number[];
+  weekGoalHours: number;
+  dayGoalHours: Array<number | null>;
+  periods: Array<{ from: string; to: string; days: number[] | null; weekGoalHours: number | null; label: string | null }>;
+  exceptions: Array<{ date: string; rest: boolean; goalHours: number | null }>;
+  vacations: Array<{ from: string; to: string; label: string | null }>;
+}
+export type DayKind = "work" | "rest" | "off" | "vacation";
+export interface DayPlan {
+  date: string;
+  weekday: number;
+  kind: DayKind;
+  due: boolean;
+  /** Seconds: official (MY Epitech) and expected. */
+  done: number;
+  expected: number;
+  late: boolean;
+  today: boolean;
+  future: boolean;
+  exception: boolean;
+  period: boolean;
+}
+export interface WeekPlan {
+  start: string;
+  end: string;
+  doneSeconds: number;
+  goalSeconds: number;
+  remainingSeconds: number;
+  reached: boolean;
+  allOff: boolean;
+  expectedBeforeToday: number;
+  expectedThroughToday: number;
+  deltaSeconds: number;
+  pace: "ahead" | "on_track" | "behind" | "none";
+  todayLeftSeconds: number;
+  daysLeft: number;
+  unallocated: boolean;
+  days: DayPlan[];
 }
 export interface ProjectPlan {
   key: string;
@@ -1563,6 +1924,12 @@ export interface PlanState {
   events: PlanEvent[];
   projects: ProjectPlan[];
   log: WorkLog[];
+  /** `taskId` waits for `dependsOn` (absent from older answers). */
+  deps?: TaskDep[];
+}
+export interface TaskDep {
+  taskId: number;
+  dependsOn: number;
 }
 /** One change of a proposed plan; local times `YYYY-MM-DDTHH:MM`. Applied only after review. */
 export type ScheduleAction =
@@ -1855,6 +2222,8 @@ export const api = {
   myFreeSlots: (eventId: number) => invoke<Array<{ start: string; end: string }>>("my_free_slots", { eventId }),
   planTaskSave: (task: Partial<PlanTask> & { title: string }) => invoke<PlanTask>("plan_task_save", { task }),
   planTaskDelete: (id: number) => invoke<void>("plan_task_delete", { id }),
+  planTaskDepAdd: (task: number, on: number) => invoke<TaskDep[]>("plan_task_dep_add", { task, on }),
+  planTaskDepRemove: (task: number, on: number) => invoke<TaskDep[]>("plan_task_dep_remove", { task, on }),
   planEventSave: (event: Partial<PlanEvent> & { title: string; kind: PlanEventKind; start: number; end: number }) => invoke<PlanEvent>("plan_event_save", { event }),
   planEventDelete: (id: number) => invoke<void>("plan_event_delete", { id }),
   planProjectSet: (key: string, patch: { priority?: number; estimateMin?: number | null; color?: string | null }) => invoke<ProjectPlan>("plan_project_set", { key, patch }),
@@ -1880,6 +2249,7 @@ export const api = {
   appResetAll: (confirm: string) => invoke<void>("app_reset_all", { confirm }),
   appRestart: () => invoke<void>("app_restart"),
   updateInfo: () => invoke<UpdateInfo>("update_info"),
+  appChannel: () => invoke<import("./channel").AppChannel>("app_channel"),
   updateCheck: () => invoke<UpdateAvailable | null>("update_check"),
   updateInstall: () => invoke<void>("update_install"),
   updateSavePackage: () => invoke<string>("update_save_package"),
@@ -1919,6 +2289,7 @@ export const api = {
   projectGet: (path: string) => invoke<ProjectSheet>("project_get", { path }),
   projectSave: (path: string, sheet: SheetInput) => invoke<ProjectSheet>("project_save", { path, sheet }),
   projectSetStatus: (path: string, status: Progress) => invoke<void>("project_set_status", { path, status }),
+  projectSetProgress: (path: string, pct: number | null) => invoke<void>("project_set_progress", { path, pct }),
   projectSetKind: (path: string, kind: RepoKind | null) => invoke<void>("project_set_kind", { path, kind }),
   projectSetMy: (path: string, projectId: number | null) => invoke<void>("project_set_my", { path, projectId }),
   projectDeadlineFromMy: (path: string) => invoke<void>("project_deadline_from_my", { path }),
@@ -2027,6 +2398,13 @@ export const api = {
   liveDecline: (id: string) => invoke<void>("live_decline", { id }),
   sessionSend: (fp: string, msg: Record<string, unknown>) => tauriInvoke<void>("session_send", { fp, msg }),
   sessionBroadcast: (fps: string[], msg: Record<string, unknown>) => tauriInvoke<number>("session_broadcast", { fps, msg }),
+  /** TekSpace invitation to a paired contact: sent now, or kept (SQLite) until they reconnect. */
+  spaceInvite: (invite: SpaceInvite) => tauriInvoke<"sent" | "queued">("space_invite", { invite }),
+  /** Contacts whose invitation to this space waits for them to come back. */
+  spaceInvitesPending: (space: string) => tauriInvoke<string[]>("space_invites_pending", { space }),
+  spaceInviteCancel: (to: string, space: string) => tauriInvoke<void>("space_invite_cancel", { to, space }),
+  /** We left the space: the invitations still waiting are dropped. */
+  spaceInvitesClear: (space: string) => tauriInvoke<void>("space_invites_clear", { space }),
   musicNow: (source: "mpris" | "spotify") => invoke<NowPlaying | null>("music_now", { source }),
   spotifyStatus: () => invoke<{ clientId: string | null; connected: boolean; redirectUri: string }>("spotify_status"),
   spotifyLogin: (clientId: string) => invoke<string>("spotify_login", { clientId }),
@@ -2089,6 +2467,7 @@ export const api = {
   /** The one Sync button: session in memory, stored session, or sign-in; then syncs. */
   mySyncAuto: () => invoke<MySyncReport>("my_sync_auto"),
   myLogtime: () => invoke<Logtime>("my_logtime"),
+  logtimePlanSet: (plan: LogtimePlan) => invoke<Logtime>("logtime_plan_set", { plan }),
   subjectsAssociate: () => invoke<{ linked: number; suggestions: SubjectSuggestion[] }>("subjects_associate"),
   subjectSuggestionDecide: (id: number, repoPath: string, accept: boolean) => invoke<void>("subject_suggestion_decide", { id, repoPath, accept }),
   projectSetVisibility: (path: string, visibility: "hidden" | "archived" | null) => invoke<void>("project_set_visibility", { path, visibility }),
@@ -2103,6 +2482,11 @@ export const api = {
   myImportSubjects: () => invoke<{ imported: number; problems: string[] }>("my_import_subjects"),
   myAgenda: () => invoke<Agenda>("my_agenda"),
   myAerStatus: () => invoke<AerStatus>("my_aer_status"),
+  calStatus: () => invoke<CalStatus>("cal_status"),
+  calSetLink: (account: CalAccount, link: string) => invoke<CalFeedStatus>("cal_set_link", { account, link }),
+  calFetchLink: (account: CalAccount) => invoke<CalFeedStatus>("cal_fetch_link", { account }),
+  calRemove: (account: CalAccount) => invoke<void>("cal_remove", { account }),
+  calRefresh: () => invoke<CalRefresh>("cal_refresh"),
   hubList: () => invoke<Array<{ project: HubProject; facts: HubFacts }>>("hub_list"),
   hubGet: (id: number) => invoke<{ project: HubProject; items: HubItem[]; facts: HubFacts }>("hub_get", { id }),
   hubSave: (project: Partial<HubProject> & { name: string }) => invoke<HubProject>("hub_save", { project }),
@@ -2115,12 +2499,51 @@ export const api = {
   hubOpenLink: (projectId: number, item: number | null) => invoke<void>("hub_open_link", { projectId, item }),
   hubRepo: (id: number) => invoke<HubRepoView | null>("hub_repo", { id }),
   hubExport: (path: string, markdown: string) => invoke<string>("hub_export", { path, markdown }),
+  hubExportPdf: (path: string, markdown: string) => invoke<string>("hub_export_pdf", { path, markdown }),
+  hubOpenInnovation: (projectId: number) => invoke<void>("hub_open_innovation", { projectId }),
+  hubStructure: (id: number) => invoke<number>("hub_structure", { id }),
   hubSnapshot: (id: number) => invoke<Record<string, unknown>>("hub_snapshot", { id }),
   hubMemberRole: (id: number, fp: string) => invoke<"editor" | "viewer" | null>("hub_member_role", { id, fp }),
   hubImport: (owner: string, ownerNick: string, remoteId: number, role: string, snapshot: Record<string, unknown>) => invoke<HubProject>("hub_import", { owner, ownerNick, remoteId, role, snapshot }),
+  hubGraph: () => invoke<HubGraph>("hub_graph"),
+  hubIdeaSave: (idea: Partial<Idea> & { title: string }) => invoke<Idea>("hub_idea_save", { idea }),
+  hubIdeaDelete: (id: number) => invoke<RemovedIdea>("hub_idea_delete", { id }),
+  hubIdeaRestore: (removed: RemovedIdea) => invoke<Idea>("hub_idea_restore", { removed }),
+  /** A Brain Dump capture of the inbox becomes a HUB idea (and leaves the inbox). */
+  hubIdeaFromCapture: (capture: number, category: IdeaCategory) => invoke<Idea>("hub_idea_from_capture", { capture, category }),
+  hubIdeaPromote: (id: number, name: string | null) => invoke<HubProject>("hub_idea_promote", { id, name }),
+  hubIdeasMerge: (ids: number[], name: string) => invoke<HubProject>("hub_ideas_merge", { ids, name }),
+  hubIdeasGroup: (ids: number[], group: number | null) => invoke<void>("hub_ideas_group", { ids, group }),
+  hubGroupSave: (group: Partial<IdeaGroup> & { name: string }) => invoke<IdeaGroup>("hub_group_save", { group }),
+  hubGroupDelete: (id: number) => invoke<void>("hub_group_delete", { id }),
+  hubLink: (a: NodeRef, b: NodeRef, origin: "user" | "suggested" = "user", reason = "") => invoke<IdeaLink>("hub_link", { a, b, origin, reason }),
+  hubUnlink: (id: number) => invoke<IdeaLink>("hub_unlink", { id }),
+  hubPlace: (places: NodePlace[]) => invoke<number>("hub_place", { places }),
+  /** Starts Artix's link suggestions (a job; its `suggestion` value holds them). */
+  hubLinksSuggest: () => invoke<number>("hub_links_suggest"),
   /** Adds or syncs the AER account (sign-in window when needed). */
   myAerSync: () => invoke<MySyncReport>("my_aer_sync"),
   myAerForget: () => invoke<void>("my_aer_forget"),
+  /** Private alpha (`my-write` build only): rejects in a normal build, where the command does not exist. */
+  myWriteStatus: () => invoke<MyWriteStatus>("my_write_status"),
+  myWriteSetEnabled: (enabled: boolean) => invoke<MyWriteStatus>("my_write_set_enabled", { enabled }),
+  myWriteArm: (armed: boolean) => invoke<MyWriteStatus>("my_write_arm", { armed }),
+  myWriteEvents: () => invoke<MyWriteEvents>("my_write_events"),
+  myWritePrepare: (action: MyWriteAction, eventId: number, slotId: number | null = null) => invoke<MyWritePreview>("my_write_prepare", { action, eventId, slotId }),
+  /** Only after the confirmation dialog. */
+  myWriteCommit: (nonce: string) => invoke<MyWriteOutcome>("my_write_commit", { nonce }),
+  myWriteCancel: (nonce: string) => invoke<void>("my_write_cancel", { nonce }),
+  myWriteJournal: () => invoke<MyWriteJournalEntry[]>("my_write_journal"),
+  myWriteJournalClear: () => invoke<void>("my_write_journal_clear"),
+  myPreregList: () => invoke<MyPreregStatus>("my_prereg_list"),
+  myPreregPrepare: (eventId: number, slotIds: number[], auto: boolean) => invoke<MyPreregPreview>("my_prereg_prepare", { eventId, slotIds, auto }),
+  myPreregCommit: (nonce: string) => invoke<MyPrereg>("my_prereg_commit", { nonce }),
+  myPreregCancel: (id: number) => invoke<void>("my_prereg_cancel", { id }),
+  myPreregRevoke: (id: number) => invoke<void>("my_prereg_revoke", { id }),
+  myPreregMove: (id: number, up: boolean) => invoke<void>("my_prereg_move", { id, up }),
+  // Activities open to registration: read only, in every build.
+  myActivities: (refresh: boolean) => invoke<MyActivityList>("my_activities", { refresh }),
+  myActivitySlots: (eventId: number) => invoke<MySlotList>("my_activity_slots", { eventId }),
   myAcademic: () => invoke<Academic>("my_academic"),
   myOverview: () => invoke<MyOverview>("my_overview"),
   myApplyDeadlines: (projectIds: number[]) => invoke<number>("my_apply_deadlines", { projectIds }),
@@ -2200,5 +2623,328 @@ export const api = {
   desktopStatus: () => invoke<DesktopStatus>("desktop_status"),
   desktopApply: () => invoke<DesktopStatus>("desktop_apply"),
 
+  // TekConnect Cloud (alpha, `--features cloud` builds only; see lib/cloud.ts).
+  cloudStatus: () => invoke<CloudStatus>("cloud_status"),
+  cloudCreate: (server: string, displayName: string) => invoke<CloudCreated>("cloud_create", { server, displayName }),
+  cloudRecover: (server: string, code: string) => invoke<CloudStatus>("cloud_recover", { server, code }),
+  cloudJoinStart: (link: string) => invoke<CloudJoining>("cloud_join_start", { link }),
+  cloudJoinPoll: () => invoke<CloudStatus | null>("cloud_join_poll"),
+  cloudSetCategory: (category: string, enabled: boolean, deleteRemote: boolean) => invoke<CloudStatus>("cloud_set_category", { category, enabled, deleteRemote }),
+  cloudSyncNow: () => invoke<CloudSyncReport>("cloud_sync_now"),
+  cloudDeleteRemote: (category: string | null) => invoke<CloudStatus>("cloud_delete_remote", { category }),
+  cloudPairStart: (kind: "mobile" | "desktop") => invoke<CloudPairStart>("cloud_pair_start", { kind }),
+  cloudPairPoll: (pairId: string) => invoke<CloudPairPoll>("cloud_pair_poll", { pairId }),
+  cloudPairConfirm: (pairId: string, deviceName: string) => invoke<CloudKnownDevice>("cloud_pair_confirm", { pairId, deviceName }),
+  cloudPairCancel: (pairId: string) => invoke<void>("cloud_pair_cancel", { pairId }),
+  cloudDevices: () => invoke<CloudDevice[]>("cloud_devices"),
+  /** The phones' inactivity limit in days (30, 90 or 180); sets it when `days` is given. */
+  cloudPhoneIdle: (days?: PhoneIdleDays) => invoke<PhoneIdleDays>("cloud_phone_idle", { days: days ?? null }),
+  cloudPresence: () => invoke<CloudLive>("cloud_presence"),
+  cloudShellCheck: () => invoke<CloudShellCheck>("cloud_shell_check"),
+  cloudRevoke: (deviceId: string) => invoke<CloudRevokeReport>("cloud_revoke", { deviceId }),
+  cloudInviteCreate: (invite: CloudNewInvite) => invoke<CloudInviteCard>("cloud_invite_create", { invite }),
+  cloudInvites: () => invoke<CloudInviteCard[]>("cloud_invites"),
+  cloudInviteRevoke: (id: string) => invoke<void>("cloud_invite_revoke", { id }),
+  cloudInviteOpen: (link: string) => invoke<CloudInviteView>("cloud_invite_open", { link }),
+  cloudInviteAccept: (link: string) => invoke<CloudAccepted>("cloud_invite_accept", { link }),
+  cloudLeave: () => invoke<void>("cloud_leave"),
+  cloudDeleteAccount: () => invoke<void>("cloud_delete_account"),
+  /** Tests a server address (no account needed). Rust command to write: see the Phone report. */
+  cloudServerCheck: (server: string) => invoke<CloudServerCheck>("cloud_server_check", { server }),
+  // TekConnect remote: servers, profile, friends, conversations (contract: lot4-design §9).
+  cloudServers: () => invoke<CloudServer[]>("cloud_servers"),
+  cloudServerUse: (origin: string | null) => invoke<CloudStatus>("cloud_server_use", { origin }),
+  cloudSetEnabled: (enabled: boolean) => invoke<void>("cloud_set_enabled", { enabled }),
+  cloudProfile: () => invoke<CloudProfile>("cloud_profile"),
+  cloudProfileSet: (patch: CloudProfilePatch) => invoke<CloudProfile>("cloud_profile_set", { ...patch }),
+  cloudFriends: () => invoke<CloudFriend[]>("cloud_friends"),
+  cloudRequests: () => invoke<CloudRequests>("cloud_requests"),
+  cloudFriendRequest: (accountId: string) => invoke<void>("cloud_friend_request", { accountId }),
+  cloudFriendAnswer: (requestId: string, accept: boolean) => invoke<void>("cloud_friend_answer", { requestId, accept }),
+  cloudFriendRemove: (accountId: string) => invoke<void>("cloud_friend_remove", { accountId }),
+  cloudBlock: (accountId: string, blocked: boolean) => invoke<void>("cloud_block", { accountId, blocked }),
+  cloudFriendCode: (accountId: string) => invoke<CloudFriendCode>("cloud_friend_code", { accountId }),
+  cloudFriendVerify: (accountId: string) => invoke<void>("cloud_friend_verify", { accountId }),
+  cloudMessages: (accountId: string, before: number | null, limit: number) => invoke<ChatMessage[]>("cloud_messages", { accountId, before, limit }),
+  cloudSend: (accountId: string, text: string) => invoke<ChatMessage>("cloud_send", { accountId, text }),
+  cloudNudge: (accountId: string, kind: string) => invoke<void>("cloud_nudge", { accountId, kind }),
+  cloudReact: (accountId: string, msgId: string, e: string) => invoke<void>("cloud_react", { accountId, msgId, e }),
+  cloudMarkRead: (accountId: string) => invoke<void>("cloud_mark_read", { accountId }),
+  cloudClearConversation: (accountId: string) => invoke<void>("cloud_clear_conversation", { accountId }),
+  cloudShareSend: (accountId: string, resource: ShareResource, confirmedSchool: boolean) => invoke<Transfer>("cloud_share_send", { accountId, resource, confirmedSchool }),
+  cloudShareAnswer: (transferId: string, accept: boolean) => invoke<Transfer>("cloud_share_answer", { transferId, accept }),
+  cloudNotifications: () => invoke<CloudNotification[]>("cloud_notifications"),
+  cloudNotificationsRead: (ids: string[]) => invoke<void>("cloud_notifications_read", { ids }),
+  cloudLive: () => invoke<CloudLive>("cloud_live"),
+  /** Tries to connect now instead of waiting for the back-off, and sends what waits. */
+  cloudRetryNow: () => invoke<void>("cloud_retry_now"),
+  /** Relayed TekSpace rooms (Dev channel only). */
+  cloudRoomOpen: () => invoke<CloudRoomInfo>("cloud_room_open"),
+  cloudRoomInvite: (roomId: string, accountId: string) => invoke<void>("cloud_room_invite", { roomId, accountId }),
+  cloudRoomJoin: (roomId: string) => invoke<CloudRoomInfo>("cloud_room_join", { roomId }),
+  cloudRoomSend: (roomId: string, to: string | null, msg: Record<string, unknown>) => invoke<void>("cloud_room_send", { roomId, to, msg }),
+  cloudRoomLeave: (roomId: string, host: boolean) => invoke<void>("cloud_room_leave", { roomId, host }),
+
   startup: () => invoke<{ page: string | null; sheet: string | null; theme: string | null; repo: string | null; pick: string | null; tool: string | null; run: string | null; report: number | null; anchor: string | null }>("startup"),
 };
+
+// ---- TekConnect Cloud (mirrors of cloud::service, camelCase) ----
+
+export interface CloudCategory {
+  id: "agenda" | "projects" | "tasks" | "stats" | "presence";
+  enabled: boolean;
+  version: number;
+  lastSync: number | null;
+  /** Fields the egress guard masked at the last upload. */
+  masked: number;
+}
+
+export interface CloudKnownDevice {
+  id: string;
+  name: string;
+  kind: "mobile" | "desktop";
+  pairedAt: number;
+}
+
+export interface CloudStatus {
+  signedIn: boolean;
+  server: string | null;
+  displayName: string;
+  deviceId: string | null;
+  safetyCode: string | null;
+  hasRecovery: boolean;
+  categories: CloudCategory[];
+  devices: CloudKnownDevice[];
+  keyEpoch: number;
+  shell: { version: string; sha256: string } | null;
+  /** Devices or log entries without a valid chain of signatures: never given the key. */
+  untrusted: string[];
+}
+
+export interface CloudCreated {
+  status: CloudStatus;
+  recoveryCode: string;
+}
+
+export interface CloudJoining {
+  code: string;
+  server: string;
+}
+
+export interface CloudPairStart {
+  pairId: string;
+  kind: "mobile" | "desktop";
+  link: string;
+  qr: { size: number; path: string };
+  expiresAt: number;
+}
+
+export interface CloudPairPoll {
+  state: "open" | "offered" | "confirmed" | "consumed";
+  code: string | null;
+}
+
+export interface CloudDevice {
+  id: string;
+  kind: "mobile" | "desktop";
+  name: string;
+  createdAt: number;
+  lastSeenAt: number | null;
+  current: boolean;
+  presenceRead: boolean;
+  /** A phone whose session renews itself (bound to its key on the phone). */
+  persistent?: boolean;
+  /** When that session ends if the phone is not opened before (seconds). */
+  sessionUntil?: number | null;
+}
+
+export type PhoneIdleDays = 30 | 90 | 180;
+
+export interface CloudSyncReport {
+  sent: string[];
+  masked: number;
+  failed: string[];
+}
+
+export interface CloudLive {
+  /** `disabled`: TekConnect turned off in Privacy; `off`: stopped (no account). */
+  state: "disabled" | "off" | "connecting" | "online" | "offline";
+  retryIn: number | null;
+  friends?: Array<{ accountId: string; status: string }>;
+  reason?: string | null;
+  /** Unread messages across all friends (badge in the sidebar). */
+  unread?: number;
+}
+
+/** The result of testing a TekConnect server address before creating an account. */
+export interface CloudServerCheck {
+  kind: "ok" | "dns" | "refused" | "timeout" | "tls" | "not_tekconnect" | "http";
+  httpStatus: number | null;
+  /** The server's version, when it says. */
+  version: string | null;
+  /** Whether it publishes the phone's page (`/m/shell.json`). */
+  mobilePage: boolean;
+  latencyMs: number | null;
+}
+
+export interface CloudShellCheck {
+  published: boolean;
+  matches: boolean;
+  servedVersion: string | null;
+  servedSha256: string | null;
+  differing: string[];
+}
+
+export interface CloudRevokeReport {
+  rewrapped: number;
+  ignored: string[];
+  resent: string[];
+}
+
+export interface CloudNewInvite {
+  kind: "friend" | "space" | "hub";
+  permissions?: string[];
+  ttlDays?: number;
+  maxUses?: number;
+  target?: string;
+  title?: string;
+  message?: string;
+  showName?: boolean;
+}
+
+export interface CloudInviteCard {
+  id: string;
+  kind: string;
+  permissions: string[];
+  title: string | null;
+  message: string | null;
+  showName: boolean;
+  maxUses: number;
+  uses: number;
+  expiresAt: number;
+  revoked: boolean;
+  url: string;
+  deepLink: string;
+  safetyCode: string;
+}
+
+export interface CloudInviteView {
+  id: string;
+  kind: string;
+  permissions: string[];
+  inviterName: string | null;
+  title: string | null;
+  message: string | null;
+  expiresAt: number;
+  usesLeft: number;
+  safetyCode: string;
+  verified: boolean;
+}
+
+export interface CloudAccepted {
+  kind: string;
+  permissions: string[];
+  target: string | null;
+  inviterAccountId: string;
+}
+
+// ───────────────────────── TekConnect remote: social ─────────────────────────
+export type CloudActivity = "available" | "coding" | "session" | "dnd" | "helping" | "break";
+export type CloudPresence = "online" | "away" | "busy" | "offline";
+export interface CloudServer {
+  id: string;
+  origin: string;
+  kind: "official" | "own" | "dev";
+  accountName?: string | null;
+  active: boolean;
+}
+export interface CloudProfile {
+  displayName: string;
+  avatar: string;
+  activity: CloudActivity;
+  statusText: string;
+  /** Unix seconds; null = no expiry. */
+  statusUntil: number | null;
+}
+export interface CloudProfilePatch {
+  displayName?: string;
+  avatar?: string;
+  /** Not in the section 9 contract: the activity is chosen here, so the arguments carry it. */
+  activity?: CloudActivity;
+  statusText?: string;
+  statusUntil?: number | null;
+}
+export interface CloudRoomInfo {
+  roomId: string;
+  host: boolean;
+  hostAccount: string;
+  hostFp: string;
+  me: string;
+  myFp: string;
+  members: { accountId: string; fp: string }[];
+}
+export interface CloudFriend {
+  accountId: string;
+  displayName: string;
+  avatar: string;
+  status: CloudPresence;
+  activity: CloudActivity | null;
+  statusText: string;
+  fingerprint: string;
+  verified: boolean;
+  keyChanged: boolean;
+  unread: number;
+}
+export interface CloudRequest {
+  id: string;
+  accountId: string;
+  displayName: string;
+  avatar: string;
+  createdAt: number;
+}
+export interface CloudRequests {
+  incoming: CloudRequest[];
+  outgoing: CloudRequest[];
+}
+export interface CloudFriendCode {
+  code: string;
+  verified: boolean;
+}
+export type ChatState = "queued" | "sent" | "delivered" | "read" | "failed";
+export interface ChatShare {
+  transferId: string;
+  title: string;
+  size: number;
+  /** Same words as a LAN transfer: `offered`, `receiving`, `received` (in quarantine), `imported`, `declined`... */
+  status: Transfer["status"];
+}
+export interface ChatMessage {
+  id: string;
+  mine: boolean;
+  kind: "text" | "nudge" | "react" | "share";
+  text?: string;
+  sentAt: number;
+  state: ChatState;
+  share?: ChatShare;
+  /** Reactions received on this message (kind `react` folded in by the backend). */
+  reactions?: string[];
+}
+export interface CloudNotification {
+  id: string;
+  kind: "message" | "share" | "room";
+  from: string;
+  fromName: string;
+  at: number;
+  read: boolean;
+}
+/** `cloud-message`: a message arrived or changed state. */
+export interface CloudMessageEvent {
+  accountId: string;
+  message: ChatMessage;
+}
+/** `cloud-social`: friends, requests, keys or profiles changed. */
+export interface CloudSocialEvent {
+  kind: "request" | "accepted" | "removed" | "key-changed" | "profile";
+  accountId: string;
+  name: string;
+}

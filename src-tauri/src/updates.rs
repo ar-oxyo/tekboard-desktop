@@ -7,6 +7,8 @@
 //! - AppImage: the file is replaced in place, no password;
 //! - .deb: `dpkg -i` through the system's password prompt (pkexec), since it is a system package;
 //!   without a graphical prompt, the verified .deb is saved in Downloads to open by hand;
+//! - Windows installer (NSIS, per user): the verified installer runs over the current version,
+//!   no administrator rights;
 //! - built by hand (`cargo`, `tauri dev`): checking works, installing is not offered.
 //! User data lives outside the package and is never touched.
 
@@ -27,6 +29,8 @@ pub struct Pending(pub Mutex<Option<Update>>);
 pub enum InstallKind {
     Appimage,
     Deb,
+    /// Windows NSIS installer, installed for the current user.
+    Nsis,
     /// Built from the sources: nothing to install over.
     Manual,
 }
@@ -36,6 +40,7 @@ pub fn install_kind() -> InstallKind {
     match tauri::utils::platform::bundle_type() {
         Some(BundleType::AppImage) if std::env::var_os("APPIMAGE").is_some() => InstallKind::Appimage,
         Some(BundleType::Deb) => InstallKind::Deb,
+        Some(BundleType::Nsis) => InstallKind::Nsis,
         _ => InstallKind::Manual,
     }
 }
@@ -60,10 +65,10 @@ pub struct UpdateInfo {
 pub fn info<R: Runtime>(app: &AppHandle<R>) -> UpdateInfo {
     let install = install_kind();
     let can_install = match install {
-        InstallKind::Appimage => true,
+        InstallKind::Appimage | InstallKind::Nsis => true,
         InstallKind::Deb => can_elevate(),
         InstallKind::Manual => false,
-    };
+    } && !crate::channel::DEV;
     UpdateInfo { version: app.package_info().version.to_string(), install, can_install, needs_password: install == InstallKind::Deb, releases_url: RELEASES_URL }
 }
 
@@ -99,6 +104,9 @@ fn updater<R: Runtime>(app: &AppHandle<R>) -> Result<tauri_plugin_updater::Updat
 }
 
 pub async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Available>> {
+    if crate::channel::DEV {
+        return Err(AppError::new("update_dev", "TekBoard Dev ne se met pas à jour : recompile-le avec `npm run dev:install`."));
+    }
     let found = updater(app)?.check().await.map_err(explain)?;
     let out = found.as_ref().map(|u| Available { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) });
     *app.state::<Pending>().0.lock().unwrap_or_else(|e| e.into_inner()) = found;
@@ -119,6 +127,9 @@ fn pending<R: Runtime>(app: &AppHandle<R>) -> Result<Update> {
 
 /// Downloads, checks the signature and installs. The app restarts afterwards (see the command).
 pub async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
+    if crate::channel::DEV {
+        return Err(AppError::new("update_dev", "TekBoard Dev ne se met pas à jour."));
+    }
     let info = info(app);
     if !info.can_install {
         return Err(AppError::new("update_unsupported", "Cette installation ne peut pas se mettre à jour toute seule : télécharge la nouvelle version depuis GitHub."));

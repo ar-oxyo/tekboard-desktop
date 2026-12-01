@@ -4,6 +4,18 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Check, Link2, Network, Radar, ShieldCheck, Trash2, UserPlus, Wifi, WifiOff, X } from "lucide-react";
+import { SentInviteDialog } from "../cloud/InviteCard";
+import { useCloudBus } from "../cloud/bus";
+import { useEffect } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { useFeature } from "../../lib/channel";
+import { badgeText, connectPill, looksLikeInvite, totalUnread } from "../../lib/cloud";
+import { Conversation } from "./Conversation";
+import { Friends, useFriendActions } from "./Friends";
+import { ProfileDialog } from "./Profile";
+import { CLOUD_KEYS, useCloudLive, useCloudProfile } from "./social";
+import { Badge } from "../../components/ui";
+import { api as cloudApi, type CloudInviteCard } from "../../lib/api";
 import { api, asAppError, type ConnectConfig, type ConnectDiagnosis, type ConnectState, type ConnectStatus, type PairRequest, type PeerView } from "../../lib/api";
 import { CHOOSABLE, CONNECT_KEY, groupPeople, looksLikeTarget, STATUS } from "../../lib/connect";
 import { StatusLabel } from "./StatusLabel";
@@ -11,7 +23,7 @@ import { CopyButton } from "../../components/CopyButton";
 import { useUi } from "../../lib/store";
 import { Menu, MenuItem } from "../../components/Menu";
 import { Select } from "../../components/Select";
-import { Badge, Button, Card, CardTitle, cn, Dot, EmptyState, ErrorNote, Field, Input, Spinner } from "../../components/ui";
+import { Button, Card, CardTitle, cn, Dot, EmptyState, ErrorNote, Field, Input, Spinner } from "../../components/ui";
 import { timeAgo } from "../../lib/format";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "../space/avatars";
@@ -22,7 +34,7 @@ export function useConnect() {
   return useQuery({ queryKey: CONNECT_KEY, queryFn: api.connectState, staleTime: Infinity });
 }
 
-export function ConnectPage() {
+function Nearby() {
   const qc = useQueryClient();
   const toast = useUi((s) => s.toast);
   const state = useConnect();
@@ -43,7 +55,7 @@ export function ConnectPage() {
   };
   if (!s.enabled) return <Intro state={s} busy={busy} onEnable={(profile) => void configure({ enabled: true, profile })} />;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_340px] gap-4">
+    <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="space-y-4">
         {s.requests.filter((r) => r.state !== "silent").map((r) => (
           <RequestCard key={r.id} r={r} />
@@ -115,8 +127,8 @@ function RequestCard({ r }: { r: PairRequest }) {
       <Avatar profile={r.profile} fp={r.fp} size={40} />
       <div className="min-w-0 flex-1">
         <p className="text-sm text-fg">{text}</p>
-        <p className="text-xs text-faint">
-          {r.addr} · {t("empreinte")} {r.short}
+        <p className="text-xs text-faint" title={`${r.addr} · ${t("empreinte")} ${r.short}`}>
+          {t("Vérifie l'empreinte avant d'accepter")}
         </p>
       </div>
       <div className="text-center">
@@ -150,7 +162,7 @@ function People({ state }: { state: ConnectState }) {
         <Radar className="size-4 text-faint" /> {t("Personnes")}
       </CardTitle>
       {empty ? (
-        <EmptyState icon={<Radar className="size-6" />} title={t("Personne pour l'instant")}>
+        <EmptyState seed="connect" icon={<Radar className="size-6" />} title={t("Personne pour l'instant")}>
           {t("Les TekBoard qui ont activé Connect sur ce réseau apparaissent ici. Sinon, échangez vos codes d'invitation (à droite).")}
         </EmptyState>
       ) : (
@@ -228,7 +240,7 @@ function ProfileCard({ state, busy, onSave, onDisable }: { state: ConnectState; 
   const changed = nick.trim() !== state.profile.nick;
   return (
     <Card>
-      <CardTitle right={<Badge tone={state.running ? "ok" : "warn"}>{state.running ? t("Actif") : t("Démarrage…")}</Badge>}>{t("Toi")}</CardTitle>
+      <CardTitle right={<Dot tone={state.running ? "ok" : "warn"}>{state.running ? t("Actif") : t("Démarrage…")}</Dot>}>{t("Toi")}</CardTitle>
       <div className="space-y-3 p-4">
         <div className="flex items-center gap-3">
           <Avatar profile={state.profile} fp={state.fp} size={44} online={state.running} />
@@ -325,7 +337,7 @@ function DiagnosisCard({ state, onInterface }: { state: ConnectState; onInterfac
   };
   return (
     <Card>
-      <CardTitle right={<span className="text-xs text-faint">{state.ip ? `${state.ip}:${state.port}` : ""}</span>}>
+      <CardTitle right={<span className="text-xs text-faint" title={state.ip ? `${state.ip}:${state.port}` : undefined}>{state.ip ? t("Adresse") : ""}</span>}>
         <Network className="size-4 text-faint" /> {t("Réseau")}
       </CardTitle>
       <div className="space-y-3 p-4">
@@ -357,5 +369,179 @@ function DiagnosisCard({ state, onInterface }: { state: ConnectState; onInterfac
         )}
       </div>
     </Card>
+  );
+}
+
+/** Where Connect opens: Friends (remote) and Nearby (LAN) where TekConnect is compiled in, Nearby alone elsewhere. */
+export function ConnectPage() {
+  const cloud = useFeature("cloud");
+  return cloud ? <WithFriends /> : <Nearby />;
+}
+
+type Tab = "friends" | "nearby";
+
+/** The line at the top: TekConnect's state, and the one action that fits it. */
+function StatePill({ onEnable, enabling }: { onEnable: () => void; enabling: boolean }) {
+  const live = useCloudLive();
+  const servers = useQuery({ queryKey: CLOUD_KEYS.servers, queryFn: cloudApi.cloudServers, retry: false, staleTime: 60_000 });
+  const [since, setSince] = useState(() => Date.now());
+  const [, tick] = useState(0);
+  const retry = live.data?.retryIn ?? null;
+  const offline = live.data?.state === "offline";
+  useEffect(() => setSince(Date.now()), [retry, live.data?.state]);
+  useEffect(() => {
+    if (!offline || !retry) return;
+    const i = window.setInterval(() => tick((n) => n + 1), 1000);
+    return () => window.clearInterval(i);
+  }, [offline, retry]);
+  const left = retry ? Math.max(1, retry - Math.floor((Date.now() - since) / 1000)) : null;
+  const pill = connectPill(live.data ? { state: live.data.state, retryIn: left } : undefined, servers.data?.find((s) => s.active));
+  return (
+    <div className="flex items-center gap-2">
+      <span role="status" className="inline-flex h-7 items-center rounded-full border border-line px-2.5">
+        <Dot tone={pill.tone === "neutral" ? "neutral" : pill.tone}>{pill.text}</Dot>
+      </span>
+      {live.data?.state === "disabled" && (
+        <Button size="sm" variant="primary" busy={enabling} onClick={onEnable}>
+          {t("Activer")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function PasteInvite() {
+  const open = useCloudBus((s) => s.openInvite);
+  const [on, setOn] = useState(false);
+  const [text, setText] = useState("");
+  if (!on)
+    return (
+      <Button size="sm" variant="ghost" onClick={() => setOn(true)}>
+        {t("J'ai un lien d'invitation")}
+      </Button>
+    );
+  return (
+    <form
+      className="flex items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (looksLikeInvite(text)) {
+          open(text.trim());
+          setText("");
+          setOn(false);
+        }
+      }}
+    >
+      <Input autoFocus className="w-64 text-xs" value={text} onChange={(e) => setText(e.target.value)} placeholder={t("Coller une invitation reçue…")} aria-label={t("Invitation reçue")} />
+      <Button size="sm" type="submit" disabled={!looksLikeInvite(text)} disabledReason={t("Ce n'est pas un lien d'invitation TekConnect.")}>
+        {t("Ouvrir")}
+      </Button>
+    </form>
+  );
+}
+
+function WithFriends() {
+  const qc = useQueryClient();
+  const toast = useUi((s) => s.toast);
+  const [tab, setTab] = useState<Tab>("friends");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [card, setCard] = useState<CloudInviteCard | null>(null);
+  const status = useQuery({ queryKey: ["cloud", "status"], queryFn: cloudApi.cloudStatus, retry: false, staleTime: 10_000 });
+  const live = useCloudLive();
+  const disabled = live.data?.state === "disabled";
+  const account = status.data?.signedIn === true;
+  const usable = account && !disabled;
+  const friends = useQuery({ queryKey: CLOUD_KEYS.friends, queryFn: cloudApi.cloudFriends, enabled: usable, retry: false, staleTime: 15_000 });
+  const requests = useQuery({ queryKey: CLOUD_KEYS.requests, queryFn: cloudApi.cloudRequests, enabled: usable, retry: false, staleTime: 15_000 });
+  const profile = useCloudProfile();
+  const actions = useFriendActions();
+  const enable = useMutation({
+    mutationFn: () => cloudApi.cloudSetEnabled(true),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["cloud"] }),
+    onError: (e) => toast({ kind: "error", title: t("TekConnect"), detail: asAppError(e).message }),
+  });
+  const invite = useMutation({
+    mutationFn: () => cloudApi.cloudInviteCreate({ kind: "friend", showName: true, ttlDays: 7, maxUses: 1 }),
+    onSuccess: setCard,
+    onError: (e) => toast({ kind: "error", title: t("Invitation"), detail: asAppError(e).message }),
+  });
+  const list = friends.data ?? [];
+  const friend = list.find((f) => f.accountId === selected) ?? null;
+  const unread = totalUnread(list);
+  const goSettings = () => {
+    useUi.setState({ settingsTab: "privacy" });
+    useUi.getState().setPage("settings");
+  };
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div role="tablist" aria-label={t("Connect")} className="flex gap-4 border-b border-transparent">
+          {([["friends", t("Amis")], ["nearby", t("À proximité")]] as const).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={cn("flex h-9 items-center gap-1.5 border-b-2 text-sm transition-colors duration-150", tab === id ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg")}>
+              {label}
+              {id === "friends" && unread > 0 && <Badge tone="accent">{badgeText(unread)}</Badge>}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <StatePill onEnable={() => enable.mutate()} enabling={enable.isPending} />
+          {tab === "friends" && usable && (
+            <>
+              <PasteInvite />
+              <Button variant="primary" icon={<UserPlus className="size-3.5" />} busy={invite.isPending} onClick={() => invite.mutate()}>
+                {t("Ajouter un ami")}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {tab === "nearby" ? (
+        <Nearby />
+      ) : status.isPending ? (
+        <Spinner />
+      ) : !account ? (
+        <Card>
+          <EmptyState seed="connect-account" icon={<Network className="size-6" />} title={t("Pas de compte TekConnect")} action={<Button variant="primary" onClick={goSettings}>{t("Créer mon compte")}</Button>}>
+            {t("Un compte sans mot de passe, pour retrouver tes amis hors du même Wi-Fi. Seul ton nom affiché est demandé.")}
+          </EmptyState>
+        </Card>
+      ) : disabled ? (
+        <Card>
+          <EmptyState seed="connect-off" icon={<WifiOff className="size-6" />} title={t("TekConnect est désactivé")}>
+            {t("Rien ne part vers le serveur. Tes amis et tes messages sont gardés sur cet ordinateur.")}
+          </EmptyState>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-[20rem_minmax(0,1fr)] @5xl:grid-cols-[24rem_minmax(0,1fr)]">
+          <div className={cn("min-w-0", friend && "hidden @3xl:block")}>
+            {friends.error ? (
+              <ErrorNote>{asAppError(friends.error).message}</ErrorNote>
+            ) : friends.isPending ? (
+              <Spinner />
+            ) : (
+              <Friends friends={list} requests={requests.data} me={profile.data} selected={selected} onSelect={(f) => setSelected(f.accountId)} onEditMe={() => setEditing(true)} menu={actions.menu} />
+            )}
+          </div>
+          <div className={cn("min-w-0", !friend && "hidden @3xl:block")}>
+            {friend ? (
+              <Conversation key={friend.accountId} friend={friend} live={live.data} menu={actions.menu(friend)} onVerify={() => actions.verify(friend)} onBack={() => setSelected(null)} />
+            ) : (
+              list.length > 0 && (
+                <Card>
+                  <EmptyState icon={<Link2 className="size-6" />} title={t("Choisis un ami")}>
+                    {t("Ses messages et vos échanges de fichiers apparaissent ici.")}
+                  </EmptyState>
+                </Card>
+              )
+            )}
+          </div>
+        </div>
+      )}
+      {editing && profile.data && <ProfileDialog profile={profile.data} onClose={() => setEditing(false)} />}
+      {actions.dialogs}
+      <SentInviteDialog card={card} onClose={() => setCard(null)} />
+    </div>
   );
 }

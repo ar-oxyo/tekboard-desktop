@@ -113,7 +113,7 @@ pub fn ui_prefs_set(state: State<'_, AppState>, prefs: serde_json::Value) -> Res
 
 #[tauri::command(async)]
 pub fn suggest_roots() -> Vec<RootSuggestion> {
-    std::env::var_os("HOME").map(|h| settings::suggest_roots(Path::new(&h))).unwrap_or_default()
+    crate::platform::home_dir().map(|h| settings::suggest_roots(&h)).unwrap_or_default()
 }
 
 #[tauri::command(async)]
@@ -382,7 +382,7 @@ pub fn open_remote(state: State<'_, AppState>, path: String) -> Result<OpenedRem
             "firefox"
         }
         None => {
-            workspace::spawn_detached(&["xdg-open".to_string(), url.clone()], &dir).map_err(|e| AppError::new("no_browser", format!("Firefox n'est pas installé et le navigateur par défaut n'a pas pu démarrer : {e}")))?;
+            crate::platform::open_url(&url, &dir).map_err(|e| AppError::new("no_browser", format!("Firefox n'est pas installé et le navigateur par défaut n'a pas pu démarrer : {e}")))?;
             "default"
         }
     };
@@ -518,7 +518,7 @@ pub fn template_delete(state: State<'_, AppState>, id: String) -> Result<()> {
 /// Only checks that they exist; nothing is read or copied here.
 #[tauri::command(async)]
 pub fn template_sources() -> Vec<String> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return vec![] };
+    let Some(home) = crate::platform::home_dir() else { return vec![] };
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
     let mut out = Vec::new();
     let tekinit = config.join("tekinit/blueprint");
@@ -646,8 +646,9 @@ pub fn project_save(state: State<'_, AppState>, path: String, sheet: SheetInput)
     Ok(next)
 }
 
-/// `todo`, `in_progress` or `done`. Applied at once, in both directions: a project marked
-/// done by mistake goes back to work with its deadline and notes untouched.
+/// One of `db::STATUSES` (to start, in development, paused, final review, finished): the
+/// student's own status, never a hand-in. Applied at once, in both directions: a project
+/// marked done by mistake goes back to work with its deadline and notes untouched.
 #[tauri::command(async)]
 pub fn project_set_status(state: State<'_, AppState>, path: String, status: String) -> Result<()> {
     let dir = repo_dir(&state, &path)?;
@@ -657,6 +658,15 @@ pub fn project_set_status(state: State<'_, AppState>, path: String, status: Stri
     let conn = state.conn();
     db::set_status(&conn, &dir.to_string_lossy(), &status)?;
     db::log_activity(&conn, now(), "status", Some(&dir.to_string_lossy()), Some(&status))
+}
+
+/// How far along the student says the project is (0 to 100), or nothing to forget it.
+#[tauri::command(async)]
+pub fn project_set_progress(state: State<'_, AppState>, path: String, pct: Option<i64>) -> Result<()> {
+    let dir = repo_dir(&state, &path)?;
+    let conn = state.conn();
+    db::set_progress_pct(&conn, &dir.to_string_lossy(), pct)?;
+    db::log_activity(&conn, now(), "progress", Some(&dir.to_string_lossy()), pct.map(|p| p.to_string()).as_deref())
 }
 
 /// `epitech`, `personal`, or nothing to let TekBoard decide again.
