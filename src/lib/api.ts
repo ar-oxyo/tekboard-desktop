@@ -2678,6 +2678,12 @@ export const api = {
   cloudLive: () => invoke<CloudLive>("cloud_live"),
   /** Tries to connect now instead of waiting for the back-off, and sends what waits. */
   cloudRetryNow: () => invoke<void>("cloud_retry_now"),
+  /** Relayed TekSpace rooms (Dev channel only). */
+  cloudRoomOpen: () => invoke<CloudRoomInfo>("cloud_room_open"),
+  cloudRoomInvite: (roomId: string, accountId: string) => invoke<void>("cloud_room_invite", { roomId, accountId }),
+  cloudRoomJoin: (roomId: string) => invoke<CloudRoomInfo>("cloud_room_join", { roomId }),
+  cloudRoomSend: (roomId: string, to: string | null, msg: Record<string, unknown>) => invoke<void>("cloud_room_send", { roomId, to, msg }),
+  cloudRoomLeave: (roomId: string, host: boolean) => invoke<void>("cloud_room_leave", { roomId, host }),
 
   startup: () => invoke<{ page: string | null; sheet: string | null; theme: string | null; repo: string | null; pick: string | null; tool: string | null; run: string | null; report: number | null; anchor: string | null }>("startup"),
 };
@@ -2867,6 +2873,15 @@ export interface CloudProfilePatch {
   activity?: CloudActivity;
   statusText?: string;
   statusUntil?: number | null;
+}
+export interface CloudRoomInfo {
+  roomId: string;
+  host: boolean;
+  hostAccount: string;
+  hostFp: string;
+  me: string;
+  myFp: string;
+  members: { accountId: string; fp: string }[];
 }
 export interface CloudFriend {
   accountId: string;

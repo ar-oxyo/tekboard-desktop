@@ -9,8 +9,13 @@
 //   ?live=offline|disabled|connecting   the presence line (retry countdown, TekConnect turned off...)
 //   ?friends=none        no friend yet (empty state);  ?me=dnd  my own activity (toasts go quiet)
 //   ?social=demo         a message, a request and a share notification arrive after a moment
+//   ?roominvite=1         an invitation to an online TekSpace room arrives after a moment (Dev)
+//   (online room: "Ouvrir en ligne" answers, then Inès and Malo come in a moment later)
 //   ?open=pair           the pairing dialog, at the 6-digit code step (with ?step=qr: the QR code)
 import { emit } from "@tauri-apps/api/event";
+import { encodeLook } from "../features/space/avatar";
+import { AVATAR_PRESETS } from "../features/space/avatars";
+import { SPACE_VERSION } from "../features/space/protocol";
 import type { ChatMessage, CloudActivity, CloudCategory, CloudDevice, CloudFriend, CloudInviteCard, CloudInviteView, CloudLive, CloudNotification, CloudProfile, CloudRequests, CloudServer, CloudServerCheck, CloudStatus, PhoneIdleDays } from "../lib/api";
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -308,6 +313,29 @@ function startDemo(p: URLSearchParams) {
   window.setTimeout(() => void emit("cloud-notification", { id: "nt2", kind: "share", from: "f1", fromName: "Inès", at: now(), read: false }), 5500);
 }
 
+// Online TekSpace rooms (Dev): a host that two friends join, to look at the screen.
+const ROOM = "ab".repeat(16);
+const MY_FP = "a1".repeat(32);
+const ROOM_GUESTS: Array<[string, string, number]> = [["f1", "Inès", 1], ["f2", "Malo", 4]];
+const guestFp = (id: string) => id.repeat(32).slice(0, 64);
+
+function roomOpen(p: URLSearchParams) {
+  seedSocial(p);
+  window.setTimeout(() => {
+    ROOM_GUESTS.forEach(([id, nick, i], n) =>
+      window.setTimeout(() => {
+        void emit("cloud-room", { roomId: ROOM, kind: "join", accountId: id, fp: guestFp(id) });
+        void emit("cloud-room", { roomId: ROOM, kind: "msg", accountId: id, fp: guestFp(id), msg: { t: "space.join", space: ROOM, v: SPACE_VERSION, nick, avatar: encodeLook(AVATAR_PRESETS[i]), status: n ? "busy" : "coding" } });
+      }, n * 500),
+    );
+  }, 700);
+  return { roomId: ROOM, host: true, hostAccount: ID, hostFp: MY_FP, me: ID, myFp: MY_FP, members: [] };
+}
+
+if (new URLSearchParams(window.location.search).get("roominvite")) {
+  window.setTimeout(() => void emit("cloud-room-invite", { accountId: "f1", roomId: "cd".repeat(16) }), 2500);
+}
+
 function conv(id: string): ChatMessage[] {
   let c = convs.get(id);
   if (!c) convs.set(id, (c = []));
@@ -327,6 +355,11 @@ function socialFixtures(): Record<string, (a: A, p: URLSearchParams) => unknown>
     cloud_set_enabled: (a, p) => ((seedSocial(p), (enabled = !!a.enabled)), void emit("cloud-presence", liveOf(p)), null),
     cloud_profile: (_a, p) => (seedSocial(p), profile),
     cloud_retry_now: () => null,
+    cloud_room_open: (_a, p) => roomOpen(p),
+    cloud_room_invite: () => null,
+    cloud_room_join: (a) => ({ roomId: String(a.roomId), host: false, hostAccount: "f1", hostFp: guestFp("f1"), me: ID, myFp: MY_FP, members: [] }),
+    cloud_room_send: () => null,
+    cloud_room_leave: () => null,
     cloud_profile_set: (a, p) => {
       seedSocial(p);
       const patch = Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined));

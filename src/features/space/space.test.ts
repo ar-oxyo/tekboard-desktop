@@ -5,6 +5,7 @@ import { findPath } from "./path";
 import { focusAt, readClient, readInvite, SPACE_VERSION, validJam, type Focus, type HostMsg, type Player } from "./protocol";
 import { SpaceHost } from "./host";
 import { HostClock } from "./clock";
+import { OnlineRoute, relayable, type RoomInfo } from "./online";
 import { arrival, breath, bubble, IDLE_BEAT, nextBeat, notes, progress, sitStage, walkPose } from "./motion";
 
 const me = (fp: string): Player => ({ fp, nick: fp, avatar: "", status: "available", x: 0, y: 0, dir: "down", moving: false, seat: null });
@@ -357,5 +358,47 @@ describe("sprites in motion", () => {
     expect(bubble(1, 2600).alpha).toBe(0);
     expect(notes(0, 1, true)).toHaveLength(1);
     expect(notes(500, 1)).toHaveLength(3);
+  });
+});
+
+describe("online transport (relayed room, Dev channel)", () => {
+  const info = (host: boolean): RoomInfo => ({ roomId: "ab".repeat(16), host, hostAccount: "acc-h", hostFp: "FP-H", me: host ? "acc-h" : "acc-a", myFp: host ? "FP-H" : "FP-A", members: host ? [{ accountId: "acc-a", fp: "FP-A" }] : [] });
+
+  it("never relays what stays on the local network", () => {
+    for (const t of ["space.board", "space.announce", "teklive.frame", "audio.chunk", "file.offer"]) expect(relayable(t), t).toBe(false);
+    for (const t of ["space.join", "space.move", "space.state", "space.say", "space.bye"]) expect(relayable(t), t).toBe(true);
+    expect(relayable(undefined)).toBe(false);
+  });
+
+  it("the host speaks to accounts, with the same protocol, and not to itself", () => {
+    const out: Array<[string | null, string]> = [];
+    const route = new OnlineRoute(info(true), (to, msg) => out.push([to, String(msg.t)]));
+    const seen: string[] = [];
+    const h = new SpaceHost("r", "Salle", me("FP-H"), route.transport(() => ["FP-H", "FP-A", "FP-B"], (m) => seen.push(m.t)), () => 1_000);
+    h.handle("FP-A", { t: "space.join", space: "r", v: SPACE_VERSION, nick: "Ana", avatar: "", status: "available" });
+    // The welcome goes to Ana's account; the state to everybody known except her, and to no unknown fingerprint.
+    expect(out[0]).toEqual(["acc-a", "space.welcome"]);
+    expect(out.filter(([to]) => to === "acc-h")).toHaveLength(0);
+    expect(out.every(([to]) => to === "acc-a")).toBe(true);
+    route.learn("FP-B", "acc-b");
+    h.handle("FP-A", { t: "space.join", space: "r", v: SPACE_VERSION, nick: "Ana", avatar: "", status: "busy" });
+    expect(out.some(([to, t]) => to === "acc-b" && t === "space.state")).toBe(true);
+    expect(out.some(([to, t]) => to === "acc-a" && t === "space.state")).toBe(false);
+    expect(seen).toContain("space.state");
+    // A board or an announce is dropped by the road itself.
+    out.length = 0;
+    route.sendTo("FP-A", { t: "space.board", space: "r" });
+    route.sendTo("FP-A", { t: "space.announce" });
+    expect(out).toEqual([]);
+  });
+
+  it("a member only ever writes to the host", () => {
+    const out: Array<[string | null, string]> = [];
+    const route = new OnlineRoute(info(false), (to, msg) => out.push([to, String(msg.t)]));
+    route.sendTo("FP-H", { t: "space.join" });
+    route.sendTo("FP-X", { t: "space.say" });
+    route.broadcast(["FP-H", "FP-A", "FP-X"], { t: "space.move" });
+    expect(out).toEqual([[null, "space.join"], [null, "space.move"]]);
+    expect(route.fpOf("acc-h")).toBe("FP-H");
   });
 });

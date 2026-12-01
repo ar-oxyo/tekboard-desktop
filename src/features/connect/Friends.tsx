@@ -1,6 +1,7 @@
 // TekConnect remote, the Friends tab's list: you, the requests, then friends online and away.
 // A row is the avatar with a presence dot, the name, what they are doing and their status text,
 // and an unread badge. The "…" menu holds the actions (file, wave, code, remove, block).
+import { inviteFriendOnline } from "../space/OnlineRoom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Ban, FileUp, Hand, Rocket, ShieldCheck, Trash2, Users } from "lucide-react";
@@ -68,7 +69,7 @@ export function useFriendActions() {
         {t("Vérifier le code")}
       </MenuItem>
       {dev && (
-        <MenuItem icon={<Rocket className="size-3.5" />} disabled title={t("Bientôt : TekSpace en ligne")}>
+        <MenuItem icon={<Rocket className="size-3.5" />} onSelect={() => void inviteToSpace(f)}>
           {t("Inviter dans mon espace")}
         </MenuItem>
       )}
@@ -80,6 +81,11 @@ export function useFriendActions() {
       </MenuItem>
     </Menu>
   );
+  const inviteToSpace = (f: CloudFriend) =>
+    inviteFriendOnline(f).then(
+      () => (toast({ kind: "ok", title: t("{n} est invité(e) dans ton espace en ligne", { n: f.displayName }), action: { label: t("Ouvrir TekSpace"), run: () => useUi.getState().setPage("space") } }), undefined),
+      (e) => toast({ kind: "error", title: t("Invitation non envoyée"), detail: asAppError(e).message }),
+    );
   const verify = (f: CloudFriend) => setDialog({ kind: "code", friend: f });
   const dialogs = dialog && (
     <>
