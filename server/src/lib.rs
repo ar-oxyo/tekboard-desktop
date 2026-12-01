@@ -34,7 +34,7 @@ use crate::db::Db;
 use crate::log::Logger;
 use crate::presence::Presence;
 use crate::ratelimit::{Limiters, RateLimiter};
-use crate::routes::{account, auth, devlog as devlog_routes, invites, keys, messages, pair, relations, session, sync, ws};
+use crate::routes::{account, auth, devlog as devlog_routes, invites, keys, messages, pair, relations, session, shares, sync, ws};
 
 /// Largest JSON body accepted anywhere.
 pub const JSON_LIMIT: usize = 16 * 1024;
@@ -125,6 +125,13 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/messages", post(messages::send.layer(DefaultBodyLimit::max(messages::MAX_SEND_BODY))))
         .route("/v1/mailbox", get(messages::mailbox))
         .route("/v1/mailbox/ack", post(messages::ack))
+        .route("/v1/shares", get(shares::list).post(shares::create))
+        .route("/v1/shares/{id}", delete(shares::delete))
+        .route("/v1/shares/{id}/ready", post(shares::ready))
+        .route(
+            "/v1/shares/{id}/chunks/{n}",
+            put(shares::put_chunk.layer(DefaultBodyLimit::max((shares::CHUNK + shares::TAG) as usize))).get(shares::get_chunk),
+        )
         .route("/v1/invites", get(invites::list).post(invites::create))
         .route("/v1/invites/{id}", get(invites::details).delete(invites::revoke))
         .route("/v1/invites/{id}/accept", post(invites::accept))

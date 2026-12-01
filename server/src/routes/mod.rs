@@ -7,5 +7,6 @@ pub mod messages;
 pub mod pair;
 pub mod relations;
 pub mod session;
+pub mod shares;
 pub mod sync;
 pub mod ws;
