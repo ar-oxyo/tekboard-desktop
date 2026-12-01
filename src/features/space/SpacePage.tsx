@@ -609,7 +609,7 @@ function TablePanel({ space, meFp, def, state, dndInFocus, setDndInFocus }: { sp
         </ul>
 
         {/* The three main actions */}
-        <div className="grid grid-cols-[1.25fr_1fr_1fr] gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5 [&>*]:min-w-0 [&>*]:px-2">
           {state.focus ? (
             <Button size="sm" variant="secondary" icon={<Square className="size-3.5" />} onClick={() => send({ t: "space.focus", space: space.id, table: def.id, action: "stop" })}>{t("Fin du focus")}</Button>
           ) : (
@@ -770,7 +770,7 @@ function TableBoardSection({ space, meFp, def, state, compact }: { space: SpaceS
     const go = b ? (b.host === meFp ? () => useUi.getState().openBoard(b.session.split("@")[0]) : () => joinBoard({ host: b.host, session: b.session.slice(0, 120), name: b.name.slice(0, 80), hostNick: b.hostNick.slice(0, 24), at: Date.now() })) : () => void open();
     const title = b ? (b.host === meFp ? t("Revenir à mon tableau « {n} »", { n: b.name }) : t("Rejoindre le tableau de {n}", { n: b.hostNick })) : t("Ouvrir un tableau pour la table : les personnes assises peuvent le rejoindre, il reste dans tes tableaux.");
     return (
-      <Button size="sm" variant="secondary" busy={busy} icon={<PenTool className="size-3.5" />} title={title} onClick={go}>
+      <Button size="sm" variant="secondary" className="w-full" busy={busy} icon={<PenTool className="size-3.5" />} title={title} onClick={go}>
         {b && b.host !== meFp ? t("Rejoindre") : t("Tableau")}
       </Button>
     );
