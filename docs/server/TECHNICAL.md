@@ -4,6 +4,10 @@ Pour installer : [`server/INSTALL.md`](../../server/INSTALL.md). Architecture du
 
 > Statut : **jamais lancé réellement avec Docker** au moment de cette rédaction (voir « Ce qui n'a pas été testé »). Les scripts sont testés avec de faux `docker`, `age` et `curl` (`server/tests/install_dry_run.sh`) ; `docker compose config` et `shellcheck` passent.
 
+## Version
+
+`GET /v1/version` répond `{"service":"tekconnect","version":"…","api":1}` sans compte. Le test de connexion de TekBoard (Phone › Mon serveur) s'en sert pour reconnaître un serveur TekConnect, puis lit `/m/shell.json` pour savoir si la page du téléphone est publiée.
+
 ## Architecture
 
 ```
@@ -56,14 +60,14 @@ Variables internes des scripts (jamais à écrire dans `.env`) : `TEKCONNECT_TAG
 
 ## Volumes et données
 
-- `tekconnect_data` : la base SQLite (0600) : clés publiques, noms affichés, graphe social (demandes, amitiés, blocages, invitations), présence et horaires, copies Mobile Sync **chiffrées** (le serveur ne voit que des blobs, leur catégorie, taille et dates), journal des appareils.
+- `tekconnect_data` : la base SQLite (0600) : clés publiques (dont la clé de preuve de chaque téléphone), SHA-256 des jetons d'accès et de renouvellement (jamais un jeton en clair), délai d'inactivité des téléphones, noms affichés, graphe social (demandes, amitiés, blocages, invitations), présence et horaires, copies Mobile Sync **chiffrées** (le serveur ne voit que des blobs, leur catégorie, taille et dates), journal des appareils.
 - `tekconnect_caddy_data` : certificats et clé du compte ACME. `tekconnect_caddy_config` : configuration automatique de Caddy.
 - `deploy/backups/` (hôte) : sauvegardes chiffrées `tekconnect-<date>.db.age`, dossier 0750 appartenant à 65532 (lis-les avec `sudo` ou via `tekboard-server restore`).
 - Pas de journal d'accès Caddy. Journal du serveur : méthode, route modèle, statut, durée ; ni IP, ni URL brute, ni en-têtes, ni corps.
 
 ## Conservation et suppression (RGPD)
 
-- Purge automatique du serveur : défis et associations expirés, sessions finies, notifications de plus de 30 jours, invitations mortes et téléphones révoqués depuis plus de 30 jours.
+- Purge automatique du serveur : défis et associations expirés, sessions finies (le jeton d'accès expiré d'un téléphone : après un jour), nonces de preuve après 6 min, familles de renouvellement d'un téléphone inactif au-delà du délai du compte ou closes depuis 30 jours, jetons de renouvellement dépensés depuis 30 jours, notifications de plus de 30 jours, invitations mortes et téléphones révoqués depuis plus de 30 jours.
 - **Suppression par l'utilisateur** : « Supprimer mon compte » efface en cascade comptes, appareils, amitiés, invitations, journal et copies, compacte le WAL (`secure_delete` écrase les pages libérées).
 - **Dans les sauvegardes** : la donnée reste dans les sauvegardes chiffrées jusqu'à leur rotation, soit 14 jours au plus (`BACKUP_KEEP_DAYS`). Dis-le aux personnes qui demandent la suppression. Pour une suppression immédiate : supprime aussi les `backups/*.age` concernés et leurs copies hors du VPS.
 - **Utilisateur qui a perdu son ordinateur** : trouve son compte par l'empreinte de sa clé ou son `account_id`, arrête `tekconnect`, puis dans un conteneur éphémère : `PRAGMA foreign_keys=ON; DELETE FROM accounts WHERE id='<account_id>'; PRAGMA wal_checkpoint(TRUNCATE);` sur `/data/tekconnect.db` (volume `tekconnect_data`), et relance. La cascade efface tout ce qui lui appartient.
@@ -108,6 +112,8 @@ Ils sont détaillés dans [`THREAT-MODEL.md`](../alpha/THREAT-MODEL.md) ; à ret
 - **Pas de chiffrement de bout en bout pour tout.** Seules les copies Mobile Sync sont chiffrées de bout en bout. La **présence** et le **graphe social** (amis, invitations, horaires) sont traités en clair par le serveur.
 - Un serveur compromis peut servir une page de téléphone piégée qui exfiltre la clé des copies : « Tester la page servie » ne le voit que s'il sert la même page au desktop.
 - Un serveur peut retenir une copie ou montrer des vues divergentes du journal des appareils.
+- Sessions des téléphones (`POST /v1/session/refresh`, migration 4) : jeton d'accès de 15 min, jeton de renouvellement en rotation lié à une clé non extractible du téléphone, fin après 30, 90 ou 180 jours sans usage (90 par défaut, réglé dans TekBoard › Phone). Un téléphone perdu et non révoqué lit les copies jusque-là : révoque-le. Une réutilisation de jeton révoque la session et apparaît dans les notifications (`device_reuse`). Détails dans [`TEKCONNECT.md`](../alpha/TEKCONNECT.md).
+- Le renouvellement exige une horloge à ± 2 minutes sur le téléphone (corrigée une fois depuis l'en-tête `Date` du serveur) : garde l'heure du VPS synchronisée (NTP).
 - Les sauvegardes gardent 14 jours des données supprimées.
 
 ## Ce qui n'a pas été testé
