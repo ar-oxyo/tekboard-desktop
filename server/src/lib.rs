@@ -81,13 +81,16 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/recover", post(auth::recover))
         .route("/v1/pair/{id}/offer", post(pair::offer))
         .route("/v1/pair/{id}/claim", post(pair::claim))
-        .route("/v1/session/refresh", post(session::refresh))
         .route("/i/{id}", get(invites::preview_page))
         .route_layer(from_fn_with_state(state.clone(), ratelimit::public));
 
     let api = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/version", get(session::version))
+        // Public, but under the general limit only: a refresh needs a 256-bit token and a
+        // signature of the phone's key (nothing to guess), and the phones of a whole campus
+        // may share one address.
+        .route("/v1/session/refresh", post(session::refresh))
         .route("/m", get(shell::root))
         .route("/m/", get(shell::index))
         .route("/m/{*path}", get(shell::file))
