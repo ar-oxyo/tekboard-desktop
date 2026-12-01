@@ -25,9 +25,9 @@ const VIEWS: Array<{ id: CaptureView; label: string }> = [
   { id: "pinned", label: t("Épinglées") },
   { id: "notes", label: t("Notes") },
   { id: "snippets", label: t("Snippets") },
-  { id: "archived", label: t("Archivées") },
   { id: "all", label: t("Tout") },
 ];
+const ARCHIVED = { id: "archived" as CaptureView, label: t("Archivées") };
 
 export function InboxDialog() {
   const inbox = useUi((s) => s.inbox);
@@ -58,20 +58,26 @@ function Inbox({ initial }: { initial: { view: CaptureView; query: string; focus
   const current = items.find((c) => c.id === selected) ?? items[0] ?? null;
 
   return (
-    <Modal open onClose={close} title={t("Inbox")} description={t("Tes captures, à ranger quand tu as le temps. Recherche : mots, #tag, projet:nom, type:bug, hier.")} width="w-[1080px]">
+    <Modal open onClose={close} title={t("Inbox")} description={t("Tes captures, à ranger quand tu as le temps.")} width="w-[1080px]">
       <div className="flex h-[72vh] min-h-[440px] gap-5">
         <div className="flex w-[340px] shrink-0 flex-col gap-2">
+          <Button variant="primary" size="sm" icon={<Plus className="size-3.5" />} onClick={() => setWriting(true)}>
+            {t("Nouvelle capture")}
+          </Button>
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-            <Input autoFocus={!initial.focus} className="h-8 pl-8 text-sm" placeholder={t("Rechercher une idée…")} value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Input autoFocus={!initial.focus} className="h-8 pl-8 text-sm" placeholder={t("Rechercher… (#tag, projet:nom)")} value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="flex items-center gap-1">
             {VIEWS.map((v) => (
               <button key={v.id} type="button" onClick={() => setView(v.id)} className={cn("h-6 rounded-md px-2 text-2xs transition-colors duration-150", view === v.id ? "bg-accent-soft text-accent-strong" : "text-faint hover:bg-ink/5 hover:text-fg")}>
                 {v.label}
                 {v.id === "inbox" && (count.data ?? 0) > 0 && <span className="ml-1 tabular-nums opacity-70">{count.data}</span>}
               </button>
             ))}
+            <button type="button" onClick={() => setView(ARCHIVED.id)} title={ARCHIVED.label} className={cn("ml-auto h-6 rounded-md px-2 text-2xs transition-colors duration-150", view === ARCHIVED.id ? "bg-accent-soft text-accent-strong" : "text-faint hover:bg-ink/5 hover:text-fg")}>
+              {ARCHIVED.label}
+            </button>
           </div>
           <div className="-mx-1 flex-1 overflow-y-auto px-1">
             {list.isLoading && <Spinner />}
@@ -111,9 +117,6 @@ function Inbox({ initial }: { initial: { view: CaptureView; query: string; focus
               ))}
             </ul>
           </div>
-          <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setWriting(true)}>
-            {t("Nouvelle capture")}
-          </Button>
         </div>
         <div className="min-w-0 flex-1 overflow-y-auto border-l border-ink/6 pl-4">
           {writing ? (
@@ -129,7 +132,11 @@ function Inbox({ initial }: { initial: { view: CaptureView; query: string; focus
             </div>
           ) : current ? (
             <Detail key={current.id} c={current} onGone={() => setSelected(null)} />
-          ) : null}
+          ) : (
+            <EmptyState seed="inbox-detail" title={t("Choisis une capture")}>
+              {t("Ou note une idée en deux secondes.")}
+            </EmptyState>
+          )}
         </div>
       </div>
     </Modal>

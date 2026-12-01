@@ -4278,4 +4278,8 @@ export const en: Record<string, string> = {
   "tout est planifié": "all planned",
   "Plus de filtres": "More filters",
   "Vérifie l'empreinte avant d'accepter": "Check the fingerprint before accepting",
+  "Tes captures, à ranger quand tu as le temps.": "Your captures, to sort when you have time.",
+  "Rechercher… (#tag, projet:nom)": "Search… (#tag, projet:name)",
+  "Choisis une capture": "Pick a capture",
+  "Ou note une idée en deux secondes.": "Or jot an idea down in two seconds.",
 };
