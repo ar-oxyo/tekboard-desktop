@@ -34,12 +34,13 @@ Une fonctionnalité reste derrière sa feature cargo, donc seulement dans Dev, t
 | Activités disponibles (lecture) | aucune | Dev et Release | testé seulement sur le faux backend |
 | Inscriptions, créneaux, préinscriptions | `my-write` | Dev | jamais testé sur le vrai service |
 | Objectifs de logtime | aucune | Dev et Release | testé (Rust et vitest) |
-| Phone, Mobile Sync, TekConnect distant (amis, messages, TekShare) | `cloud` | Dev | serveur testé avec Docker en local et e2e A↔B vert ; jamais déployé sur un VPS, jamais testé sur de vrais téléphones |
+| Phone, Mobile Sync, TekConnect distant (amis, messages, TekShare) | `cloud` | Dev | serveur officiel en ligne sur `https://tekboard.eu` (page du téléphone : `/m/`), adresse inscrite dans `src/lib/phone.ts` et `cloud/servers.rs` ; jamais testé sur de vrais téléphones |
 | Salles TekSpace relayées | `cloud` + canal Dev | Dev | tests sur un faux relais ; e2e contre le vrai serveur pas fait |
 
 ## Décisions
 - 30/11 : la préinscription automatique est autorisée, parce que MY Epitech autorise ce type de script. TekBoard inscrit, puis notifie. Le consentement est explicite, donné activité par activité, et révocable.
 - 30/11 : Docker est autorisé en local pour tester le serveur, avec des limites de mémoire.
+- 01/12 : le serveur officiel est `https://tekboard.eu`. Dans Phone, il est au centre et mis en avant (premier sur écran étroit).
 - 30/11 : l'identifiant de Dev est `dev.tekboard.dev`. Les noms partagés passent tous par `channel.rs` : dossier d'exécution, service réseau local, schéma de lien. Dev lit les liens `tekboard://` et `tekboard-dev://`, mais n'enregistre et n'écrit que le sien.
 - 30/11 : Dev ne se met jamais à jour. Son updater n'a aucun point d'accès, et `update_check` comme `update_install` refusent.
 
