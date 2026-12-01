@@ -750,32 +750,14 @@ pub fn run() {
 
 #[cfg(test)]
 mod alpha_guard {
-    /// The experimental MY Epitech writes stay out of every normal build.
+    /// Since 1.6.0 the Release ships Phone/TekConnect Cloud and the MY Epitech writes; the
+    /// cloud crates stay optional so `--no-default-features` still builds without them.
     #[test]
-    fn my_write_is_not_a_default_feature() {
+    fn cloud_and_my_write_are_default_features() {
         let manifest: toml::Value = toml::from_str(include_str!("../Cargo.toml")).unwrap();
-        let default = manifest["features"]["default"].as_array().unwrap();
-        assert!(default.is_empty(), "default features: {default:?}");
+        let default: Vec<&str> = manifest["features"]["default"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(default, ["cloud", "my-write"]);
         assert!(manifest["features"]["my-write"].as_array().unwrap().is_empty(), "the feature pulls nothing else in");
-    }
-
-    /// Without the feature, no write command is compiled or registered.
-    #[cfg(not(feature = "my-write"))]
-    #[test]
-    fn a_normal_build_registers_no_write_command() {
-        let lib = include_str!("lib.rs");
-        let registered: Vec<&str> = lib.lines().filter(|l| l.trim_start().starts_with("commands_mywrite::")).collect();
-        let gated = lib.lines().zip(lib.lines().skip(1)).filter(|(a, b)| a.trim() == "#[cfg(feature = \"my-write\")]" && b.trim_start().starts_with("commands_mywrite::")).count();
-        assert_eq!(gated, registered.len(), "every write command is behind the feature");
-        assert!(!cfg!(feature = "my-write"));
-    }
-
-    /// TekConnect Cloud stays out of every normal build, and its crates are optional.
-    #[test]
-    fn cloud_is_not_a_default_feature() {
-        let manifest: toml::Value = toml::from_str(include_str!("../Cargo.toml")).unwrap();
-        let default = manifest["features"]["default"].as_array().unwrap();
-        assert!(default.is_empty(), "default features: {default:?}");
         let cloud: Vec<&str> = manifest["features"]["cloud"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
         for dep in ["aes-gcm", "p256", "hpke", "hkdf", "hmac", "ed25519-dalek", "tauri-plugin-deep-link", "qrcodegen", "zeroize"] {
             assert!(cloud.contains(&format!("dep:{dep}").as_str()), "{dep} is pulled by the feature");
@@ -783,22 +765,18 @@ mod alpha_guard {
         }
     }
 
-    /// Without the feature, no cloud command is compiled or registered, and the normal
-    /// configuration declares no deep link.
-    #[cfg(not(feature = "cloud"))]
+    /// Every write and cloud command is behind its feature, and the Release declares its own
+    /// `tekboard://` scheme (Dev has `tekboard-dev://`).
     #[test]
-    fn a_normal_build_has_no_cloud_command() {
+    fn commands_stay_behind_their_features_and_the_release_has_its_link_scheme() {
         let lib = include_str!("lib.rs");
-        let registered: Vec<&str> = lib.lines().filter(|l| l.trim_start().starts_with("commands_cloud::cloud_")).collect();
-        let gated = lib
-            .lines()
-            .zip(lib.lines().skip(1))
-            .filter(|(a, b)| a.trim() == "#[cfg(feature = \"cloud\")]" && b.trim_start().starts_with("commands_cloud::cloud_"))
-            .count();
-        assert!(!registered.is_empty());
-        assert_eq!(gated, registered.len(), "every cloud command is behind the feature");
-        assert!(!cfg!(feature = "cloud"));
-        let conf = include_str!("../tauri.conf.json");
-        assert!(!conf.contains("deep-link") && !conf.contains("tekboard://"), "no deep link in a normal build");
+        for (feature, prefix) in [("my-write", "commands_mywrite::"), ("cloud", "commands_cloud::cloud_")] {
+            let registered = lib.lines().filter(|l| l.trim_start().starts_with(prefix)).count();
+            let gated = lib.lines().zip(lib.lines().skip(1)).filter(|(a, b)| a.trim() == format!("#[cfg(feature = \"{feature}\")]") && b.trim_start().starts_with(prefix)).count();
+            assert!(registered > 0);
+            assert_eq!(gated, registered, "every {feature} command is behind the feature");
+        }
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["plugins"]["deep-link"]["desktop"]["schemes"], serde_json::json!(["tekboard"]));
     }
 }

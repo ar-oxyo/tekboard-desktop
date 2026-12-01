@@ -1,6 +1,6 @@
 [package]
 name = "tekboard"
-version = "1.3.0"
+version = "1.6.0"
 description = "TekBoard — Epitech developer command center"
 authors = ["Thibault Eininger"]
 license = "GPL-3.0-only"
@@ -73,12 +73,14 @@ getrandom = "0.3"
 widestring = "1"
 
 [features]
-default = []
-# Private alpha, never in a normal build: experimental writes to MY Epitech (registering to a
-# session), see docs/alpha/MY-WRITE.md. Build with `--features my-write`.
+# Since 1.6.0 the Release ships both: Phone and remote TekConnect (`cloud`), and registering to
+# MY Epitech sessions (`my-write`). `--no-default-features` still builds without them.
+default = ["cloud", "my-write"]
+# Writes to MY Epitech (registering to a session, slots, pre-registrations), see
+# docs/alpha/MY-WRITE.md. Nothing is sent until the user arms real sending.
 my-write = []
-# Private alpha, never in a normal build: TekConnect Cloud (account, Mobile Sync, pairing,
-# invitations, `tekboard://` deep link). Build with `--features cloud`.
+# TekConnect Cloud (account, Mobile Sync, Phone pairing, invitations, remote friends and
+# messages, `tekboard://` deep link). Official server: https://tekboard.eu.
 cloud = [
     "dep:ed25519-dalek",
     "dep:aes-gcm",
@@ -92,8 +94,8 @@ cloud = [
     "dep:webpki-roots",
     "tauri-plugin-single-instance/deep-link",
 ]
-# TekBoard Dev (see `channel.rs` and `tauri.dev.conf.json`): the experiments above, a DEV mark and
-# names of its own. Release builds keep `default = []`. Build with `npm run dev:build`.
+# TekBoard Dev (see `channel.rs` and `tauri.dev.conf.json`): the features above, a DEV mark, names
+# of its own and the Dev-only experiments (relayed TekSpace rooms). Build with `npm run dev:build`.
 channel-dev = ["cloud", "my-write"]
 
 [dev-dependencies]
