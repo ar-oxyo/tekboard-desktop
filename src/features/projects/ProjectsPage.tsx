@@ -68,6 +68,11 @@ export function ProjectsPage() {
   // The working list keeps what the student finished at its foot, folded: out of the way, one click away.
   const finished = useMemo(() => (grouped && filter === "active" ? sortRepos(filterRepos(all, "", "done", options).filter((r) => !r.progressInferred), sort, now) : []), [grouped, filter, all, epitechOnly, activeModule, sort, now]);
   const listed = finished.length > 0 ? [...shown, ...finished] : shown;
+  // Four filters stay on screen; the rest fold into "Plus" (the one in use always shows).
+  const usable = FILTERS.filter((f) => filter === f.id || ((!lite || (f.id !== "in_progress" && f.id !== "todo")) && (f.id !== "paused" || counts.paused > 0)));
+  const MAIN = ["active", "in_progress", "todo", "done"];
+  const visibleFilters = usable.filter((f) => MAIN.includes(f.id));
+  const moreFilters = usable.filter((f) => !MAIN.includes(f.id));
 
   return (
     <>
@@ -88,7 +93,7 @@ export function ProjectsPage() {
         }
       />
       {!hasRoots ? (
-        <EmptyState icon={<FolderGit2 className="size-6" />} title={t("Pas encore de dossier de projets")} action={<Button onClick={() => setPage("overview")}>{t("Configurer")}</Button>}>
+        <EmptyState seed="projects" icon={<FolderGit2 className="size-6" />} title={t("Pas encore de dossier de projets")} action={<Button onClick={() => setPage("overview")}>{t("Configurer")}</Button>}>
           {t("Dis à TekBoard où sont tes dépôts.")}
         </EmptyState>
       ) : repos.isLoading ? (
@@ -102,10 +107,10 @@ export function ProjectsPage() {
           <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             <div className="relative w-44">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-              <Input autoFocus className="pl-8" aria-label={t("Chercher par nom, module ou branche")} placeholder={t("Rechercher")} value={query} onChange={(e) => setQuery(e.target.value)} />
+              <Input className="pl-8" aria-label={t("Chercher par nom, module ou branche")} placeholder={t("Rechercher")} value={query} onChange={(e) => setQuery(e.target.value)} />
             </div>
             <div className="flex items-center gap-0.5" role="tablist" aria-label={t("Filtre de statut")}>
-              {FILTERS.filter((f) => filter === f.id || ((!lite || (f.id !== "in_progress" && f.id !== "todo")) && (f.id !== "paused" || counts.paused > 0))).map((f) => (
+              {visibleFilters.map((f) => (
                 <button
                   key={f.id}
                   type="button"
@@ -122,6 +127,23 @@ export function ProjectsPage() {
                 </button>
               ))}
             </div>
+            {moreFilters.length > 0 && (
+              <Menu
+                label={t("Plus de filtres")}
+                trigger={
+                  <button type="button" title={t("Plus de filtres")} className={cn("flex h-7 items-center gap-1 rounded-(--btn-radius) px-2 text-sm transition-colors duration-(--dur-fast)", moreFilters.some((f) => f.id === filter) ? "bg-ink/7 font-medium text-fg" : "text-muted hover:bg-ink/4 hover:text-fg")}>
+                    {t("Plus")}
+                  </button>
+                }
+                align="start"
+              >
+                {moreFilters.map((f) => (
+                  <MenuChoice key={f.id} checked={filter === f.id} onSelect={() => setFilter(f.id)} hint={String(counts[f.id])}>
+                    {f.label}
+                  </MenuChoice>
+                ))}
+              </Menu>
+            )}
             <div className="ml-auto flex items-center gap-2">
               <button
                 type="button"
@@ -171,11 +193,11 @@ export function ProjectsPage() {
               <ul>
                 <li aria-hidden className="flex h-7 items-center gap-3 border-b border-line pr-1 pl-1 text-2xs text-faint">
                   <span className="w-7 shrink-0" />
-                  <span className="flex-[2]">{t("Projet")}</span>
+                  <span className="min-w-36 flex-[2]">{t("Projet")}</span>
                   <span className="w-32 shrink-0">{t("Rendu")}</span>
-                  <span className="flex-[1.6]">{lite ? "" : "Git"}</span>
+                  <span className="min-w-0 flex-[1.6]">{lite ? "" : "Git"}</span>
                   <span className={cn("shrink-0", showStatus ? "w-36" : "w-6")}>{showStatus ? t("Statut") : ""}</span>
-                  {!lite && <span className="hidden w-24 shrink-0 text-right @3xl:block">{t("Activité")}</span>}
+                  {!lite && <span className="hidden w-24 shrink-0 text-right @4xl:block">{t("Activité")}</span>}
                   <span className="w-14 shrink-0" />
                 </li>
                 {grouped ? (
@@ -284,7 +306,7 @@ function RepoRow({ repo, now, showStatus }: { repo: RepoInfo; now: Date; showSta
   return (
     <li className={cn("group ink-row flex h-11 items-center gap-3 rounded-none border-b border-line pr-1 pl-1", repo.progress === "done" && "text-muted")}>
       <FavoriteButton repo={repo} />
-      <button type="button" onPointerEnter={() => prefetch(repo.path)} onPointerDown={() => prefetch(repo.path)} onFocus={() => prefetch(repo.path)} onClick={() => openSheet(repo.path)} className="flex min-w-0 flex-[2] items-baseline gap-2.5 text-left" title={`${repo.path}\n${repo.kind === "epitech" ? "Epitech" : t("Personnel")} : ${repo.kindReason}${repo.status?.branch ? `\n${t("Branche {b}", { b: repo.status.branch })}` : ""}`}>
+      <button type="button" onPointerEnter={() => prefetch(repo.path)} onPointerDown={() => prefetch(repo.path)} onFocus={() => prefetch(repo.path)} onClick={() => openSheet(repo.path)} className="flex min-w-36 flex-[2] items-baseline gap-2.5 text-left" title={`${repo.path}\n${repo.kind === "epitech" ? "Epitech" : t("Personnel")} : ${repo.kindReason}${repo.status?.branch ? `\n${t("Branche {b}", { b: repo.status.branch })}` : ""}`}>
         <span className="truncate text-sm font-medium">{displayName(repo)}</span>
         {mod ? <Tag title={repo.my?.unitName ?? undefined}>{mod}</Tag> : repo.group && <span className="shrink-0 text-xs text-faint">{repo.group}</span>}
         {repo.duplicateOf && (
@@ -296,7 +318,7 @@ function RepoRow({ repo, now, showStatus }: { repo: RepoInfo; now: Date; showSta
       <span className="flex w-32 shrink-0">
         <DueBadge repo={repo} now={now} />
       </span>
-      <span className="flex min-w-0 flex-[1.6] items-center gap-3">
+      <span className="flex min-w-0 flex-[1.6] items-center gap-3 overflow-hidden">
         {!lite && <BranchLabel repo={repo} quiet />}
         {!clean && <StatusChips repo={repo} max={lite ? 1 : 2} />}
       </span>

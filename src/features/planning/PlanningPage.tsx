@@ -210,16 +210,10 @@ export function PlanningPage() {
             <MenuItem icon={<CalendarCheck className="size-4" />} onSelect={() => setDialog("review")}>
               {t("Bilan de la semaine")}
             </MenuItem>
-          </Menu>
-          {lite ? (
-            <IconButton label={t("Demander à Artix")} onClick={() => useUi.getState().openAssistant()}>
-              <Sparkles className="size-4" />
-            </IconButton>
-          ) : (
-            <Button size="sm" icon={<Sparkles className="size-3.5" />} onClick={() => useUi.getState().openAssistant()} title={t("Demande à Artix d'organiser ton planning. Rien ne change avant que tu acceptes sa proposition.")}>
+            <MenuItem icon={<Sparkles className="size-4" />} title={t("Demande à Artix d'organiser ton planning. Rien ne change avant que tu acceptes sa proposition.")} onSelect={() => useUi.getState().openAssistant()}>
               {t("Demander à Artix")}
-            </Button>
-          )}
+            </MenuItem>
+          </Menu>
           <Button size="sm" variant="primary" icon={<Plus className="size-3.5" />} onClick={() => create(Math.ceil(now / (15 * MIN)) * 15 * MIN, Math.ceil(now / (15 * MIN)) * 15 * MIN + 60 * MIN)}>
             {t("Nouveau")}
           </Button>

@@ -37,7 +37,7 @@ export function GitPage() {
         <ErrorNote>{asAppError(repos.error).message}</ErrorNote>
       ) : (repos.data?.length ?? 0) === 0 ? (
         <Card>
-          <EmptyState icon={<GitBranch className="size-6" />} title={t("Aucun dépôt")}>
+          <EmptyState seed="git" icon={<GitBranch className="size-6" />} title={t("Aucun dépôt")}>
             {t("Ajoute d'abord un dossier de projets dans Réglages, ou clone un projet.")}
           </EmptyState>
         </Card>

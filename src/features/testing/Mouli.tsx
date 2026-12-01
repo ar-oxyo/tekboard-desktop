@@ -85,7 +85,7 @@ export function MouliView({ repo }: { repo: string }) {
       {job.data?.status === "failed" && typeof job.data.summary.error === "string" && <ErrorNote>{job.data.summary.error}</ErrorNote>}
 
       {!suite && !running ? (
-        <EmptyState icon={<ListChecks className="size-6" />} title={t("Pas encore de plan de tests")} action={<Button variant="primary" icon={<Sparkles className="size-3.5" />} disabled={!ai.text} disabledReason={ai.why ?? ""} onClick={() => start(() => api.mouliAnalyze(repo), "plan")}>{t("Préparer les tests")}</Button>}>
+        <EmptyState seed="tests" icon={<ListChecks className="size-6" />} title={t("Pas encore de plan de tests")} action={<Button variant="primary" icon={<Sparkles className="size-3.5" />} disabled={!ai.text} disabledReason={ai.why ?? ""} onClick={() => start(() => api.mouliAnalyze(repo), "plan")}>{t("Préparer les tests")}</Button>}>
           {t("Artix lit le sujet lié au projet et les signatures de tes fonctions, puis propose des tests. Ils tournent ensuite ici, dans le bac à sable, sans IA.")}
         </EmptyState>
       ) : tab === "results" ? (

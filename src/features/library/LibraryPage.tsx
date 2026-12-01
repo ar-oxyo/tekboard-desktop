@@ -198,7 +198,7 @@ export function LibraryPage() {
       <>
         <PageHeader title="Bibliothèque" subtitle={t("Ton code C réutilisable, installé fonction par fonction.")} />
         <Card>
-          <EmptyState icon={<LibraryIcon className="size-6" />} title={t("Aucune bibliothèque")} action={<Button variant="primary" icon={<Plus className="size-3.5" />} onClick={() => setAdding(true)}>{t("Ajouter une bibliothèque")}</Button>}>
+          <EmptyState seed="library" icon={<LibraryIcon className="size-6" />} title={t("Aucune bibliothèque")} action={<Button variant="primary" icon={<Plus className="size-3.5" />} onClick={() => setAdding(true)}>{t("Ajouter une bibliothèque")}</Button>}>
             Une bibliothèque est n'importe quel dossier de <code className="font-mono text-xs">.c</code> and <code className="font-mono text-xs">.h</code> fichiers, organisé comme tu veux. TekBoard le lit, liste ses fonctions et leurs dépendances, et copie dans un projet seulement ce que tu coches.
           </EmptyState>
         </Card>
@@ -286,7 +286,7 @@ export function LibraryPage() {
           {catalog.isLoading ? (
             <p className="flex items-center gap-2 px-4 py-10 text-sm text-muted"><Spinner /> {t("Lecture de la bibliothèque…")}</p>
           ) : shown.length === 0 ? (
-            <EmptyState icon={<Search className="size-5" />} title={sources.length === 0 ? t("Cette bibliothèque n'a aucun fichier source") : t("Rien ne correspond")}>
+            <EmptyState seed="library" icon={<Search className="size-5" />} title={sources.length === 0 ? t("Cette bibliothèque n'a aucun fichier source") : t("Rien ne correspond")}>
               {sources.length === 0 ? t("Dépose des fichiers .c sur cette fenêtre pour en ajouter.") : t("Essaie moins de mots, ou retire les filtres de dossier et de tag.")}
             </EmptyState>
           ) : (

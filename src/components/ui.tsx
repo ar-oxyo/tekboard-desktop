@@ -3,6 +3,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ButtonHTML
 import { createPortal } from "react-dom";
 import { LoaderCircle } from "lucide-react";
 import { useLite } from "./lite";
+import { CoverArt } from "../features/hub/marks";
+import { defaultCover } from "../lib/cover";
 
 export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
@@ -169,10 +171,21 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
-export function EmptyState({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
+/** A small printed figure (two inks, a screen, a little off register) drawn by the HUB's covers. The seed keeps it stable. Light mode shows `fallback`. */
+export function Spot({ seed, fallback, size = 48 }: { seed: string; fallback?: ReactNode; size?: number }) {
+  const lite = useLite();
+  if (lite) return fallback ? <div className="text-faint">{fallback}</div> : null;
   return (
-    <div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-      {icon && <div className="mb-1 text-faint">{icon}</div>}
+    <span className="block overflow-hidden rounded-sm border border-line" style={{ width: size, height: size }} aria-hidden>
+      <CoverArt seed={seed} choice={defaultCover(seed)} w={100} h={100} />
+    </span>
+  );
+}
+
+export function EmptyState({ icon, title, children, action, seed }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode; /** Draws a printed figure instead of the plain icon. */ seed?: string }) {
+  return (
+    <div className={cn("flex flex-col items-center justify-center gap-2 rounded-md px-6 py-12 text-center", seed && "grain-quiet")}>
+      {seed ? <div className="mb-1"><Spot seed={seed} fallback={icon} /></div> : icon && <div className="mb-1 text-faint">{icon}</div>}
       <p className="display text-md font-medium text-fg">{title}</p>
       {children && <div className="max-w-md text-sm text-muted">{children}</div>}
       {action && <div className="mt-2">{action}</div>}
@@ -204,7 +217,7 @@ export function Code({ children }: { children: ReactNode }) {
 export function Section({ title, meta, action, children, className, id }: { title: ReactNode; meta?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; id?: string }) {
   return (
     <section id={id} className={cn("min-w-0", className)}>
-      <header className="flex min-h-8 items-center gap-3 border-b border-line pb-1.5">
+      <header className="rule-print flex min-h-8 items-center gap-3 border-b border-line pb-1.5">
         <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-fg">{title}</h2>
         {meta && <span className="min-w-0 truncate text-xs text-faint">{meta}</span>}
         {action && <div className="ml-auto flex shrink-0 items-center gap-1">{action}</div>}

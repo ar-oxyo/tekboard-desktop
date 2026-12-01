@@ -173,7 +173,7 @@ Radii are small and practical: 4px (marks, chips), 6px (`--btn-radius`: buttons,
 All shared primitives are in `src/components/ui.tsx` unless noted. Reuse them before writing new markup.
 
 ### Buttons (`Button`, `IconButton`)
-- **Primary:** a block of ink (`--btn-bg: fg`, text in `bg`), 32px (28px `sm`). One per screen, for the screen's main action.
+- **Primary:** a block of ink (`--btn-bg: fg`, text in `bg`), 32px (28px `sm`). One per screen, for the screen's main action. It is a **stamp**: a solid 2px blue-ink shadow (`--color-accent`), 3px and lifted on hover, pressed flat on click. Kept in light mode (static, free); gone when disabled.
 - **Secondary:** transparent with a `line-strong` hairline. **Ghost:** text only, `ink/5` on hover. **Danger:** red tint.
 - **Disabled:** 50% opacity, and always a `disabledReason`, shown as a tooltip. Never a grey button without a reason.
 
@@ -192,7 +192,8 @@ Sheet background, 6px radius, hairline that turns blue on focus plus a 3px `acce
 ### Feedback
 - `Notice`: an inline tinted line with an icon and an optional action: what is going on, and the way out.
 - `ErrorNote`: the error, selectable, with the fix when known.
-- `EmptyState`: icon, a short title, one sentence, one action.
+- `EmptyState`: icon, a short title, one sentence, one action. With `seed`, a `<Spot>` (a small printed figure drawn by the HUB's `CoverArt`, stable per seed) replaces the icon and the block gets `.grain-quiet`; light mode shows the icon.
+- **Printed vocabulary, extracted from the HUB and kept rare**: `.grain` / `.grain-quiet` (paper tooth on a few surfaces: a hero, an empty state, a modal header; never under long text, lists, tables or forms), `<Spot>`, `.rule-print` (the first 40px of a `Section` rule, titles only). All three are off in light mode and static, so reduced motion needs nothing. `.atelier` and the HUB are unchanged. The stamp animation (`useStamp`/`celebrate`) stays HUB-only for now.
 - `Meter`: a 6px bar for a share (tests passed, hours done).
 - Toasts (`Toaster`): bottom right, raised, an action button when there is something to do next.
 - Tooltips (`Tooltips`, mounted once): every `title` attribute becomes a tooltip printed in reverse (paper text on ink). On focus only while navigating with the keyboard.
@@ -252,4 +253,5 @@ TekSpace is the one screen drawn in pixel art, on a canvas, around the usual Ris
 - **Do** separate with spacing and hairlines; **don't** wrap every block in a card or nest cards.
 - **Do** write French first through `t("…")` with its English in `src/locales/en.ts`; **don't** hard-code English in the UI.
 - **Do** check every screen in light and dark (`src/dev` mock, `?mode=light`); **don't** design for one mode only.
+- **Do** use the printed vocabulary (grain, Spot, rule-print) on a handful of surfaces per screen at most; **don't** spread texture everywhere, or add gradients, glass or looping animation to get a "designed" look.
 - **Don't** add gradient text, glows, glass, kickers/eyebrows above headings, uppercase tracked labels, or decorative loops.

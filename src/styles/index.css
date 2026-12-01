@@ -715,17 +715,19 @@ code,
   font-weight: 500;
   border-radius: var(--btn-radius);
   background: var(--btn-bg);
-  box-shadow: var(--btn-shadow);
+  /* The stamp: a solid second pass of blue ink, a little off register. Pressing it closes the gap. */
+  box-shadow: 2px 2px 0 0 var(--color-accent);
   transition:
-    filter 0.12s ease,
+    box-shadow 0.12s ease,
     transform 0.12s ease;
 }
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(1.1) saturate(1.05);
+  box-shadow: 3px 3px 0 0 var(--color-accent);
+  transform: translate(-1px, -1px);
 }
 .btn-primary:active:not(:disabled) {
-  transform: scale(0.98);
-  filter: brightness(0.95);
+  box-shadow: 0 0 0 0 var(--color-accent);
+  transform: translate(2px, 2px);
 }
 .btn-primary:disabled {
   box-shadow: none;
@@ -1489,6 +1491,53 @@ code,
 }
 :root[data-lite] .atelier {
   background-image: none;
+}
+
+/* Paper tooth for a few surfaces (a hero, an empty state, a modal header). Rare on purpose, and
+   never under long text: it is a fixed-opacity layer behind the content. Off in light mode. */
+.grain,
+.grain-quiet {
+  position: relative;
+  isolation: isolate;
+}
+.grain::before,
+.grain-quiet::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: var(--atelier-grain);
+  background-size: var(--atelier-grain-size);
+}
+.grain-quiet::before {
+  opacity: 0.5;
+}
+:root[data-lite] .grain::before,
+:root[data-lite] .grain-quiet::before {
+  display: none;
+}
+
+/* A section rule printed on its first 40px: a screen of dots that fades out. Titles only. */
+.rule-print {
+  position: relative;
+}
+.rule-print::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 40px;
+  height: 3px;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--color-ink) 0.7px, transparent 1.2px);
+  background-size: 4px 3px;
+  opacity: 0.55;
+  mask-image: linear-gradient(to right, #000, transparent);
+}
+:root[data-lite] .rule-print::after {
+  display: none;
 }
 
 /* Constellation: the camera moves one group (transform), labels keep a readable size at any

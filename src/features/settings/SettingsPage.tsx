@@ -131,7 +131,7 @@ export function SettingsPage() {
         </div>
       )}
 
-      <div className="mb-6 flex items-center gap-5 overflow-x-auto border-b border-ink/6" role="tablist" aria-label={t("Sections des réglages")}>
+      <div className="mb-6 flex items-center gap-5 overflow-x-auto border-b border-ink/6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={t("Sections des réglages")}>
         {visibleTabs(dev).map(({ id, label }) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => (setTab(id), setPending(null))} className={`-mb-px h-9 shrink-0 border-b-2 px-1 text-sm whitespace-nowrap transition-colors duration-150 ${tab === id ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"}`}>
             {label}
