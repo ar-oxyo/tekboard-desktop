@@ -1,6 +1,8 @@
 // Development only: demonstration data for the browser mock (see mockIPC.ts). Plausible
 // values for a second-year student mid-semester; nothing here ever reaches a real build.
-import type { BoardItem, EnvStatus, PlanState, RepoInfo, Settings } from "../lib/api";
+import type { BoardItem, EnvStatus, LogtimePlan, PlanState, RepoInfo, Settings } from "../lib/api";
+import { DEFAULT_LOGTIME_PLAN } from "../lib/logtimePlan";
+import { demoWeek } from "./logtimePlanDemo";
 import { skillTree } from "./skilltreeFixture";
 import { mouliReport, mouliSuite } from "./mouliFixture";
 import { compareJob, drafts } from "./playgroundFixture";
@@ -200,20 +202,30 @@ const weekStart = (back: number) => {
   return d;
 };
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const logtime = {
-  goalHours: 30,
-  weeks: [0, 1, 2, 3, 4, 5].map((w) => {
+// The plan being edited in the demo (the fake backend keeps it for the session).
+let demoPlan: LogtimePlan | null = null;
+const logtimeOf = (params: URLSearchParams, saved?: LogtimePlan) => {
+  // ?wd=0..6 pretends today is that weekday of this week (default Friday: a late Wednesday, a worked Saturday is ?wd=6).
+  const wd = Math.min(6, Math.max(0, Number(params.get("wd") ?? 4) || 0));
+  const monday = weekStart(0);
+  const todayIso = ymd(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + wd));
+  const at = (n: number) => ymd(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + n));
+  if (saved) demoPlan = saved;
+  const plan: LogtimePlan = demoPlan ?? {
+    ...DEFAULT_LOGTIME_PLAN,
+    // ?vac=1: Tuesday and Wednesday of this week are an absence.
+    vacations: [...(params.has("vac") ? [{ from: at(1), to: at(2), label: "Famille" }] : []), { from: at(23), to: at(30), label: "Ski" }],
+    exceptions: [{ date: at(12), rest: true, goalHours: null }],
+  };
+  const doneHours = [7, 6.5, 3, 6, 1, 3, 1].map((h, i) => (i <= wd ? h : 0));
+  const weeks = [0, 1, 2, 3, 4, 5].map((w) => {
     const s = weekStart(w);
     const e = new Date(s);
     e.setDate(s.getDate() + 6);
-    const days = w === 0 ? [21600, 25200, 18000, 0, 0, 0, 0] : [25200, 28800, 21600, 25200, 14400, 3600, 0].map((x) => x - w * 900);
+    const days = w === 0 ? doneHours.map((h) => h * 3600) : [25200, 28800, 21600, 25200, 14400, 3600, 0].map((x) => x - w * 900);
     return { start: ymd(s), end: ymd(e), seconds: days.reduce((a, b) => a + b, 0), days, promoSeconds: 26 * 3600 };
-  }),
-  lastDay: day(0),
-  fetchedAt: now - 40 * 60,
-  unavailable: null,
-  today: day(0),
-  weekday: (new Date().getDay() + 6) % 7,
+  });
+  return { goalHours: 30, weeks, lastDay: todayIso, fetchedAt: now - 40 * 60, unavailable: null, today: todayIso, weekday: wd, plan, planSaved: !!saved || !!demoPlan, week: demoWeek(plan, doneHours, ymd(monday), wd) };
 };
 const days = Array.from({ length: 120 }, (_, i) => ({ date: day(-119 + i), count: (i * 7919) % 11 > 6 ? ((i * 31) % 9) : 0 }));
 const analytics = {
@@ -350,7 +362,8 @@ export const fixtures: Record<string, Fixture> = {
   ...hubProjectFixtures,
   ...myWriteFixtures,
   my_overview: { syncedAt: now - 40 * 60, account: "camille.martin@epitech.eu", projects: [], creditsAcquired: 12, creditsTotal: 60, blocks: [], exams: [] },
-  my_logtime: logtime,
+  my_logtime: (_a: Record<string, unknown>, p: URLSearchParams) => logtimeOf(p),
+  logtime_plan_set: (a: Record<string, unknown>, p: URLSearchParams) => logtimeOf(p, a.plan as LogtimePlan),
   my_skill_tree: skillTree,
   board_list: (a: Record<string, unknown>, p: URLSearchParams) => (a.project === "hub:1" ? boards.slice(0, 2).map((b, i) => ({ ...b, project: "hub:1", position: 2 - i })) : p.has("boards") ? boards : []),
   // ?drafts=1: two Playground drafts; comparing them gives a finished job.

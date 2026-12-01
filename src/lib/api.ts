@@ -1728,6 +1728,51 @@ export interface Logtime {
   unavailable: string | null;
   today: string;
   weekday: number;
+  /** The personal plan (the default one until the user saves) and what it makes of this week. */
+  plan: LogtimePlan;
+  planSaved: boolean;
+  week: WeekPlan;
+}
+/** Days are 0 = Monday … 6 = Sunday. Personal tracking: MY Epitech's figures are never changed. */
+export interface LogtimePlan {
+  days: number[];
+  weekGoalHours: number;
+  dayGoalHours: Array<number | null>;
+  periods: Array<{ from: string; to: string; days: number[] | null; weekGoalHours: number | null; label: string | null }>;
+  exceptions: Array<{ date: string; rest: boolean; goalHours: number | null }>;
+  vacations: Array<{ from: string; to: string; label: string | null }>;
+}
+export type DayKind = "work" | "rest" | "off" | "vacation";
+export interface DayPlan {
+  date: string;
+  weekday: number;
+  kind: DayKind;
+  due: boolean;
+  /** Seconds: official (MY Epitech) and expected. */
+  done: number;
+  expected: number;
+  late: boolean;
+  today: boolean;
+  future: boolean;
+  exception: boolean;
+  period: boolean;
+}
+export interface WeekPlan {
+  start: string;
+  end: string;
+  doneSeconds: number;
+  goalSeconds: number;
+  remainingSeconds: number;
+  reached: boolean;
+  allOff: boolean;
+  expectedBeforeToday: number;
+  expectedThroughToday: number;
+  deltaSeconds: number;
+  pace: "ahead" | "on_track" | "behind" | "none";
+  todayLeftSeconds: number;
+  daysLeft: number;
+  unallocated: boolean;
+  days: DayPlan[];
 }
 export interface ProjectPlan {
   key: string;
@@ -2294,6 +2339,7 @@ export const api = {
   /** The one Sync button: session in memory, stored session, or sign-in; then syncs. */
   mySyncAuto: () => invoke<MySyncReport>("my_sync_auto"),
   myLogtime: () => invoke<Logtime>("my_logtime"),
+  logtimePlanSet: (plan: LogtimePlan) => invoke<Logtime>("logtime_plan_set", { plan }),
   subjectsAssociate: () => invoke<{ linked: number; suggestions: SubjectSuggestion[] }>("subjects_associate"),
   subjectSuggestionDecide: (id: number, repoPath: string, accept: boolean) => invoke<void>("subject_suggestion_decide", { id, repoPath, accept }),
   projectSetVisibility: (path: string, visibility: "hidden" | "archived" | null) => invoke<void>("project_set_visibility", { path, visibility }),

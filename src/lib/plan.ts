@@ -13,6 +13,8 @@ export interface PlanPrefs {
   dayEnd: number;
   /** Days work may be planned on (0 = Sunday). */
   workDays: number[];
+  /** Dates (ISO) with nothing to plan: absences and rest days from the logtime plan. Derived, never saved. */
+  offDates?: string[];
   /** Planned work per day never goes above this. */
   maxMinutesPerDay: number;
   sessionMinutes: number;
@@ -246,7 +248,7 @@ export function freeSlots(busy: Span[], prefs: PlanPrefs, from: number, to: numb
   const out: Span[] = [];
   // The working day before `from` may still run past midnight into it.
   for (let day = addDays(startOfDay(from), nightOf(prefs) > 0 ? -1 : 0); day < to; day = addDays(day, 1)) {
-    if (!prefs.workDays.includes(new Date(day).getDay())) continue;
+    if (!isWorkDay(prefs, day)) continue;
     let cursor = Math.max(day + prefs.dayStart * MIN, ceil15(from));
     const end = Math.min(day + prefs.dayEnd * MIN, to);
     for (const b of sorted) {
@@ -475,16 +477,21 @@ export const endFromClock = (start: number, clock: number) => (clock <= start ? 
  * Working minutes of the calendar day `day` (local midnight), as [from, to) minute ranges:
  * the night carried over from the day before when that was a working day, then its own hours.
  */
-export function workRanges(p: Pick<PlanPrefs, "dayStart" | "dayEnd" | "workDays">, day: number): Array<[number, number]> {
+/** Whether work may be planned on the day starting at `ms`: a working weekday that is not an absence. */
+export function isWorkDay(p: Pick<PlanPrefs, "workDays" | "offDates">, ms: number): boolean {
+  return p.workDays.includes(new Date(ms).getDay()) && !(p.offDates ?? []).includes(dayKey(ms));
+}
+
+export function workRanges(p: Pick<PlanPrefs, "dayStart" | "dayEnd" | "workDays" | "offDates">, day: number): Array<[number, number]> {
   const out: Array<[number, number]> = [];
   const night = nightOf(p);
-  if (night > 0 && p.workDays.includes(new Date(addDays(day, -1)).getDay())) out.push([0, night]);
-  if (p.workDays.includes(new Date(day).getDay())) out.push([p.dayStart, Math.min(p.dayEnd, 1440)]);
+  if (night > 0 && isWorkDay(p, addDays(day, -1))) out.push([0, night]);
+  if (isWorkDay(p, day)) out.push([p.dayStart, Math.min(p.dayEnd, 1440)]);
   return out;
 }
 
 /** The rest of the day: what is outside `workRanges`, to shade on the calendar. */
-export function offRanges(p: Pick<PlanPrefs, "dayStart" | "dayEnd" | "workDays">, day: number): Array<[number, number]> {
+export function offRanges(p: Pick<PlanPrefs, "dayStart" | "dayEnd" | "workDays" | "offDates">, day: number): Array<[number, number]> {
   const out: Array<[number, number]> = [];
   let cursor = 0;
   for (const [a, b] of workRanges(p, day)) {

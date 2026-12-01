@@ -13,7 +13,7 @@ import { attention, daysLeft, displayName, due, dueOfItem } from "../../lib/repo
 import { useUi } from "../../lib/store";
 import { locale, plural, t } from "../../lib/i18n";
 import { suggestPlan } from "../artix/suggest";
-import { hours } from "../myepitech/LogtimePage";
+import { hours, paceOf } from "../myepitech/LogtimePage";
 import { startFocus } from "../planning/Focus";
 import { useLoads, usePlanData } from "../planning/usePlan";
 import { workedMinutes, type ProjectProgress } from "../../lib/progress";
@@ -240,10 +240,13 @@ export function StatTiles({ hidden = [], only }: { hidden?: string[]; only?: Tod
   const show = (k: TodayTile) => (only ? only === k : !hidden.includes(`tile.${k}`));
   const l = logtime.data;
   const w = l?.weeks[0];
-  const goal = (l?.goalHours ?? 0) * 3600;
+  // The personal plan sets the goal; the done figure stays MY Epitech's.
+  const wk = l?.week;
+  const goal = wk?.goalSeconds ?? 0;
   const done = w?.seconds ?? 0;
-  const left = Math.max(0, goal - done);
-  const perDay = l ? left / Math.max(1, 7 - l.weekday) : 0;
+  const pace = wk ? paceOf(wk) : null;
+  const todayKind = wk?.days.find((d) => d.today)?.kind;
+  const logNote = !l || l.unavailable ? t("Synchronise MY Epitech pour le voir") : wk!.allOff ? t("Semaine de repos") : wk!.reached ? t("Objectif atteint") : todayKind && todayKind !== "work" ? t("Repos aujourd'hui") + (pace ? ` · ${pace.text}` : "") : t("{h} aujourd'hui", { h: hours(wk!.todayLeftSeconds) }) + (pace ? ` · ${pace.text}` : "");
 
   const o = overview.data;
   const today = workload(data.items, data.prefs, startOfDay(now), 1)[0];
@@ -260,9 +263,9 @@ export function StatTiles({ hidden = [], only }: { hidden?: string[]; only?: Tod
           label={t("Logtime de la semaine")}
           icon={<Building2 />}
           value={l && !l.unavailable ? hours(done) : "—"}
-          unit={l && !l.unavailable ? ` / ${l.goalHours} h` : undefined}
+          unit={l && !l.unavailable ? ` / ${hours(goal)}` : undefined}
           pct={goal ? (done / goal) * 100 : 0}
-          note={!l || l.unavailable ? t("Synchronise MY Epitech pour le voir") : left === 0 ? t("Objectif atteint") : t("≈ {h} par jour restant", { h: hours(perDay) })}
+          note={logNote}
           onClick={() => setPage("logtime")}
         />
       )}
