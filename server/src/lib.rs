@@ -103,6 +103,7 @@ pub fn router(state: AppState) -> Router {
         .route("/m/{*path}", get(shell::file))
         .route("/v1/auth/logout", post(auth::logout))
         .route("/v1/me", get(account::me).patch(account::patch_me))
+        .route("/v1/me/profile", put(account::put_profile))
         .route("/v1/account", delete(account::delete_account))
         .route("/v1/devices", get(account::devices))
         .route("/v1/devices/{id}", delete(account::revoke_device).patch(account::patch_device))
