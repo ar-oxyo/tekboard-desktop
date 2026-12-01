@@ -289,10 +289,10 @@ pub async fn run<H: Host>(host: Arc<H>, gen: u64) {
     }
 }
 
-trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(super) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
-async fn open(t: &Target) -> std::result::Result<Box<dyn Stream>, String> {
+pub(super) async fn open(t: &Target) -> std::result::Result<Box<dyn Stream>, String> {
     let tcp = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect((t.host.as_str(), t.port)))
         .await
         .map_err(|_| "Serveur injoignable (délai dépassé).".to_string())?

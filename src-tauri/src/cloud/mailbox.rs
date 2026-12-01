@@ -348,6 +348,21 @@ impl Cloud {
         chat_message(&social.conn, &hid)?.ok_or_else(|| AppError::new("database", "Message introuvable."))
     }
 
+    /// A signal that is not a chat line (a room invitation, a room key): queued and sent like a
+    /// message, written nowhere in the history. Dev channel only.
+    pub fn send_signal(&self, account: &str, kind: Kind) -> Result<()> {
+        if !matches!(kind, Kind::SpaceInvite { .. } | Kind::RoomKey { .. }) {
+            return Err(AppError::new("msg_invalid", "Signal inconnu."));
+        }
+        let social = self.social()?;
+        self.friend_for_send(&social, account)?;
+        let (id, sent_at, seq) = (new_id16()?, now_ms(), social.next_seq());
+        let env = Envelope::new(kind, account, sent_at, seq);
+        self.queue(&social, account, &id, &env)?;
+        self.flush_soon();
+        Ok(())
+    }
+
     pub fn nudge(&self, account: &str) -> Result<()> {
         let social = self.social()?;
         self.friend_for_send(&social, account)?;
@@ -610,6 +625,9 @@ impl Cloud {
         if fx.shares {
             crate::notify::emit("tekshare-changed", ());
         }
+        for (account, room_id) in &fx.invites {
+            crate::notify::emit("cloud-room-invite", json!({ "accountId": account, "roomId": room_id }));
+        }
         for (account, share_id) in &fx.acked {
             self.upload_received(social, account, share_id);
         }
@@ -689,6 +707,8 @@ struct Effects {
     /// (friend, share_id) of the uploads that friend says they received.
     acked: Vec<(String, String)>,
     shares: bool,
+    /// (friend, room) of the online-room invitations received.
+    invites: Vec<(String, String)>,
 }
 
 fn set_reaction(c: &Connection, target: &str, by: &str, e: &str) -> Result<()> {
@@ -762,8 +782,20 @@ fn apply(tx: &Connection, me: &MeBase, rec: Received, fx: &mut Effects) -> Resul
             }
             return Ok(false);
         }
-        // The relayed rooms come with the Dev channel's second step.
-        Kind::SpaceInvite { .. } | Kind::RoomKey { .. } => return Ok(false),
+        // Relayed rooms (Dev channel only): an invitation is shown, a key goes to the room client,
+        // which only takes it from the room's host. Nothing is written to the history.
+        Kind::SpaceInvite { room_id } => {
+            if crate::channel::DEV && !rec.mine {
+                fx.invites.push((peer, room_id));
+            }
+            return Ok(false);
+        }
+        Kind::RoomKey { room_id, epoch, key } => {
+            if crate::channel::DEV && !rec.mine {
+                super::room::offer_key(&room_id, &peer, epoch, key);
+            }
+            return Ok(false);
+        }
     }
     if stored {
         fx.emit.push((peer.clone(), id.clone()));

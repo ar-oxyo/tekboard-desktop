@@ -713,6 +713,16 @@ pub fn run() {
             commands_cloud::cloud_live,
             #[cfg(feature = "cloud")]
             commands_cloud::cloud_retry_now,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_room_open,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_room_invite,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_room_join,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_room_send,
+            #[cfg(feature = "cloud")]
+            commands_cloud::cloud_room_leave,
         ])
         .build(tauri::generate_context!())
         .expect("error while building TekBoard")

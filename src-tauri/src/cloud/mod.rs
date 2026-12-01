@@ -17,6 +17,7 @@
 //! - `social`: profile, friends, requests, notifications and `social.db` (contacts pinned at the
 //!   start of the friendship, history, seen ids, outbox, own message keys).
 //! - `mailbox`: sending (outbox, sealing per device), receiving (transaction, then ack), receipts.
+//! - `room`: relayed TekSpace rooms (Dev channel only: the WebSocket client, the per-member keys).
 //! - `shares`: TekShare through the server (sealed chunks, resume, quarantine on arrival).
 
 pub mod client;
@@ -29,6 +30,7 @@ pub mod mailbox;
 pub mod peers;
 pub mod presence;
 pub mod qr;
+pub mod room;
 pub mod seal;
 pub mod servers;
 pub mod service;

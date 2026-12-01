@@ -545,3 +545,76 @@ pub fn on_deep_link(url: &str) {
         }
     }
 }
+
+// ───────────────────────────── relayed TekSpace rooms (Dev channel) ─────────────────────────────
+
+use crate::cloud::room::{self, RoomEvent, RoomInfo};
+use crate::cloud::seal::RoomKey;
+
+/// What the room client needs from the app.
+struct LiveRoomHost;
+
+impl room::RoomHost for LiveRoomHost {
+    fn session(&self) -> Option<(String, String)> {
+        presence::Host::session(&LiveHost)
+    }
+    fn renew(&self) -> Result<()> {
+        presence::Host::renew(&LiveHost)
+    }
+    fn my_fp(&self) -> Option<[u8; 32]> {
+        let state = app_state()?;
+        cloud(&state).me_fp().ok()
+    }
+    fn friend_fp(&self, account: &str) -> Option<[u8; 32]> {
+        let state = app_state()?;
+        cloud(&state).room_friend_fp(account)
+    }
+    fn send_key(&self, account: &str, room_id: &str, epoch: u32, key: &RoomKey) -> Result<()> {
+        let state = app_state().ok_or_else(|| crate::error::AppError::new("cloud_signed_out", "TekBoard se ferme."))?;
+        cloud(&state).room_send_key(account, room_id, epoch, key)
+    }
+    fn emit(&self, e: &RoomEvent) {
+        crate::notify::emit("cloud-room", e.clone());
+    }
+    fn random(&self) -> f64 {
+        presence::Host::random(&LiveHost)
+    }
+}
+
+/// Opens (or reopens) my own room and starts its client: I am the host.
+#[tauri::command(async)]
+pub fn cloud_room_open(state: State<'_, AppState>) -> Result<RoomInfo> {
+    room::require_dev()?;
+    let info = cloud(&state).room_prepare_open()?;
+    room::start(std::sync::Arc::new(LiveRoomHost), room::Spec { room_id: info.room_id.clone(), role: room::Role::Host })?;
+    Ok(info)
+}
+
+/// Adds a friend to my room and invites them (the key follows when they join).
+#[tauri::command(async)]
+pub fn cloud_room_invite(state: State<'_, AppState>, room_id: String, account_id: String) -> Result<()> {
+    room::require_dev()?;
+    cloud(&state).room_invite(&room_id, &account_id)
+}
+
+/// Joins a room I was invited to.
+#[tauri::command(async)]
+pub fn cloud_room_join(state: State<'_, AppState>, room_id: String) -> Result<RoomInfo> {
+    room::require_dev()?;
+    let info = cloud(&state).room_prepare_join(&room_id)?;
+    room::start(std::sync::Arc::new(LiveRoomHost), room::Spec { room_id: info.room_id.clone(), role: room::Role::Member(info.host_account.clone()) })?;
+    Ok(info)
+}
+
+/// A Space message (JSON) to the host, or from the host to `to` (everybody linked when absent).
+#[tauri::command]
+pub fn cloud_room_send(room_id: String, to: Option<String>, msg: serde_json::Value) -> Result<()> {
+    room::send(&room_id, to, msg)
+}
+
+#[tauri::command(async)]
+pub fn cloud_room_leave(state: State<'_, AppState>, room_id: String, host: bool) -> Result<()> {
+    room::require_dev()?;
+    room::leave(&room_id);
+    cloud(&state).room_close(&room_id, host)
+}
