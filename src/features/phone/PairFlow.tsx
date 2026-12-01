@@ -1,11 +1,12 @@
 // Associating a phone, in order: what to share, the QR code, the phone opens the link, the
 // 6-digit code to confirm here. The logic is PairDialog's (`usePairing`); this is its screen.
-import { Check, Scan, Smartphone } from "lucide-react";
+import { Check, Copy, Scan, Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Card, cn, ErrorNote, Field, Input, Meter, Notice, Spinner } from "../../components/ui";
 import { type CloudStatus } from "../../lib/api";
 import { CATEGORY_ORDER } from "../../lib/cloud";
 import { t } from "../../lib/i18n";
+import { useUi } from "../../lib/store";
 import { clock, PAIR_LABEL, pairStepNow, secondsLeft, stepStates, type PairStep } from "../../lib/phone";
 import { asAppError } from "../../lib/api";
 import { CategoryList } from "../cloud/MobileParts";
@@ -159,6 +160,21 @@ function Pairing({ onClose, onCode, onLink }: { onClose: () => void; onCode: (c:
         <div className="flex w-56 flex-col gap-1.5">
           <Meter value={left} max={total} tone={left < 60 ? "warn" : "accent"} label={t("Temps restant")} />
           <p className="text-center text-xs text-faint tabular-nums">{expired ? t("expiré") : t("Expire dans {when}", { when: clock(left) })}</p>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Copy className="size-3.5" />}
+            disabled={expired}
+            disabledReason={t("Ce code a expiré. Il ne servait qu'une fois.")}
+            onClick={() =>
+              void navigator.clipboard.writeText(start.data!.link).then(
+                () => useUi.getState().toast({ kind: "ok", title: t("Lien copié") }),
+                () => useUi.getState().toast({ kind: "error", title: t("Copie impossible : sélectionne le texte et copie-le à la main.") }),
+              )
+            }
+          >
+            {t("Copier le lien")}
+          </Button>
         </div>
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-4">

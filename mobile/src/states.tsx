@@ -1,11 +1,25 @@
 // The screens of a phone that is not (or no longer) paired: first launch, pairing code,
 // session ended, device revoked. Short, calm, one way out.
+import { useState } from "preact/hooks";
 import { t } from "./i18n";
 import { CloudOff, Lock, Mark, Slash } from "./icons";
+import { isIosBrowser, pairFragmentFromLink } from "./scan";
+import { Scanner } from "./scanner";
 
 export type EndKind = "expired" | "revoked";
 
-export function Welcome({ error }: { error?: string }) {
+export function Welcome({ error, onFragment }: { error?: string; onFragment?: (fragment: string) => void }) {
+  const [scanning, setScanning] = useState(false);
+  const [pasting, setPasting] = useState(false);
+  const [text, setText] = useState("");
+  const [bad, setBad] = useState(false);
+  const ios = isIosBrowser(navigator, (q) => matchMedia(q));
+  const paste = (e: Event) => {
+    e.preventDefault();
+    const fragment = pairFragmentFromLink(text, location.origin);
+    if (!fragment) return setBad(true);
+    onFragment?.(fragment);
+  };
   return (
     <div class="plain">
       <div class="plain-card paper">
@@ -14,15 +28,54 @@ export function Welcome({ error }: { error?: string }) {
         <p>{t("Ton agenda, tes rendus et tes tâches, en lecture seule. Ton ordinateur les chiffre avant de les envoyer : le serveur ne peut pas les lire.")}</p>
       </div>
       {error && <div class="note danger">{error}</div>}
+      {ios && (
+        <div class="note" role="note">
+          {t("Pour l'avoir comme une app : touche Partager › Sur l'écran d'accueil, ouvre TekBoard depuis l'écran d'accueil, puis associe-le là. Safari et l'app de l'écran d'accueil ne partagent pas leur mémoire.")}
+        </div>
+      )}
       <ol class="steps">
-        <li>{t("Sur ton ordinateur, ouvre TekBoard : Réglages › Confidentialité › Associer un téléphone.")}</li>
-        <li>{t("Scanne le code QR avec l'appareil photo de ce téléphone.")}</li>
+        <li>{t("Sur ton ordinateur, ouvre TekBoard : Phone › Associer un téléphone.")}</li>
+        <li>{t("Scanne le code QR : avec « Scanner le code QR » ci-dessous si tu as installé l'app, sinon avec l'appareil photo.")}</li>
         <li>{t("Compare le code à 6 chiffres sur les deux écrans, puis confirme sur l'ordinateur.")}</li>
       </ol>
+      <div class="plain-actions">
+        <button class="btn primary block" onClick={() => setScanning(true)}>
+          {t("Scanner le code QR")}
+        </button>
+        {pasting ? (
+          <form class="paste" onSubmit={paste}>
+            <input
+              type="url"
+              inputMode="url"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              placeholder="https://…/m/pair#…"
+              aria-label={t("Lien d'association")}
+              value={text}
+              onInput={(e) => (setText((e.target as HTMLInputElement).value), setBad(false))}
+            />
+            {bad && <p class="paste-bad" role="alert">{t("Ce n'est pas un lien d'association TekBoard pour ce serveur.")}</p>}
+            <button class="btn block" type="submit" disabled={!text.trim()}>
+              {t("Associer avec ce lien")}
+            </button>
+          </form>
+        ) : (
+          <button class="btn block" onClick={() => setPasting(true)}>
+            {t("Coller le lien")}
+          </button>
+        )}
+      </div>
       <p class="plain-foot">
         <Lock />
         {t("Le lien du QR ne sert qu'une fois, pendant 5 minutes. Il ne contient ni mot de passe ni donnée.")}
       </p>
+      {scanning && (
+        <Scanner
+          onClose={() => setScanning(false)}
+          onFragment={(f) => (setScanning(false), onFragment?.(f))}
+        />
+      )}
     </div>
   );
 }
