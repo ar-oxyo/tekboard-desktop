@@ -14,6 +14,7 @@ Pour installer : [`server/INSTALL.md`](../../server/INSTALL.md). Architecture du
 Internet ──80/443──> Caddy ──réseau interne──> tekconnect (axum, :8787) ──> SQLite (volume data)
                        │                              ├─ /v1/*   API
                        │                              ├─ /v1/ws  WebSocket de présence
+                       │                              ├─ /v1/rooms/{id}/ws  salles relayées (Dev)
                        │                              ├─ /m/     page du téléphone (PWA)
                        │                              └─ /i/     page d'invitation
                   certificats                  backup (sans réseau) ──> deploy/backups/*.age
@@ -43,6 +44,17 @@ Tous : `restart: unless-stopped`, `healthcheck`, journaux `json-file` (3 fichier
 
 Lues par le **serveur** (toutes sans secret ; il n'a pas de clé) : `TEKCONNECT_BIND`, `TEKCONNECT_DB`, `TEKCONNECT_PUBLIC_URL` (https obligatoire hors localhost), `TEKCONNECT_TRUST_PROXY`, `TEKCONNECT_SHELL_DIR`. Dans l'image, le Dockerfile fixe bind, base, dossier de la page et proxy ; `compose.yaml` fixe l'URL publique à partir du domaine.
 
+Lot 4 (TekConnect distant), facultatives :
+
+| Variable | Défaut | Sens |
+|---|---|---|
+| `TEKCONNECT_SHARE_TOTAL_MAX` | `2147483648` (2 Gio) | Octets de fichiers partagés que tout le serveur garde au plus (tailles déclarées). Au-delà, un nouveau partage reçoit 507 `storage_full`. Un nombre d'octets ; une valeur illisible empêche le démarrage. |
+| `TEKCONNECT_ROOMS` | absent | `1` ou `true` : ouvre les salles TekSpace relayées (canal Dev). Sinon, tout `/v1/rooms*` répond 404. Les tables existent dans tous les cas. |
+
+Limites fixes du Lot 4 : seaux par compte `msg` (rafale de 30, puis 60 messages par minute) et `chunk` (rafale de 20, puis 120 morceaux par minute, envoi et téléchargement) ; 128 Kio par envoi de message, 8 appareils et 12 Kio par élément scellé, 1000 éléments en attente par appareil (429 `mailbox_full`) ; partages de 25 Mio au plus, 100 Mio en cours, 10 ouverts et 3 par ami par expéditeur (413 `quota_exceeded`) ; salles : 2 par compte, 15 membres, trames de 64 Kio, 20 trames/s (rafale 40) par membre, 200/s pour l'hôte, 1 Mio/s par salle, file de 64 trames par lecteur.
+
+**À régler dans Caddy** : `request_body { max_size 1MB }` (le `deploy/Caddyfile` actuel) coupe les morceaux de partage, qui font 1 Mio + 16 octets (1 048 592 octets, au-dessus de 1 000 000). Il faut au moins `max_size 2MB` (ou une règle propre à `/v1/shares/*`) avant d'ouvrir TekShare par le serveur.
+
 Lues par **`deploy/.env`** (compose et scripts) :
 
 | Variable | Défaut | Sens |
@@ -61,6 +73,7 @@ Variables internes des scripts (jamais à écrire dans `.env`) : `TEKCONNECT_TAG
 ## Volumes et données
 
 - `tekconnect_data` : la base SQLite (0600) : clés publiques (dont la clé de preuve de chaque téléphone), SHA-256 des jetons d'accès et de renouvellement (jamais un jeton en clair), délai d'inactivité des téléphones, noms affichés, graphe social (demandes, amitiés, blocages, invitations), présence et horaires, copies Mobile Sync **chiffrées** (le serveur ne voit que des blobs, leur catégorie, taille et dates), journal des appareils.
+- Lot 4 (migrations 5 et 6) : profil (`accounts.avatar`, descripteur sans image ; `status_text` et `status_until`, **en clair**, visibles des amis non bloqués seulement) ; clés de messagerie publiques des desktops (`msg_keys`, TKK1 signées) ; boîte aux lettres (`mailbox` : expéditeur, appareils, `msg_id`, dates et une enveloppe TKM1 **chiffrée** par appareil destinataire ; ni le contenu ni le type du message) ; partages (`shares`, `share_chunks` : expéditeur, destinataire, taille, nombre de morceaux, dates et morceaux **chiffrés** ; la clé du fichier ne passe que dans un message scellé) ; salles (`rooms`, `room_members` : propriétaire, membres, dates). L'activité (`coding`, `dnd`…) reste en mémoire, comme la présence ; les trames des salles ne sont jamais écrites.
 - `tekconnect_caddy_data` : certificats et clé du compte ACME. `tekconnect_caddy_config` : configuration automatique de Caddy.
 - `deploy/backups/` (hôte) : sauvegardes chiffrées `tekconnect-<date>.db.age`, dossier 2750 appartenant à 65532, groupe de l'utilisateur de l'hôte (setgid), fichiers 0640 : lisibles sans `sudo`, et chiffrés par `age` de toute façon.
 - Pas de journal d'accès Caddy. Journal du serveur : méthode, route modèle, statut, durée ; ni IP, ni URL brute, ni en-têtes, ni corps.
@@ -68,7 +81,8 @@ Variables internes des scripts (jamais à écrire dans `.env`) : `TEKCONNECT_TAG
 ## Conservation et suppression (RGPD)
 
 - Purge automatique du serveur : défis et associations expirés, sessions finies (le jeton d'accès expiré d'un téléphone : après un jour), nonces de preuve après 6 min, familles de renouvellement d'un téléphone inactif au-delà du délai du compte ou closes depuis 30 jours, jetons de renouvellement dépensés depuis 30 jours, notifications de plus de 30 jours, invitations mortes et téléphones révoqués depuis plus de 30 jours.
-- **Suppression par l'utilisateur** : « Supprimer mon compte » efface en cascade comptes, appareils, amitiés, invitations, journal et copies, compacte le WAL (`secure_delete` écrase les pages libérées).
+- Purge du Lot 4, à la même minute (horloge injectée dans les tests) : élément de boîte aux lettres après **14 jours** (sinon dès l'accusé `POST /v1/mailbox/ack`) ; boîte et clés d'un desktop révoqué (effacées dès la révocation, et la purge rattrape le reste) ; clé de messagerie **15 jours** après son `not_after` ; partage après **7 jours** (sinon dès la suppression par le destinataire), téléversement abandonné après **24 h** ; salle inutilisée depuis **12 h**. Un texte de statut échu n'est plus montré (filtré à la lecture). Retirer ou bloquer un ami efface aussitôt la boîte entre les deux comptes, leurs partages, les appartenances croisées aux salles et les notifications `message`, `share` et `room` qui les nomment.
+- **Suppression par l'utilisateur** : « Supprimer mon compte » efface en cascade comptes, appareils, amitiés, invitations, journal et copies, et avec le Lot 4 profil, clés de messagerie, boîte aux lettres dans les deux sens, partages et leurs morceaux, salles possédées et appartenances ; ses connexions de salle sont fermées ; puis le WAL est compacté (`secure_delete` écrase les pages libérées).
 - **Dans les sauvegardes** : la donnée reste dans les sauvegardes chiffrées jusqu'à leur rotation, soit 14 jours au plus (`BACKUP_KEEP_DAYS`). Dis-le aux personnes qui demandent la suppression. Pour une suppression immédiate : supprime aussi les `backups/*.age` concernés et leurs copies hors du VPS.
 - **Utilisateur qui a perdu son ordinateur** : trouve son compte par l'empreinte de sa clé ou son `account_id`, arrête `tekconnect`, puis dans un conteneur éphémère : `PRAGMA foreign_keys=ON; DELETE FROM accounts WHERE id='<account_id>'; PRAGMA wal_checkpoint(TRUNCATE);` sur `/data/tekconnect.db` (volume `tekconnect_data`), et relance. La cascade efface tout ce qui lui appartient.
 - **Tout effacer** : `tekboard-server uninstall --purge` (volumes), puis supprime `deploy/backups/` à la main.
@@ -109,7 +123,9 @@ Les scripts ne touchent ni au pare-feu, ni à SSH, ni aux paquets du système. �
 
 Ils sont détaillés dans [`THREAT-MODEL.md`](../alpha/THREAT-MODEL.md) ; à retenir :
 
-- **Pas de chiffrement de bout en bout pour tout.** Seules les copies Mobile Sync sont chiffrées de bout en bout. La **présence** et le **graphe social** (amis, invitations, horaires) sont traités en clair par le serveur.
+- **Pas de chiffrement de bout en bout pour tout.** Les copies Mobile Sync, les messages (TKM1), les fichiers partagés et les trames des salles (TKR1) sont chiffrés de bout en bout. La **présence**, l'**activité**, l'**avatar**, le **texte de statut** et le **graphe social** (amis, invitations, horaires, qui écrit à qui et quand, tailles, appartenance aux salles) sont traités en clair par le serveur.
+- Le serveur peut retenir ou supprimer des messages et des partages ; il ne peut ni les lire ni les forger pour un desktop qui vérifie le journal des appareils depuis l'empreinte épinglée. Il contrôle la signature d'une clé de messagerie avec la clé de l'appareil de la session, mais ce n'est qu'une ceinture : la confiance vient du journal.
+- Salles (canal Dev) : un membre peut inonder l'hôte jusqu'à la limite de débit, et l'hôte voit tout ce que lui envoient les membres.
 - Un serveur compromis peut servir une page de téléphone piégée qui exfiltre la clé des copies : « Tester la page servie » ne le voit que s'il sert la même page au desktop.
 - Un serveur peut retenir une copie ou montrer des vues divergentes du journal des appareils.
 - Sessions des téléphones (`POST /v1/session/refresh`, migration 4) : jeton d'accès de 15 min, jeton de renouvellement en rotation lié à une clé non extractible du téléphone, fin après 30, 90 ou 180 jours sans usage (90 par défaut, réglé dans TekBoard › Phone). Un téléphone perdu et non révoqué lit les copies jusque-là : révoque-le. Une réutilisation de jeton révoque la session et apparaît dans les notifications (`device_reuse`). Détails dans [`TEKCONNECT.md`](../alpha/TEKCONNECT.md).
