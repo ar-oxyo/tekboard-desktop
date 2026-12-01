@@ -55,6 +55,7 @@ pub mod moulinette;
 pub mod mouli;
 pub mod moderation;
 pub mod music;
+pub mod myactivities;
 pub mod myaer;
 pub mod mydata;
 pub mod myepitech;
@@ -63,6 +64,8 @@ pub mod myepitech;
 pub mod mywrite;
 #[cfg(feature = "my-write")]
 pub mod commands_mywrite;
+#[cfg(feature = "my-write")]
+pub mod myprereg;
 pub mod myres;
 pub mod myview;
 pub mod notify;
@@ -138,6 +141,8 @@ fn start(app: &mut tauri::App) -> std::result::Result<(), String> {
     app.manage(AppState { db, data_dir, cache_dir, jobs: jobs::Jobs::default(), my: Mutex::new(myepitech::Session::default()), my_aer: Mutex::new(myepitech::Session::default()), my_syncing: Mutex::new(false) });
     #[cfg(feature = "my-write")]
     app.manage(mywrite::WriteState::default());
+    #[cfg(feature = "my-write")]
+    commands_mywrite::start_background(app.handle().clone());
     commands_my::start_background(app.handle().clone());
     commands_cal::start_background(app.handle().clone());
     commands_ai::start_background(app.handle().clone());
@@ -410,6 +415,8 @@ pub fn run() {
             commands_lib::library_reveal,
             commands_my::my_status,
             commands_my::my_connect,
+            commands_my::my_activities,
+            commands_my::my_activity_slots,
             commands_my::my_sync,
             commands_my::my_sync_auto,
             commands_my::my_data,
@@ -477,6 +484,22 @@ pub fn run() {
             commands_mywrite::my_write_commit,
             #[cfg(feature = "my-write")]
             commands_mywrite::my_write_cancel,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_journal,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_write_journal_clear,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_list,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_prepare,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_commit,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_cancel,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_revoke,
+            #[cfg(feature = "my-write")]
+            commands_mywrite::my_prereg_move,
             commands_plan::plan_state,
             commands_plan::plan_project_calendar,
             commands_plan::plan_categories,

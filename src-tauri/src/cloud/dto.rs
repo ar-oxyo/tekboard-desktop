@@ -462,6 +462,18 @@ mod tests {
     }
 
     #[test]
+    fn a_jwt_in_a_session_title_never_reaches_the_phone() {
+        // Not the student's own token: any JWT a site answer might carry (an activity title).
+        const OTHER: &str = "eyJhbGciOiJub25lIn0.eyJsb2dpbiI6ImZha2VAZXhhbXBsZS5pbnZhbGlkIn0.ZmFrZS1zaWduYXR1cmU";
+        let g = guard();
+        let mut m = Masker::new(&g);
+        let a = agenda(&[school_item(&format!("Kick-off {OTHER}"), 1)], &[], today(), NOW, &mut m);
+        let text = serde_json::to_string(&a).unwrap();
+        assert!(!text.contains("eyJhbGci") && !text.contains("ZmFrZS1zaWduYXR1cmU"), "{text}");
+        assert_eq!(m.masked, 1);
+    }
+
+    #[test]
     fn agenda_keeps_only_whitelisted_fields_and_the_window() {
         let g = guard();
         let mut m = Masker::new(&g);

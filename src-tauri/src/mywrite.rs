@@ -28,7 +28,7 @@ pub const SETTING_KEY: &str = "my_write_experimental";
 pub const NONCE_TTL_SECS: i64 = 60;
 pub const MIN_INTERVAL_SECS: i64 = 5;
 pub const USER_AGENT: &str = "TekBoard (personal desktop client, experimental write)";
-pub const MASK: &str = "<jeton masqué>";
+pub const MASK: &str = crate::ai::secrets::TOKEN_MASK;
 /// Sessions listed at most, nearest first.
 const MAX_LISTED: usize = 60;
 /// Previews waiting for a confirmation at most (older ones are dropped).
@@ -48,6 +48,10 @@ impl Token {
     fn expose(&self) -> &str {
         &self.0
     }
+    /// The account the token is for (login or e-mail it carries), shown in the preview.
+    pub fn account(&self) -> Option<String> {
+        crate::myepitech::token_info(&self.0).and_then(|i| i.account).and_then(|a| crate::myactivities::clean(&a, 120))
+    }
     /// Short digest, to tell whether the session changed without keeping a copy of the token.
     fn fingerprint(&self) -> [u8; 8] {
         use sha2::{Digest, Sha256};
@@ -64,40 +68,13 @@ impl std::fmt::Debug for Token {
     }
 }
 
-/// Removes the token, anything shaped like a JWT, and the saved API keys from `text`.
+/// Removes the token, anything shaped like a JWT or a bearer value, and the saved API keys.
 pub fn redact(text: &str, token: Option<&Token>) -> String {
     let mut out = text.to_string();
     if let Some(t) = token.filter(|t| t.0.len() >= 8) {
         out = out.replace(t.expose(), MASK);
     }
-    out = mask_jwts(&out);
     crate::ai::secrets::scrub(&out)
-}
-
-/// `eyJ…` followed by two dot-separated parts: replaced by the mask.
-fn mask_jwts(text: &str) -> String {
-    let jwt_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(i) = rest.find("eyJ") {
-        out.push_str(&rest[..i]);
-        let tail = &rest[i..];
-        let len = tail.find(|c: char| !(jwt_char(c) || c == '.')).unwrap_or(tail.len());
-        let candidate = &tail[..len];
-        let parts: Vec<&str> = candidate.split('.').collect();
-        if parts.len() >= 3 && parts.iter().take(3).all(|p| !p.is_empty()) {
-            out.push_str(MASK);
-        } else {
-            out.push_str(candidate);
-        }
-        rest = &tail[len..];
-        if len == 0 {
-            out.push_str(&rest[..3.min(rest.len())]);
-            rest = &rest[3.min(rest.len())..];
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 // ───────────────────────────── transport ─────────────────────────────
@@ -126,9 +103,42 @@ impl Request {
             Action::Unregister => Request { method: "DELETE", route, body: None },
         }
     }
+    /// A slot of a session: `POST` / `DELETE /events/{id}/slots/{slot}/registrations`, no body
+    /// (the site's API description lists none).
+    pub fn write_slot(action: Action, event_id: i64, slot_id: i64) -> Request {
+        let route = format!("/events/{event_id}/slots/{slot_id}/registrations");
+        Request { method: if action == Action::Register { "POST" } else { "DELETE" }, route, body: None }
+    }
+    pub fn for_target(action: Action, t: Target) -> Request {
+        match t.slot_id {
+            Some(slot) => Request::write_slot(action, t.event_id, slot),
+            None => Request::write(action, t.event_id),
+        }
+    }
     pub fn read_back(event_id: i64) -> Request {
         Request { method: "GET", route: format!("/events/{event_id}/registrations/me"), body: None }
     }
+    /// The session itself, fresh (seats, deadline) before a write.
+    pub fn read_event(event_id: i64) -> Request {
+        Request { method: "GET", route: format!("/events/{event_id}"), body: None }
+    }
+    pub fn read_slots(event_id: i64) -> Request {
+        Request { method: "GET", route: crate::myactivities::slots_route(event_id), body: None }
+    }
+    /// The sessions registered to around `[from, to]`: they carry `mySlotStartDate`, the only
+    /// documented way to read one's own slot back.
+    pub fn read_mine_around(from: i64, to: i64) -> Request {
+        let f = |t: i64| chrono::DateTime::from_timestamp(t, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%S.000Z").to_string()).unwrap_or_default();
+        Request { method: "GET", route: format!("/events?startDate={}&endDate={}&registered=me", f(from), f(to)), body: None }
+    }
+}
+
+/// What a write is about: a session, or one slot of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub event_id: i64,
+    pub slot_id: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -152,7 +162,7 @@ pub struct Http;
 const MAX_BODY: u64 = 256 * 1024;
 
 impl Ctx<'_> {
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -167,7 +177,10 @@ impl Transport for Http {
         let url = format!("{}{}", crate::myepitech::API, req.route);
         let auth = format!("Bearer {}", token.expose());
         let sent = match req.method {
-            "POST" => agent.post(&url).header("Authorization", &auth).header("Accept", "application/json").header("Content-Type", "application/json").send(req.body.unwrap_or("{}")),
+            "POST" => match req.body {
+                Some(body) => agent.post(&url).header("Authorization", &auth).header("Accept", "application/json").header("Content-Type", "application/json").send(body),
+                None => agent.post(&url).header("Authorization", &auth).header("Accept", "application/json").send_empty(),
+            },
             "DELETE" => agent.delete(&url).header("Authorization", &auth).header("Accept", "application/json").call(),
             _ => agent.get(&url).header("Authorization", &auth).header("Accept", "application/json").call(),
         };
@@ -258,7 +271,7 @@ fn event_of(v: &Value) -> Option<EventInfo> {
     let start = v["startDate"].as_str()?.to_string();
     instant(&start)?;
     let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
-    let text = |k: &str| v[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| cut(s, MAX_TEXT));
+    let text = |k: &str| v[k].as_str().and_then(|s| crate::myactivities::clean(s, MAX_TEXT));
     // An end that is not a date is no end (the overlap check reads it).
     let end = v["endDate"].as_str().filter(|s| instant(s).is_some()).map(str::to_string);
     let registrations = v["registrationsCount"].as_i64().filter(|n| *n >= 0);
@@ -333,7 +346,12 @@ fn overlaps(conn: &Connection, event: &EventInfo) -> Vec<String> {
 
 struct Pending {
     action: Action,
-    event_id: i64,
+    target: Target,
+    title: String,
+    /// Start of the slot (Unix seconds), to read it back.
+    slot_start: Option<i64>,
+    /// Window of the `registered=me` read-back of a slot.
+    around: (i64, i64),
     created_at: i64,
     dry_run: bool,
     session: Option<[u8; 8]>,
@@ -346,8 +364,15 @@ struct Inner {
     /// Fingerprint of the session the real send was armed for. Memory only.
     armed: Option<[u8; 8]>,
     last_write: Option<i64>,
+    /// A write is on its way (by hand or scheduled): never two at once.
+    writing: bool,
     /// State read on the site after a write here: event id → (registered, when).
     verified: HashMap<i64, (bool, i64)>,
+    /// Pre-registrations waiting for their confirmation: nonce → (created at, draft).
+    drafts: HashMap<String, (i64, crate::myprereg::Draft)>,
+    /// The pre-registration scheduler: when it looks next, and why it waits.
+    sched_next: Option<i64>,
+    sched_wait: Option<&'static str>,
 }
 
 /// Lives beside `AppState` (managed only when the feature is compiled).
@@ -364,6 +389,7 @@ impl WriteState {
     pub fn reset(&self) {
         let mut g = self.lock();
         g.pending.clear();
+        g.drafts.clear();
         g.armed = None;
     }
     pub fn armed_for(&self, token: Option<&Token>) -> bool {
@@ -383,6 +409,52 @@ impl WriteState {
             }
         }
     }
+    /// Takes the right to write now: refused within `MIN_INTERVAL_SECS` of the previous write
+    /// or while another one is on its way. `release_write` gives it back.
+    pub(crate) fn reserve_write(&self, now: i64) -> Result<()> {
+        let mut g = self.lock();
+        if g.writing {
+            return Err(AppError::new("my_write_busy", "Une autre écriture MY Epitech est en cours : réessaie dans quelques secondes."));
+        }
+        if let Some(wait) = g.last_write.map(|last| MIN_INTERVAL_SECS - (now - last)).filter(|w| *w > 0) {
+            return Err(AppError::new("my_write_rate_limited", format!("Une action toutes les {MIN_INTERVAL_SECS} s au plus : réessaie dans {wait} s.")));
+        }
+        g.last_write = Some(now);
+        g.writing = true;
+        Ok(())
+    }
+    pub(crate) fn release_write(&self) {
+        self.lock().writing = false;
+    }
+    pub(crate) fn put_draft(&self, nonce: &str, now: i64, draft: crate::myprereg::Draft) {
+        let mut g = self.lock();
+        g.drafts.retain(|_, (at, _)| now - *at <= NONCE_TTL_SECS);
+        while g.drafts.len() >= MAX_PENDING {
+            let Some(oldest) = g.drafts.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) else { break };
+            g.drafts.remove(&oldest);
+        }
+        g.drafts.insert(nonce.to_string(), (now, draft));
+    }
+    /// The draft of a confirmed pre-registration preview: once, within `NONCE_TTL_SECS`.
+    pub(crate) fn take_draft(&self, nonce: &str, now: i64) -> Result<crate::myprereg::Draft> {
+        let Some((at, d)) = self.lock().drafts.remove(nonce) else {
+            return Err(AppError::new("my_write_nonce_unknown", "Cet aperçu a déjà servi ou n'existe pas : recommence."));
+        };
+        if now - at > NONCE_TTL_SECS {
+            return Err(AppError::new("my_write_nonce_expired", "Aperçu expiré (plus de 60 s) : recommence."));
+        }
+        Ok(d)
+    }
+    pub(crate) fn set_sched(&self, next: Option<i64>, wait: Option<&'static str>) {
+        let mut g = self.lock();
+        g.sched_next = next;
+        g.sched_wait = wait;
+    }
+    /// When the scheduler looks next, and why it waits (`session`, `disabled`…).
+    pub fn sched(&self) -> (Option<i64>, Option<&'static str>) {
+        let g = self.lock();
+        (g.sched_next, g.sched_wait)
+    }
 }
 
 pub fn enabled(conn: &Connection) -> bool {
@@ -398,12 +470,16 @@ pub fn set_enabled(conn: &Connection, state: &WriteState, on: bool) -> Result<()
     Ok(())
 }
 
-fn disabled() -> AppError {
+pub(crate) fn disabled() -> AppError {
     AppError::new("my_write_disabled", "Les actions MY Epitech expérimentales sont désactivées (Réglages de l'onglet Inscriptions).")
 }
 
-fn not_connected() -> AppError {
+pub(crate) fn not_connected() -> AppError {
     AppError::new("my_not_connected", "Pas connecté à MY Epitech : synchronise d'abord pour ouvrir une session.")
+}
+
+fn unauthorized() -> AppError {
+    AppError::new("my_unauthorized", "MY Epitech refuse la session : reconnecte-toi, puis réessaie.")
 }
 
 /// Arms (or disarms) the real send for the session in memory. Never persisted.
@@ -430,6 +506,9 @@ pub struct Ctx<'a> {
     pub transport: &'a dyn Transport,
 }
 
+/// Where requests go, shown in the preview.
+pub const DESTINATION: &str = "my.epitech.eu";
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
@@ -439,15 +518,28 @@ pub struct Preview {
     /// Shown only: confirming sends nothing.
     pub dry_run: bool,
     pub event: EventInfo,
+    /// The slot, for a session with slots.
+    pub slot: Option<crate::myactivities::Slot>,
     pub request: RequestView,
+    /// Host the request goes to.
+    pub destination: &'static str,
+    /// Account the session token is for, when it says so.
+    pub account: Option<String>,
+    /// What leaves TekBoard, as codes the UI words (`token`, `event_id`, `slot_id`, `empty_body`,
+    /// `no_body`, `user_agent`).
+    pub sent_data: Vec<&'static str>,
     /// Registration state just before: read on the site (real send), or from the last sync.
     pub registered: Option<bool>,
     /// `site`, `sync` or `unknown`.
     pub state_source: &'static str,
-    /// Consequences and warnings, as codes the UI words (`full`, `exam`, `attendance`…).
+    /// Consequences and warnings, as codes the UI words (`deadline`, `exam`, `attendance`…).
     pub notes: Vec<&'static str>,
     /// Registered sessions at the same time (the site asks before going on).
     pub overlaps: Vec<String>,
+}
+
+pub(crate) fn new_nonce() -> Result<String> {
+    nonce()
 }
 
 /// 128 random bits from the system. Fails closed: no nonce, no preview (never a weak one).
@@ -470,7 +562,7 @@ fn nonce() -> Result<String> {
 /// What `GET …/registrations/me` says for `event_id`: `null` → not registered, the registration
 /// (a positive numeric `id`, and the same `eventId` when it gives one) → registered. Anything else,
 /// including a registration for another session, is unknown: never taken as a confirmation.
-fn registered_from(body: &str, event_id: i64) -> Option<bool> {
+pub(crate) fn registered_from(body: &str, event_id: i64) -> Option<bool> {
     match serde_json::from_str::<Value>(body).ok()? {
         Value::Null => Some(false),
         Value::Object(m) => {
@@ -485,10 +577,41 @@ fn registered_from(body: &str, event_id: i64) -> Option<bool> {
     }
 }
 
-/// First step: the exact preview and a nonce. In a dry run nothing is requested at all; with
-/// the real send armed, one GET reads the current state first (no double registration).
+/// From a `registered=me` list: `Some(None)` → not registered to `event_id`, `Some(Some(t))` →
+/// registered with the slot starting at `t`. Unknown (`None`) when the answer is no list, or the
+/// session is there without a slot.
+pub(crate) fn my_slot_from(body: &str, event_id: i64) -> Option<Option<i64>> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let list = v.as_array()?;
+    match list.iter().find(|e| e["id"].as_i64() == Some(event_id)) {
+        None => Some(None),
+        Some(e) => e["mySlotStartDate"].as_str().and_then(instant).map(Some),
+    }
+}
+
+/// `registered` for one slot, from `my_slot_from`.
+fn slot_state(mine: Option<Option<i64>>, slot_start: i64) -> Option<bool> {
+    mine.map(|m| m == Some(slot_start))
+}
+
+fn around(event: &EventInfo) -> (i64, i64) {
+    let start = instant(&event.start).unwrap_or(0);
+    let end = event.end.as_deref().and_then(instant).unwrap_or(start + 12 * 3600);
+    (start - 3600, end + 3600)
+}
+
+/// First step: the exact preview and a nonce, for a session (no slot).
 pub fn prepare(state: &WriteState, ctx: &Ctx, action: Action, event_id: i64) -> Result<Preview> {
-    if event_id <= 0 {
+    prepare_target(state, ctx, action, Target { event_id, slot_id: None })
+}
+
+/// First step: the exact preview and a nonce. Only for a session MY Epitech lists for the
+/// student (`audience=mine`, kept by the sync), and to register only while it is open, before
+/// its deadline and not full. In a dry run nothing is requested at all; with the real send armed,
+/// the current state and the session are read first (no double registration, fresh seats).
+pub fn prepare_target(state: &WriteState, ctx: &Ctx, action: Action, target: Target) -> Result<Preview> {
+    let event_id = target.event_id;
+    if event_id <= 0 || target.slot_id.is_some_and(|s| s <= 0) {
         return Err(AppError::new("my_write_invalid", "Identifiant de séance invalide."));
     }
     let (on, list, overlapping) = {
@@ -503,33 +626,88 @@ pub fn prepare(state: &WriteState, ctx: &Ctx, action: Action, event_id: i64) -> 
     let Some(mut event) = list.events.into_iter().find(|e| e.id == event_id) else {
         return Err(AppError::new("my_write_unknown_event", "Cette séance n'est pas (ou plus) dans tes données synchronisées à venir : synchronise, puis réessaie."));
     };
-    if event.slots {
-        return Err(AppError::new("my_write_slots", "Séance à créneaux : l'inscription se fait sur le site, pas ici."));
+    match (event.slots, target.slot_id) {
+        (true, None) => return Err(AppError::new("my_write_slots", "Séance à créneaux : choisis un créneau dans la liste de la séance.")),
+        (false, Some(_)) => return Err(AppError::new("my_write_invalid", "Cette séance n'a pas de créneaux.")),
+        _ => {}
     }
     let dry_run = !state.armed_for(ctx.token);
-    let request = Request::write(action, event_id);
+    let request = Request::for_target(action, target);
+    let window = around(&event);
+    // Armed: what MY Epitech says now. A dry run asks nothing and uses what is known.
     let (registered, source) = if dry_run {
-        (event.registered, if event.registered.is_some() { "sync" } else { "unknown" })
+        let known = if target.slot_id.is_some() { None } else { event.registered };
+        (known, if known.is_some() { "sync" } else { "unknown" })
     } else {
         let token = ctx.token.ok_or_else(not_connected)?;
-        let r = ctx.transport.send(token, &Request::read_back(event_id));
-        if r.status == 401 {
-            return Err(AppError::new("my_unauthorized", "MY Epitech refuse la session : reconnecte-toi, puis réessaie."));
+        let now_state = match target.slot_id {
+            None => {
+                let r = ctx.transport.send(token, &Request::read_back(event_id));
+                if r.status == 401 {
+                    return Err(unauthorized());
+                }
+                (r.status == 200).then(|| registered_from(&r.body, event_id)).flatten()
+            }
+            Some(_) => {
+                let r = ctx.transport.send(token, &Request::read_slots(event_id));
+                if r.status == 401 {
+                    return Err(unauthorized());
+                }
+                if r.status == 200 {
+                    crate::myactivities::remember_slots(event_id, ctx.now, &r.body);
+                }
+                ctx.transport.pause();
+                let m = ctx.transport.send(token, &Request::read_mine_around(window.0, window.1));
+                let mine = (m.status == 200).then(|| my_slot_from(&m.body, event_id)).flatten();
+                let start = crate::myactivities::known_slots_of(event_id, event.deadline_hours, None, ctx.now).and_then(|v| v.into_iter().find(|s| Some(s.id) == target.slot_id)).and_then(|s| instant(&s.start));
+                if action == Action::Register && matches!(mine, Some(Some(t)) if Some(t) != start) {
+                    return Err(AppError::new("my_write_other_slot", "MY Epitech dit que tu as déjà un autre créneau dans cette séance : libère-le d'abord, sur le site ou ici."));
+                }
+                start.and_then(|s| slot_state(mine, s))
+            }
+        };
+        // The session itself, fresh: seats and deadline as they are now.
+        ctx.transport.pause();
+        let fresh = ctx.transport.send(token, &Request::read_event(event_id));
+        if fresh.status == 200 {
+            if let Some(f) = serde_json::from_str::<Value>(&fresh.body).ok().as_ref().and_then(event_of).filter(|f| f.id == event_id) {
+                (event.registrations, event.capacity, event.seats_left, event.full, event.deadline_hours) = (f.registrations, f.capacity, f.seats_left, f.full, f.deadline_hours);
+            }
         }
-        let now_state = (r.status == 200).then(|| registered_from(&r.body, event_id)).flatten();
-        (now_state.or(event.registered), if now_state.is_some() { "site" } else if event.registered.is_some() { "sync" } else { "unknown" })
+        let fallback = if target.slot_id.is_some() { None } else { event.registered };
+        (now_state.or(fallback), if now_state.is_some() { "site" } else if fallback.is_some() { "sync" } else { "unknown" })
     };
     match (action, registered, source) {
         (Action::Register, Some(true), "site") => return Err(AppError::new("my_write_already", "MY Epitech dit que tu es déjà inscrit à cette séance : rien à faire.")),
         (Action::Unregister, Some(false), "site") => return Err(AppError::new("my_write_not_registered", "MY Epitech dit que tu n'es pas inscrit à cette séance : rien à faire.")),
         _ => {}
     }
-    event.registered = registered;
+    // The slot asked for, as last read.
+    let slot = match target.slot_id {
+        None => None,
+        Some(id) => {
+            let known = crate::myactivities::known_slots_of(event_id, event.deadline_hours, None, ctx.now);
+            let Some(s) = known.and_then(|v| v.into_iter().find(|s| s.id == id)) else {
+                return Err(AppError::new("my_write_unknown_slot", "Créneau inconnu ou lu il y a trop longtemps : rouvre les créneaux de la séance, puis réessaie."));
+            };
+            Some(s)
+        }
+    };
+    // Eligibility: never a registration to a session closed, past its deadline, or full.
+    if action == Action::Register {
+        let start = instant(&event.start).unwrap_or(0);
+        let closes = crate::myactivities::closes_at(start, event.end.as_deref().and_then(instant), event.deadline_hours, event.slots);
+        match &slot {
+            Some(s) if ctx.now >= s.closes_at => return Err(closed()),
+            Some(s) if s.taken == Some(true) => return Err(full()),
+            None if ctx.now >= closes => return Err(closed()),
+            None if event.full => return Err(full()),
+            _ => {}
+        }
+    }
+    event.registered = if target.slot_id.is_some() { event.registered.or(registered) } else { registered };
     let mut notes = Vec::new();
     if action == Action::Register {
-        if event.full {
-            notes.push("full");
-        }
         if event.deadline_hours.is_some() {
             notes.push("deadline");
         }
@@ -543,8 +721,15 @@ pub fn prepare(state: &WriteState, ctx: &Ctx, action: Action, event_id: i64) -> 
     }
     notes.push("notified");
     let overlaps = if action == Action::Register { overlapping } else { vec![] };
+    let mut sent_data = vec!["token", "event_id"];
+    if target.slot_id.is_some() {
+        sent_data.push("slot_id");
+    }
+    sent_data.push(if request.body.is_some() { "empty_body" } else { "no_body" });
+    sent_data.push("user_agent");
     let nonce = nonce()?;
-    let pending = Pending { action, event_id, created_at: ctx.now, dry_run, session: ctx.token.map(Token::fingerprint), request: request.clone() };
+    let slot_start = slot.as_ref().and_then(|s| instant(&s.start));
+    let pending = Pending { action, target, title: event.title.clone(), slot_start, around: window, created_at: ctx.now, dry_run, session: ctx.token.map(Token::fingerprint), request: request.clone() };
     {
         let mut g = state.lock();
         g.pending.retain(|_, p| ctx.now - p.created_at <= NONCE_TTL_SECS);
@@ -554,7 +739,30 @@ pub fn prepare(state: &WriteState, ctx: &Ctx, action: Action, event_id: i64) -> 
         }
         g.pending.insert(nonce.clone(), pending);
     }
-    Ok(Preview { nonce, expires_at: ctx.now + NONCE_TTL_SECS, action, dry_run, event, request: view(&request), registered, state_source: source, notes, overlaps })
+    Ok(Preview {
+        nonce,
+        expires_at: ctx.now + NONCE_TTL_SECS,
+        action,
+        dry_run,
+        event,
+        slot,
+        request: view(&request),
+        destination: DESTINATION,
+        account: ctx.token.and_then(Token::account),
+        sent_data,
+        registered,
+        state_source: source,
+        notes,
+        overlaps,
+    })
+}
+
+fn closed() -> AppError {
+    AppError::new("my_write_closed", "Les inscriptions à cette séance sont fermées (date limite passée) : TekBoard n'envoie rien.")
+}
+
+fn full() -> AppError {
+    AppError::new("my_write_full", "Séance complète : TekBoard n'envoie rien. Une préinscription peut attendre qu'une place se libère.")
 }
 
 /// The dialog was closed without confirming: the preview is dropped.
@@ -581,10 +789,13 @@ pub struct WriteError {
 pub struct Outcome {
     pub action: Action,
     pub event_id: i64,
+    pub slot_id: Option<i64>,
     pub dry_run: bool,
     /// A request left TekBoard.
     pub sent: bool,
     pub request: RequestView,
+    /// HTTP status of the write, when an answer came back.
+    pub http_status: Option<u16>,
     pub error: Option<WriteError>,
     /// State read on the site after the write; `None` when it could not be read.
     pub registered: Option<bool>,
@@ -630,31 +841,92 @@ pub fn map_error(status: u16, body: &str, token: Option<&Token>) -> Option<Write
     Some(WriteError { kind, status, server_message: message })
 }
 
+/// What one write is, for `perform`.
+pub(crate) struct Write {
+    pub action: Action,
+    pub target: Target,
+    pub slot_start: Option<i64>,
+    pub around: (i64, i64),
+    pub request: Request,
+}
+
+/// Sends one write, then reads the real state back. The caller holds `reserve_write`.
+pub(crate) fn perform(ctx: &Ctx, token: &Token, w: &Write) -> Outcome {
+    let mut out = Outcome { action: w.action, event_id: w.target.event_id, slot_id: w.target.slot_id, dry_run: false, sent: true, request: view(&w.request), http_status: None, error: None, registered: None, checked_at: None, confirmed: false };
+    let answer = ctx.transport.send(token, &w.request);
+    out.http_status = (answer.status != 0).then_some(answer.status);
+    out.error = map_error(answer.status, &answer.body, Some(token));
+    if answer.status != 401 {
+        ctx.transport.pause();
+        out.registered = match (w.target.slot_id, w.slot_start) {
+            (None, _) => {
+                let back = ctx.transport.send(token, &Request::read_back(w.target.event_id));
+                (back.status == 200).then(|| registered_from(&back.body, w.target.event_id)).flatten()
+            }
+            (Some(_), Some(start)) => {
+                let back = ctx.transport.send(token, &Request::read_mine_around(w.around.0, w.around.1));
+                (back.status == 200).then(|| slot_state(my_slot_from(&back.body, w.target.event_id), start)).flatten()
+            }
+            (Some(_), None) => None,
+        };
+        out.checked_at = out.registered.map(|_| ctx.now);
+    }
+    out.confirmed = out.registered == Some(w.action == Action::Register);
+    out
+}
+
+/// After a write, by hand or scheduled: what was read back, the journal, the pre-registration
+/// it fulfils, and the slots to read again.
+pub(crate) fn settle(state: &WriteState, ctx: &Ctx, origin: &str, title: &str, out: &Outcome) {
+    if let (Some(r), Some(at)) = (out.registered, out.checked_at) {
+        // A slot left keeps the session registered only if another slot is held: unknown here.
+        if out.slot_id.is_none() || r || out.action == Action::Register {
+            state.lock().verified.insert(out.event_id, (r, at));
+        }
+    }
+    let conn = ctx.conn();
+    journal(&conn, ctx.now, origin, title, out, ctx.token);
+    if out.confirmed && out.action == Action::Register {
+        crate::myprereg::fulfilled(&conn, out.event_id, out.slot_id, origin, ctx.now);
+    }
+    if out.slot_id.is_some() && out.sent {
+        crate::myactivities::forget_slots(out.event_id);
+    }
+}
+
 /// Second step: only with a nonce from `prepare`, once, within 60 s, 5 s after the previous
-/// commit at least. A dry run returns the request it would have sent and calls nothing.
+/// write at least, never during another one. A dry run returns the request it would have sent
+/// and calls nothing.
 pub fn commit(state: &WriteState, ctx: &Ctx, nonce: &str) -> Result<Outcome> {
     if !enabled(&ctx.conn()) {
         return Err(disabled());
     }
+    {
+        let g = state.lock();
+        if !g.pending.contains_key(nonce) {
+            return Err(AppError::new("my_write_nonce_unknown", "Cet aperçu a déjà servi ou n'existe pas : prépare l'action à nouveau."));
+        }
+    }
+    state.reserve_write(ctx.now)?;
+    let result = commit_reserved(state, ctx, nonce);
+    state.release_write();
+    result
+}
+
+fn commit_reserved(state: &WriteState, ctx: &Ctx, nonce: &str) -> Result<Outcome> {
     let pending = {
         let mut g = state.lock();
-        if let Some(last) = g.last_write {
-            let wait = MIN_INTERVAL_SECS - (ctx.now - last);
-            if wait > 0 {
-                return Err(AppError::new("my_write_rate_limited", format!("Une action toutes les {MIN_INTERVAL_SECS} s au plus : réessaie dans {wait} s.")));
-            }
-        }
         let Some(p) = g.pending.remove(nonce) else {
             return Err(AppError::new("my_write_nonce_unknown", "Cet aperçu a déjà servi ou n'existe pas : prépare l'action à nouveau."));
         };
         if ctx.now - p.created_at > NONCE_TTL_SECS {
             return Err(AppError::new("my_write_nonce_expired", "Aperçu expiré (plus de 60 s) : prépare l'action à nouveau."));
         }
-        g.last_write = Some(ctx.now);
         p
     };
-    let mut out = Outcome { action: pending.action, event_id: pending.event_id, dry_run: pending.dry_run, sent: false, request: view(&pending.request), error: None, registered: None, checked_at: None, confirmed: false };
     if pending.dry_run {
+        let out = Outcome { action: pending.action, event_id: pending.target.event_id, slot_id: pending.target.slot_id, dry_run: true, sent: false, request: view(&pending.request), http_status: None, error: None, registered: None, checked_at: None, confirmed: false };
+        settle(state, ctx, "manual", &pending.title, &out);
         return Ok(out);
     }
     let token = ctx.token.ok_or_else(not_connected)?;
@@ -664,23 +936,81 @@ pub fn commit(state: &WriteState, ctx: &Ctx, nonce: &str) -> Result<Outcome> {
     if !state.armed_for(Some(token)) {
         return Err(AppError::new("my_write_disarmed", "L'envoi réel a été désarmé depuis l'aperçu : rien n'a été envoyé."));
     }
-    let answer = ctx.transport.send(token, &pending.request);
-    out.sent = true;
-    out.error = map_error(answer.status, &answer.body, Some(token));
-    if answer.status != 401 {
-        ctx.transport.pause();
-        let back = ctx.transport.send(token, &Request::read_back(pending.event_id));
-        if back.status == 200 {
-            out.registered = registered_from(&back.body, pending.event_id);
-            out.checked_at = out.registered.map(|_| ctx.now);
-        }
-    }
-    let wanted = pending.action == Action::Register;
-    out.confirmed = out.registered == Some(wanted);
-    if let (Some(r), Some(at)) = (out.registered, out.checked_at) {
-        state.lock().verified.insert(pending.event_id, (r, at));
-    }
+    let w = Write { action: pending.action, target: pending.target, slot_start: pending.slot_start, around: pending.around, request: pending.request };
+    let out = perform(ctx, token, &w);
+    settle(state, ctx, "manual", &pending.title, &out);
     Ok(out)
+}
+
+// ───────────────────────────── journal ─────────────────────────────
+
+/// Writes kept in the local journal, in days.
+pub const JOURNAL_DAYS: i64 = 90;
+const JOURNAL_MAX: u32 = 500;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalEntry {
+    pub id: i64,
+    pub at: i64,
+    /// `manual` (confirmed in a dialog) or `auto` (a pre-registration with consent).
+    pub origin: String,
+    pub action: String,
+    pub method: String,
+    /// Path under the API root (ids only).
+    pub route: String,
+    pub event_id: i64,
+    pub slot_id: Option<i64>,
+    pub title: String,
+    pub dry_run: bool,
+    pub sent: bool,
+    pub status: Option<i64>,
+    /// `dry_run`, `confirmed`, `unknown` (not read back), `mismatch`, or an error kind.
+    pub outcome: String,
+    pub detail: Option<String>,
+}
+
+/// One line per write (and dry run), redacted; older than `JOURNAL_DAYS` is dropped.
+pub(crate) fn journal(conn: &Connection, now: i64, origin: &str, title: &str, out: &Outcome, token: Option<&Token>) {
+    let outcome = if out.dry_run {
+        "dry_run"
+    } else if out.confirmed {
+        "confirmed"
+    } else if let Some(e) = &out.error {
+        e.kind
+    } else if out.registered.is_none() {
+        "unknown"
+    } else {
+        "mismatch"
+    };
+    let route = out.request.url.strip_prefix(crate::myepitech::API).unwrap_or(&out.request.url);
+    let r = |s: &str, n: usize| redact(s, token).chars().take(n).collect::<String>();
+    let detail = out.error.as_ref().and_then(|e| e.server_message.as_deref()).map(|m| r(m, 200));
+    let action = if out.action == Action::Register { "register" } else { "unregister" };
+    let _ = conn.execute(
+        "INSERT INTO my_write_log (at, origin, action, method, route, event_id, slot_id, title, dry_run, sent, status, outcome, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        rusqlite::params![now, r(origin, 10), action, out.request.method, r(route, 200), out.event_id, out.slot_id, r(title, 200), out.dry_run, out.sent, out.http_status.map(i64::from), outcome, detail],
+    );
+    purge_journal(conn, now);
+}
+
+pub fn purge_journal(conn: &Connection, now: i64) {
+    let _ = conn.execute("DELETE FROM my_write_log WHERE at < ?1", [now - JOURNAL_DAYS * 86_400]);
+}
+
+pub fn journal_list(conn: &Connection, now: i64) -> Vec<JournalEntry> {
+    purge_journal(conn, now);
+    let Ok(mut stmt) = conn.prepare("SELECT id, at, origin, action, method, route, event_id, slot_id, title, dry_run, sent, status, outcome, detail FROM my_write_log ORDER BY at DESC, id DESC LIMIT ?1") else { return vec![] };
+    stmt.query_map([JOURNAL_MAX], |r| {
+        Ok(JournalEntry { id: r.get(0)?, at: r.get(1)?, origin: r.get(2)?, action: r.get(3)?, method: r.get(4)?, route: r.get(5)?, event_id: r.get(6)?, slot_id: r.get(7)?, title: r.get(8)?, dry_run: r.get(9)?, sent: r.get(10)?, status: r.get(11)?, outcome: r.get(12)?, detail: r.get(13)? })
+    })
+    .map(|rows| rows.flatten().collect())
+    .unwrap_or_default()
+}
+
+pub fn journal_clear(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM my_write_log", [])?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -830,7 +1160,8 @@ mod tests {
         let o = commit(&w, &c, &p.nonce).unwrap();
         assert!(o.sent && !o.dry_run && o.error.is_none() && o.confirmed && o.registered == Some(true));
         let calls: Vec<(&str, String)> = t.calls().into_iter().map(|r| (r.method, r.route)).collect();
-        assert_eq!(calls, vec![("GET", "/events/501/registrations/me".into()), ("POST", "/events/501/registrations".into()), ("GET", "/events/501/registrations/me".into())]);
+        assert_eq!(calls, vec![("GET", "/events/501/registrations/me".into()), ("GET", "/events/501".into()), ("POST", "/events/501/registrations".into()), ("GET", "/events/501/registrations/me".into())]);
+        assert_eq!(o.http_status, Some(201));
         let mut list = open_events(&conn.lock().unwrap(), NOW);
         w.merge_verified(&mut list);
         assert_eq!(list.events[0].checked_at, Some(NOW), "the list shows what the site said, and when");
@@ -938,10 +1269,10 @@ mod tests {
     fn artix_has_no_tool_that_writes_to_my_epitech() {
         let names: Vec<&str> = crate::ai::tools::SPECS.iter().map(|s| s.name).chain(crate::ai::agent_tools::ALL.iter().copied()).collect();
         for n in &names {
-            assert!(!["regist", "inscri", "my_write", "unregister"].iter().any(|w| n.contains(w)), "{n}");
+            assert!(!["regist", "inscri", "my_write", "unregister", "prereg", "slot"].iter().any(|w| n.contains(w)), "{n}");
         }
         for (file, src) in [("ai/tools.rs", include_str!("ai/tools.rs")), ("ai/agent_tools.rs", include_str!("ai/agent_tools.rs")), ("ai/mcp.rs", include_str!("ai/mcp.rs")), ("ai/ipc.rs", include_str!("ai/ipc.rs")), ("ai/toolloop.rs", include_str!("ai/toolloop.rs"))] {
-            assert!(!src.contains("mywrite") && !src.contains("my_write"), "{file} reaches the write module");
+            assert!(!["mywrite", "my_write", "myprereg", "my_prereg", "my_write_log"].iter().any(|w| src.contains(w)), "{file} reaches the write module");
         }
     }
 
@@ -1001,5 +1332,150 @@ mod tests {
         let a = nonce().unwrap();
         let b = nonce().unwrap();
         assert!(a.len() == 32 && a.chars().all(|c| c.is_ascii_hexdigit()) && a != b);
+    }
+
+    /// A cache with one session per case (the shared `setup` keeps its own list).
+    fn setup_with(events: serde_json::Value) -> Mutex<Connection> {
+        let conn = db::open_in_memory().unwrap();
+        for (route, body) in [(crate::mydata::EVENTS, events), (crate::mydata::MY_EVENTS, serde_json::json!([]))] {
+            conn.execute("INSERT INTO my_cache (route, fetched_at, status, body) VALUES (?1, ?2, 200, ?3)", rusqlite::params![route, NOW - 600, body.to_string()]).unwrap();
+        }
+        set_enabled(&conn, &WriteState::default(), true).unwrap();
+        Mutex::new(conn)
+    }
+
+    #[test]
+    fn a_full_or_closed_session_is_never_prepared_for_registration() {
+        let conn = setup_with(serde_json::json!([
+            {"id": 601, "fullTitle": "Full", "startDate": iso(NOW + 3 * 86_400), "registrationsCount": 30, "maxCapacity": 30},
+            {"id": 602, "fullTitle": "Closed", "startDate": iso(NOW + 86_400), "registrationDeadlineHours": 48, "registrationsCount": 1, "maxCapacity": 30},
+            {"id": 603, "fullTitle": "Open", "startDate": iso(NOW + 3 * 86_400), "registrationsCount": 3, "maxCapacity": 30}
+        ]));
+        let (w, t, token) = (WriteState::default(), Mock::default(), Token::new(FAKE));
+        let c = ctx(&conn, Some(&token), NOW, &t);
+        assert_eq!(prepare(&w, &c, Action::Register, 601).unwrap_err().code(), "my_write_full", "even a dry run");
+        assert_eq!(prepare(&w, &c, Action::Register, 602).unwrap_err().code(), "my_write_closed");
+        assert!(prepare(&w, &c, Action::Unregister, 601).is_ok(), "leaving is never blocked here");
+        // Armed: the session read now wins over the sync (it filled up meanwhile).
+        arm(&conn.lock().unwrap(), &w, Some(&token), true).unwrap();
+        t.answer("GET", 200, "null");
+        t.answer("GET", 200, &serde_json::json!({"id": 603, "startDate": iso(NOW + 3 * 86_400), "registrationsCount": 30, "maxCapacity": 30}).to_string());
+        assert_eq!(prepare(&w, &c, Action::Register, 603).unwrap_err().code(), "my_write_full");
+        assert!(t.calls().iter().all(|r| r.method == "GET"));
+    }
+
+    #[test]
+    fn a_slot_is_written_on_its_own_route_and_read_back_through_my_slot() {
+        let start = NOW + 3 * 86_400;
+        let conn = setup_with(serde_json::json!([{"id": 611, "fullTitle": "Defense", "startDate": iso(start), "endDate": iso(start + 4 * 3600), "activitySlotsEnabled": true, "registrationDeadlineHours": 24, "registrationsCount": 3, "maxCapacity": 16}]));
+        let (w, t, token) = (WriteState::default(), Mock::default(), Token::new(FAKE));
+        let c = ctx(&conn, Some(&token), NOW, &t);
+        let target = Target { event_id: 611, slot_id: Some(7) };
+        assert_eq!(prepare_target(&w, &c, Action::Register, target).unwrap_err().code(), "my_write_unknown_slot", "slots never read");
+        assert_eq!(prepare(&w, &c, Action::Register, 611).unwrap_err().code(), "my_write_slots");
+        let slots = serde_json::json!([{"id": 7, "startDate": iso(start + 1800), "endDate": iso(start + 3600)}, {"id": 8, "startDate": iso(start), "registrations": [{"id": 1}]}]).to_string();
+        crate::myactivities::remember_slots(611, NOW, &slots);
+        assert_eq!(prepare_target(&w, &c, Action::Register, Target { event_id: 611, slot_id: Some(8) }).unwrap_err().code(), "my_write_full", "a slot taken");
+        let p = prepare_target(&w, &c, Action::Register, target).unwrap();
+        assert!(p.dry_run && p.slot.as_ref().map(|s| s.id) == Some(7));
+        assert_eq!((p.request.method, p.request.url.as_str(), p.request.body.as_deref()), ("POST", "https://my.epitech.eu/api/events/611/slots/7/registrations", None));
+        assert!(p.request.headers.iter().all(|(k, _)| k != "Content-Type") && p.sent_data.contains(&"slot_id") && p.sent_data.contains(&"no_body"));
+        assert_eq!((p.destination, p.account.as_deref()), ("my.epitech.eu", Some("fake@example.invalid")));
+        // Armed: slots, my slot, the session, then the write and the read-back of my slot.
+        arm(&conn.lock().unwrap(), &w, Some(&token), true).unwrap();
+        t.answer("GET", 200, &slots);
+        t.answer("GET", 200, "[]");
+        let p = prepare_target(&w, &c, Action::Register, target).unwrap();
+        assert!(!p.dry_run && p.registered == Some(false) && p.state_source == "site");
+        t.answer("POST", 201, r#"{"id":40,"slotId":7,"eventId":611}"#);
+        t.answer("GET", 200, &serde_json::json!([{"id": 611, "mySlotStartDate": iso(start + 1800)}]).to_string());
+        let o = commit(&w, &c, &p.nonce).unwrap();
+        assert!(o.confirmed && o.slot_id == Some(7) && o.http_status == Some(201));
+        let routes: Vec<String> = t.calls().into_iter().map(|r| format!("{} {}", r.method, r.route.split('?').next().unwrap())).collect();
+        assert_eq!(routes, ["GET /events/611/slots", "GET /events", "GET /events/611", "POST /events/611/slots/7/registrations", "GET /events"]);
+        assert!(t.calls()[1].route.contains("registered=me") && !t.calls()[1].route.contains('+'), "an instant without `+` in the query");
+        // Another slot of mine: a second registration is refused before anything is written.
+        t.answer("GET", 200, &slots);
+        t.answer("GET", 200, &serde_json::json!([{"id": 611, "mySlotStartDate": iso(start + 1800)}]).to_string());
+        let other = Target { event_id: 611, slot_id: Some(8) };
+        assert_eq!(prepare_target(&w, &ctx(&conn, Some(&token), NOW + 10, &t), Action::Register, other).unwrap_err().code(), "my_write_other_slot");
+    }
+
+    #[test]
+    fn a_slot_read_back_is_unknown_unless_the_site_says_which() {
+        assert_eq!(my_slot_from("[]", 5), Some(None));
+        assert_eq!(my_slot_from(r#"[{"id":5,"mySlotStartDate":"2026-11-20T09:00:00.000Z"}]"#, 5), Some(Some(1_795_165_200)));
+        for odd in [r#"[{"id":5}]"#, r#"[{"id":5,"mySlotStartDate":"soon"}]"#, "{}", "null", "<html>"] {
+            assert_eq!(my_slot_from(odd, 5), None, "{odd}");
+        }
+        assert_eq!(slot_state(Some(Some(10)), 10), Some(true));
+        assert_eq!(slot_state(Some(Some(11)), 10), Some(false));
+        assert_eq!(slot_state(None, 10), None);
+    }
+
+    #[test]
+    fn two_writes_never_run_at_once() {
+        let w = WriteState::default();
+        w.reserve_write(NOW).unwrap();
+        assert_eq!(w.reserve_write(NOW + 60).unwrap_err().code(), "my_write_busy");
+        w.release_write();
+        assert!(w.reserve_write(NOW + 60).is_ok());
+    }
+
+    #[test]
+    fn the_journal_keeps_every_write_redacted_and_forgets_after_ninety_days() {
+        let conn = setup();
+        let (w, t, token) = (WriteState::default(), Mock::default(), Token::new(FAKE));
+        let c = ctx(&conn, Some(&token), NOW, &t);
+        let dry = prepare(&w, &c, Action::Register, 501).unwrap();
+        commit(&w, &c, &dry.nonce).unwrap();
+        arm(&conn.lock().unwrap(), &w, Some(&token), true).unwrap();
+        t.answer("GET", 200, "null");
+        let c = ctx(&conn, Some(&token), NOW + 10, &t);
+        let p = prepare(&w, &c, Action::Register, 501).unwrap();
+        t.answer("POST", 400, &serde_json::json!({ "message": format!("bad token {FAKE} / Bearer {FAKE}") }).to_string());
+        t.answer("GET", 200, "null");
+        commit(&w, &c, &p.nonce).unwrap();
+        let j = journal_list(&conn.lock().unwrap(), NOW + 20);
+        assert_eq!(j.iter().map(|e| (e.outcome.as_str(), e.dry_run, e.sent, e.status)).collect::<Vec<_>>(), vec![("rejected", false, true, Some(400)), ("dry_run", true, false, None)]);
+        assert_eq!((j[0].origin.as_str(), j[0].route.as_str(), j[0].title.as_str()), ("manual", "/events/501/registrations", "Kick-off - Bootstrap"));
+        let text = serde_json::to_string(&j).unwrap();
+        assert!(!text.contains("eyJhbGci") && !text.contains("ZmFrZS") && text.contains(MASK), "{text}");
+        assert!(journal_list(&conn.lock().unwrap(), NOW + (JOURNAL_DAYS + 1) * 86_400).is_empty(), "purged");
+    }
+
+    #[test]
+    fn a_fake_jwt_never_reaches_the_journal_the_export_the_doctor_or_a_log() {
+        let conn = setup();
+        let (w, t, token) = (WriteState::default(), Mock::default(), Token::new(FAKE));
+        arm(&conn.lock().unwrap(), &w, Some(&token), true).unwrap();
+        t.answer("GET", 200, "null");
+        let c = ctx(&conn, Some(&token), NOW, &t);
+        let p = prepare(&w, &c, Action::Register, 501).unwrap();
+        // A server that echoes the token everywhere it can.
+        t.answer("POST", 403, &serde_json::json!({ "message": format!("Authorization: Bearer {FAKE}") }).to_string());
+        t.answer("GET", 200, &format!("{{\"token\":\"{FAKE}\"}}"));
+        let o = commit(&w, &c, &p.nonce).unwrap();
+        assert!(!serde_json::to_string(&o).unwrap().contains("eyJhbGci"));
+        // The data export holds the whole database: no trace of the token in any file of it.
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("backup.zip");
+        crate::datamgmt::export(&conn.lock().unwrap(), dir.path(), &dir.path().join("scratch"), &dest, "test", NOW).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&dest).unwrap()).unwrap();
+        for i in 0..zip.len() {
+            let mut f = zip.by_index(i).unwrap();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut f, &mut bytes).unwrap();
+            let hay = String::from_utf8_lossy(&bytes);
+            assert!(!hay.contains("eyJhbGciOiJub25lIn0") && !hay.contains("ZmFrZS1zaWduYXR1cmU"), "{:?} holds the token", f.name());
+        }
+        // The doctor's report and any message are scrubbed of JWTs whoever they belong to.
+        let report = crate::ai::secrets::scrub(&format!("| MY Epitech | connecté | Bearer {FAKE} |"));
+        assert!(!report.contains("eyJhbGci") && !report.contains("ZmFrZS"), "{report}");
+        // These modules print nothing at all (no log can carry a token).
+        for (file, src) in [("mywrite.rs", include_str!("mywrite.rs")), ("myprereg.rs", include_str!("myprereg.rs")), ("myactivities.rs", include_str!("myactivities.rs")), ("commands_mywrite.rs", include_str!("commands_mywrite.rs"))] {
+            let code = src.split("#[cfg(test)]").next().unwrap();
+            assert!(!["println!", "eprintln!", "dbg!", "log::"].iter().any(|m| code.contains(m)), "{file} prints");
+        }
     }
 }
