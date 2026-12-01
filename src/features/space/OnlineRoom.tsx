@@ -10,7 +10,7 @@ import { useFeature } from "../../lib/channel";
 import { t } from "../../lib/i18n";
 import { useUi } from "../../lib/store";
 import { Menu, MenuItem, MenuLabel } from "../../components/Menu";
-import { Badge, Button, Card, CardTitle } from "../../components/ui";
+import { Button, Card, CardTitle } from "../../components/ui";
 import { joinOnline, openOnline, useSpace } from "./client";
 
 export const ONLINE_NOTE = "Salle en ligne : le serveur relaie, il ne lit pas le contenu, il voit qui est dans la salle.";
@@ -75,7 +75,7 @@ export function OnlineLobbyCard({ profile }: { profile: { nick: string; avatar: 
   return (
     <Card>
       <CardTitle>
-        <Globe className="size-4 text-faint" /> {t("Salle en ligne")} <Badge tone="warn">{t("expérimental")}</Badge>
+        <Globe className="size-4 text-faint" /> {t("Salle en ligne")}
       </CardTitle>
       <div className="space-y-3 p-4">
         <p className="text-sm text-muted">{t(ONLINE_NOTE)}</p>
