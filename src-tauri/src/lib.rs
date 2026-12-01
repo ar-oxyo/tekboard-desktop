@@ -711,7 +711,7 @@ mod alpha_guard {
         let default = manifest["features"]["default"].as_array().unwrap();
         assert!(default.is_empty(), "default features: {default:?}");
         let cloud: Vec<&str> = manifest["features"]["cloud"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
-        for dep in ["aes-gcm", "p256", "hkdf", "hmac", "ed25519-dalek", "tauri-plugin-deep-link", "qrcodegen", "zeroize"] {
+        for dep in ["aes-gcm", "p256", "hpke", "hkdf", "hmac", "ed25519-dalek", "tauri-plugin-deep-link", "qrcodegen", "zeroize"] {
             assert!(cloud.contains(&format!("dep:{dep}").as_str()), "{dep} is pulled by the feature");
             assert_eq!(manifest["dependencies"][dep]["optional"].as_bool(), Some(true), "{dep} must be optional");
         }

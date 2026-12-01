@@ -10,6 +10,9 @@
 //! - `store`: state and secrets on disk (0600 in a 0700 folder).
 //! - `invite`: invitation and pairing links.
 //! - `service`: the flows, without Tauri.
+//! - `seal`: end-to-end sealing of TekConnect remote (message keys TKK1, messages TKM1 over
+//!   HPKE, shared files over STREAM, relayed room frames TKR1).
+//! - `peers`: the trusted desktops and message keys of an account, and who a message goes to.
 
 pub mod client;
 pub mod crypto;
@@ -17,8 +20,10 @@ pub mod devlog;
 pub mod dto;
 pub mod guard;
 pub mod invite;
+pub mod peers;
 pub mod presence;
 pub mod qr;
+pub mod seal;
 pub mod service;
 pub mod store;
 #[cfg(test)]
