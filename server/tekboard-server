@@ -137,7 +137,9 @@ cmd_update() {
   info "Construction de $tag ($source)..."
   dc build || die "La construction a échoué : rien n'a changé, la version $old tourne toujours."
   release_set "$tag" "$old"
-  dc up -d
+  # A container that fails its health check makes `up` itself fail: carry on to the check
+  # (and the automatic return) instead of stopping here under `set -e`.
+  dc up -d || warn "docker compose up a signalé une erreur."
   if wait_healthy 120; then
     ok "Version $tag en service (précédente gardée : ${old:-aucune})."
     prune_images
@@ -152,7 +154,7 @@ cmd_update() {
   release_set "$old" "$prev"
   export TEKCONNECT_TAG=$old
   if [ -f "$PREBUILT_DIR/tekconnect-server" ]; then export TEKCONNECT_SERVER_SOURCE=prebuilt; fi
-  dc up -d
+  dc up -d || true
   if wait_healthy 120; then
     die "Mise à jour annulée : $old tourne de nouveau. Cause probable : tekboard-server logs"
   fi
