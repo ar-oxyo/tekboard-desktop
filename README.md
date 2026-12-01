@@ -91,10 +91,10 @@ Un seul code source, deux applications installables côte à côte. **TekBoard**
 Depuis la 1.6.0, ces fonctions sont dans TekBoard. Elles sont récentes : signale tout souci. Suivi : [docs/SUIVI-CONNECTED.md](docs/SUIVI-CONNECTED.md).
 
 - **Phone et Mobile Sync**. Une copie chiffrée de bout en bout de ton agenda et de tes projets, lisible sur ton téléphone dans une page web en lecture seule. Serveur officiel `tekboard.eu`, ton propre serveur, ou rien du tout. Documentation : [docs/alpha/TEKCONNECT.md](docs/alpha/TEKCONNECT.md).
-- **TekConnect distant**. Un compte sans mot de passe, des amis, la présence, des messages chiffrés de bout en bout et TekShare, à travers le serveur. Documentation : [docs/alpha/TEKCONNECT.md](docs/alpha/TEKCONNECT.md) et [modèle de menaces](docs/alpha/THREAT-MODEL.md).
+- **TekConnect distant**. Un compte sans mot de passe, des amis, la présence, des messages chiffrés de bout en bout, TekShare et TekSpace, à travers le serveur. Documentation : [docs/alpha/TEKCONNECT.md](docs/alpha/TEKCONNECT.md) et [modèle de menaces](docs/alpha/THREAT-MODEL.md).
 - **Inscriptions et préinscriptions MY**. S'inscrire à une séance ou à un créneau, ou s'en désinscrire, depuis TekBoard ; une préinscription peut t'inscrire quand une place se libère, avec ton accord donné activité par activité. À blanc par défaut, une action à la fois, relue sur le site, avec un journal. Vérifie le règlement de ton école avant d'armer l'envoi réel. Documentation : [docs/alpha/MY-WRITE.md](docs/alpha/MY-WRITE.md).
 
-Les salles TekSpace relayées par le serveur restent une expérience de TekBoard Dev.
+TekSpace s'ouvre aussi en ligne, dans une salle relayée par le serveur (il voit qui est dans la salle, pas ce qui s'y dit). TekLive et l'invitation à un projet HUB restent sur le réseau local.
 
 ## Héberger un serveur TekBoard
 
