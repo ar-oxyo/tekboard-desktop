@@ -57,6 +57,8 @@ impl AppState {
     pub fn new(cfg: Config, db: Db, clock: Arc<dyn Clock>, log: Logger) -> Self {
         let limits = Limiters {
             global: RateLimiter::new(&cfg.rate_global, clock.clone()),
+            ip_authed: RateLimiter::new(&cfg.rate_ip_authed, clock.clone()),
+            account: RateLimiter::new(&cfg.rate_account, clock.clone()),
             public: RateLimiter::new(&cfg.rate_public, clock.clone()),
             write: RateLimiter::new(&cfg.rate_write, clock.clone()),
             msg: RateLimiter::new(&cfg.rate_msg, clock.clone()),
@@ -87,7 +89,6 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/login", post(auth::login))
         .route("/v1/auth/recover", post(auth::recover))
         .route("/v1/pair/{id}/offer", post(pair::offer))
-        .route("/v1/pair/{id}/claim", post(pair::claim))
         .route("/i/{id}", get(invites::preview_page))
         .route_layer(from_fn_with_state(state.clone(), ratelimit::public));
 
@@ -98,6 +99,10 @@ pub fn router(state: AppState) -> Router {
         // signature of the phone's key (nothing to guess), and the phones of a whole campus
         // may share one address.
         .route("/v1/session/refresh", post(session::refresh))
+        // Same reasoning for the claim, which the phone polls every 2 s until the desktop
+        // confirms: it needs the 256-bit claim secret, and the public limit (20 a minute)
+        // would cut a pairing off after some 20 seconds.
+        .route("/v1/pair/{id}/claim", post(pair::claim))
         .route("/m", get(shell::root))
         .route("/m/", get(shell::index))
         .route("/m/{*path}", get(shell::file))

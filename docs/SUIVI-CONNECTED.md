@@ -11,11 +11,11 @@ Branche d'intégration : `develop`. Elle est tirée de `feature/tekboard-evoluti
 | 2b | Activités disponibles, inscriptions et créneaux, préinscriptions, journal, transparence | fait (7f1b006) ; **test réel par l'utilisateur à faire** |
 | 3a | `server/install.sh`, `server/tekboard-server`, INSTALL et TECHNICAL | fait (e10eec1). Testé en vrai avec Docker sur ports locaux : 8 étapes OK, 8 correctifs. Reste à valider sur le VPS : ACME, HTTP/3, `update` par git pull |
 | 3b | Sessions persistantes (renouvellement rotatif lié à une clé P-256 non extractible), `cloud_server_check` | fait (8356ed4) |
-| 4 | TekConnect distant : interface T3 (d0d7ba2), crypto T2 HPKE (df3afb8), serveur T1 (5a0fe6e, 14 tests d'accès croisé), service T4 relu par Opus (9fee04a, e2e A↔B vert) ; salles T5 (Dev) en cours | en cours |
+| 4 | TekConnect distant : interface T3 (d0d7ba2), crypto T2 HPKE (df3afb8), serveur T1 (5a0fe6e, 14 tests d'accès croisé), service T4 relu par Opus (9fee04a, e2e A↔B vert) ; salles T5 (758c7da, Dev seulement) | fait, Dev seulement |
 | 5 | Espace Phone | fait (88bc8c4) |
 | 6 | Refonte du mobile | fait (eef0057) ; test sur de vrais téléphones à faire |
 | 7 | Finitions du desktop, passes 1 et 2 | fait (3eb7ab7, 35dd748) |
-| 8 | Validation et Release candidate | à faire |
+| 8 | Validation, relectures de sécurité, docs, Release candidate | fait : branche locale `release/1.3.0` (15cf6dd), `.deb` 1.3.0 construit et testé en XDG temporaires. **Non publiée** |
 
 ## Ce que l'utilisateur doit tester en réel (Lot 2b, dans TekBoard Dev)
 1. Lancer une synchro, puis ouvrir Planning › Activités disponibles. Comparer places, états, salles et créneaux avec MY Epitech.
@@ -34,11 +34,13 @@ Une fonctionnalité reste derrière sa feature cargo, donc seulement dans Dev, t
 | Activités disponibles (lecture) | aucune | Dev et Release | testé seulement sur le faux backend |
 | Inscriptions, créneaux, préinscriptions | `my-write` | Dev | jamais testé sur le vrai service |
 | Objectifs de logtime | aucune | Dev et Release | testé (Rust et vitest) |
-| Phone, Mobile Sync, TekConnect distant | `cloud` | Dev | jamais déployé, jamais testé sur de vrais téléphones |
+| Phone, Mobile Sync, TekConnect distant (amis, messages, TekShare) | `cloud` | Dev | serveur officiel en ligne sur `https://tekboard.eu` (page du téléphone : `/m/`), adresse inscrite dans `src/lib/phone.ts` et `cloud/servers.rs` ; jamais testé sur de vrais téléphones |
+| Salles TekSpace relayées | `cloud` + canal Dev | Dev | tests sur un faux relais ; e2e contre le vrai serveur pas fait |
 
 ## Décisions
 - 30/11 : la préinscription automatique est autorisée, parce que MY Epitech autorise ce type de script. TekBoard inscrit, puis notifie. Le consentement est explicite, donné activité par activité, et révocable.
 - 30/11 : Docker est autorisé en local pour tester le serveur, avec des limites de mémoire.
+- 01/12 : le serveur officiel est `https://tekboard.eu`. Dans Phone, il est au centre et mis en avant (premier sur écran étroit).
 - 30/11 : l'identifiant de Dev est `dev.tekboard.dev`. Les noms partagés passent tous par `channel.rs` : dossier d'exécution, service réseau local, schéma de lien. Dev lit les liens `tekboard://` et `tekboard-dev://`, mais n'enregistre et n'écrit que le sien.
 - 30/11 : Dev ne se met jamais à jour. Son updater n'a aucun point d'accès, et `update_check` comme `update_install` refusent.
 

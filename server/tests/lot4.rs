@@ -911,3 +911,53 @@ async fn purge_follows_the_injected_clock() {
     h.clock.advance(20);
     assert_eq!(run(&h).msg_keys, 1);
 }
+
+#[tokio::test]
+async fn t15_a_recovery_drops_the_old_desktops_keys_and_mail_and_tells_friends() {
+    let h = H::new();
+    let (a, rec) = common::signup_with_recovery(&h, "Alice").await;
+    let b = h.signup("Bob").await;
+    h.befriend(&a, &b).await;
+    assert_eq!(put_key(&h, &desk(&a), 1).await.status, StatusCode::NO_CONTENT);
+    let r = send_msg(&h, &desk(&b), &a.account_id, &crypto::new_id(), &[(&a.device_id, 1)]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
+    let addr = serve(&h).await;
+    let mut bws = presence_ws(addr, &b.token, None).await;
+
+    let new_key = key();
+    let r = common::recover(&h, &rec, &rec, &new_key, &new_key).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+    let acc = &a.account_id;
+    assert_eq!(h.count(&format!("SELECT COUNT(*) FROM msg_keys WHERE account_id = '{acc}'")), 0);
+    assert_eq!(h.count(&format!("SELECT COUNT(*) FROM mailbox WHERE to_account = '{acc}'")), 0);
+    let keys = h.get(&format!("/v1/accounts/{acc}/keys"), Some(&b.token)).await.json();
+    assert_eq!(keys["msg_keys"].as_array().map(Vec::len), Some(0));
+    let pushed = until(&mut bws, "keys").await.expect("the friend is told to fetch the keys again");
+    assert_eq!(pushed["account_id"], acc.as_str());
+}
+
+#[tokio::test]
+async fn t16_a_ping_flood_does_not_fan_out_to_friends() {
+    let h = H::new();
+    let (a, b) = (h.signup("Alice").await, h.signup("Bob").await);
+    h.befriend(&a, &b).await;
+    let addr = serve(&h).await;
+    let mut bws = presence_ws(addr, &b.token, None).await;
+    let mut aws = presence_ws(addr, &a.token, None).await;
+    until(&mut bws, "presence").await; // A came online
+    for i in 0..40 {
+        let status = if i % 2 == 0 { "away" } else { "online" };
+        wsend(&mut aws, json!({ "type": "ping", "status": status })).await;
+    }
+    let end = Instant::now() + Duration::from_millis(500);
+    let mut seen = 0;
+    while let Some(m) = next_within(&mut bws, end.saturating_duration_since(Instant::now()).as_millis() as u64 + 1).await {
+        if m["type"] == "presence" && m["account_id"] == a.account_id.as_str() {
+            seen += 1;
+        }
+        if Instant::now() >= end {
+            break;
+        }
+    }
+    assert!((1..=12).contains(&seen), "{seen} presence messages for 40 pings");
+}

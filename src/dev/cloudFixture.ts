@@ -254,7 +254,7 @@ function seedSocial(p: URLSearchParams) {
   requests = none ? { incoming: [], outgoing: [] } : { incoming: [{ id: "r1", accountId: "f7", displayName: "Théo", avatar: "s2h4c3o1p2a0", createdAt: now() - 3600 }], outgoing: [{ id: "r2", accountId: "f8", displayName: "Nora", avatar: "", createdAt: now() - 86_400 }] };
   profile = { displayName: "Lou", avatar: "s1h0c2o1p0a0", activity: (p.get("me") as CloudActivity | null) ?? "available", statusText: "Je révise la piscine Rust", statusUntil: now() + 6 * 3600 };
   servers = [
-    { id: "official", origin: "", kind: "official", accountName: null, active: false },
+    { id: "official", origin: "https://tekboard.eu", kind: "official", accountName: null, active: false },
     { id: "a1b2c3d4e5f60718", origin: "https://tek.example.org", kind: "own", accountName: "Lou", active: p.get("server") !== "dev" },
     { id: "9f8e7d6c5b4a3921", origin: "http://127.0.0.1:8787", kind: "dev", accountName: null, active: p.get("server") === "dev" },
   ];

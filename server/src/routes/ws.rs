@@ -24,6 +24,11 @@ use crate::presence::{Activity, Status};
 use crate::{social, AppState};
 
 const MAX_WS_MESSAGE: usize = 4 * 1024;
+/// `ping`s a connection may send: bursts of 10, then one every 2 seconds (the heartbeat is
+/// every 25 s). Each one costs a database lookup and may fan out to every friend; beyond
+/// the budget a `ping` only keeps the socket alive.
+const PING_BURST: f64 = 10.0;
+const PING_PER_SECOND: f64 = 0.5;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,6 +135,7 @@ async fn run(st: AppState, socket: WebSocket) {
     });
 
     // 3. heartbeat loop
+    let mut budget = crate::rooms::Bucket::new(PING_BURST, PING_PER_SECOND, st.clock.now_ms());
     loop {
         let msg = match timeout(st.cfg.ws_idle_timeout, stream.next()).await {
             Err(_) => break, // silence beyond the cut-off
@@ -147,6 +153,9 @@ async fn run(st: AppState, socket: WebSocket) {
                 let Some(ClientMsg { kind, token: None, status, activity }) = parse(m) else { break };
                 if kind != "ping" {
                     break;
+                }
+                if !budget.take(1.0, st.clock.now_ms()) {
+                    continue;
                 }
                 // The session may have been revoked since the hello.
                 if !session_alive(&st, &session.token_hash).await {

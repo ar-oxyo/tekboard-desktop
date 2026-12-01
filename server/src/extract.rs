@@ -131,6 +131,11 @@ fn bearer(parts: &Parts) -> Option<&str> {
 async fn authenticate(parts: &Parts, st: &AppState) -> ApiResult<Session> {
     let token = bearer(parts).ok_or(ApiError::Unauthorized)?;
     let s = session_from_token(st, token).await?;
+    // Per account, all its devices together: students behind one school NAT do not share
+    // a budget, and one account cannot spend another's.
+    if !st.limits.account.check(&s.account_id) {
+        return Err(ApiError::TooManyRequests);
+    }
     let read_only = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
     if !read_only && !st.limits.write.check(&s.account_id) {
         return Err(ApiError::TooManyRequests);

@@ -13,6 +13,8 @@ use crate::guard;
 use crate::AppState;
 
 pub const CHALLENGE_TTL: i64 = 60;
+/// Sessions kept per device (the newest): logging in again in a loop cannot pile up rows.
+pub const MAX_SESSIONS_PER_DEVICE: i64 = 5;
 
 fn decode_pubkey(s: &str) -> ApiResult<[u8; 32]> {
     let raw = crypto::unb64(s).ok_or(ApiError::BadRequest("invalid_key"))?;
@@ -48,6 +50,12 @@ pub fn create_session(c: &rusqlite::Connection, account: &str, device: &str, sco
         "INSERT INTO sessions (token_hash, account_id, device_id, scope, created_at, expires_at, absolute_expires_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![hash.as_slice(), account, device, scope.as_str(), now, expires_at, now + SESSION_MAX],
+    )?;
+    c.execute(
+        "DELETE FROM sessions WHERE device_id = ?1 AND family_id IS NULL AND token_hash NOT IN
+           (SELECT token_hash FROM sessions WHERE device_id = ?1 AND family_id IS NULL
+            ORDER BY created_at DESC, rowid DESC LIMIT ?2)",
+        params![device, MAX_SESSIONS_PER_DEVICE],
     )?;
     Ok((token, expires_at))
 }
@@ -210,6 +218,9 @@ pub async fn recover(State(st): State<AppState>, ApiJson(req): ApiJson<RecoverRe
             tx.execute("DELETE FROM sync_blobs WHERE account_id = ?1", [&account_id])?;
             // The device log was rooted in the lost key: the new desktop starts a new one.
             tx.execute("DELETE FROM device_log WHERE account_id = ?1", [&account_id])?;
+            // Like a revocation: the old desktops' message keys and mailboxes go now.
+            tx.execute("DELETE FROM msg_keys WHERE account_id = ?1", [&account_id])?;
+            tx.execute("DELETE FROM mailbox WHERE to_account = ?1", [&account_id])?;
             tx.execute("UPDATE accounts SET pubkey = ?1 WHERE id = ?2", params![new_key.as_slice(), account_id])?;
             let device_id = crypto::new_id();
             tx.execute(
@@ -223,12 +234,16 @@ pub async fn recover(State(st): State<AppState>, ApiJson(req): ApiJson<RecoverRe
             Ok((LoginRes { token, account_id, device_id, expires_at, created: false }, friends))
         })
         .await?;
-    // Every socket of the account closes: the old keys are revoked.
-    if st.presence.kick(&res.account_id, None, None) {
-        let msg = crate::social::presence_msg(&res.account_id, crate::presence::Status::Offline);
-        for f in friends {
+    // Every socket of the account closes, room sockets included: the old keys are revoked.
+    st.rooms.kick_account(&res.account_id, None);
+    let offline = st.presence.kick(&res.account_id, None, None);
+    let keys = crate::social::keys_msg(&res.account_id);
+    let msg = crate::social::presence_msg(&res.account_id, crate::presence::Status::Offline);
+    for f in friends {
+        if offline {
             st.presence.send(&f, &msg);
         }
+        st.presence.send(&f, &keys);
     }
     Ok(Json(res))
 }

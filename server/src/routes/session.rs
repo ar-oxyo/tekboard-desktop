@@ -35,6 +35,12 @@ pub const PROOF_WINDOW: i64 = 120;
 /// A nonce is remembered longer than any timestamp it could be accepted with.
 pub const NONCE_TTL: i64 = 2 * PROOF_WINDOW + 60;
 const DAY: i64 = 24 * 3600;
+/// Access tokens kept per family (the newest; older ones answer a plain 401).
+pub const MAX_ACCESS_PER_FAMILY: i64 = 3;
+/// Spent refresh tokens kept per family for reuse detection (the newest; a phone that
+/// renews every 15 minutes while open spends far fewer in a day). Bounds the rows a
+/// renewal loop can leave behind.
+pub const MAX_SPENT_PER_FAMILY: i64 = 100;
 
 const REAUTH: ApiError = ApiError::Auth("reauth_required");
 
@@ -58,6 +64,11 @@ fn issue_access(c: &Connection, account: &str, device: &str, family: &str, now: 
          VALUES (?1, ?2, ?3, 'sync_read', ?4, ?5, ?5, ?6)",
         params![hash.as_slice(), account, device, now, expires_at, family],
     )?;
+    c.execute(
+        "DELETE FROM sessions WHERE family_id = ?1 AND token_hash NOT IN
+           (SELECT token_hash FROM sessions WHERE family_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)",
+        params![family, MAX_ACCESS_PER_FAMILY],
+    )?;
     Ok((token, expires_at))
 }
 
@@ -67,6 +78,12 @@ fn issue_refresh(c: &Connection, family: &str, now: i64) -> ApiResult<String> {
     c.execute(
         "INSERT INTO refresh_tokens (token_hash, family_id, issued_at) VALUES (?1, ?2, ?3)",
         params![hash.as_slice(), family, now],
+    )?;
+    c.execute(
+        "DELETE FROM refresh_tokens WHERE family_id = ?1 AND used_at IS NOT NULL AND token_hash NOT IN
+           (SELECT token_hash FROM refresh_tokens WHERE family_id = ?1 AND used_at IS NOT NULL
+            ORDER BY used_at DESC, rowid DESC LIMIT ?2)",
+        params![family, MAX_SPENT_PER_FAMILY],
     )?;
     Ok(token)
 }

@@ -381,3 +381,29 @@ async fn version_says_tekconnect_without_an_account() {
     assert_eq!(v["api"], 1);
     assert!(v["version"].as_str().is_some_and(|s| !s.is_empty()));
 }
+
+#[tokio::test]
+async fn a_renewal_loop_leaves_a_bounded_number_of_rows() {
+    let h = H::new();
+    let a = h.signup("Alice").await;
+    let mut p = pair_bound(&h, &a).await;
+    let family = h.state.db.with(|c| {
+        c.query_row("SELECT id FROM refresh_families WHERE device_id = ?1", [&p.device_id], |r| r.get::<_, String>(0)).unwrap()
+    });
+    for _ in 0..150 {
+        refresh(&h, &mut p).await;
+        h.clock.advance(1);
+    }
+    let access = h.count(&format!("SELECT COUNT(*) FROM sessions WHERE family_id = '{family}'"));
+    let spent = h.count(&format!("SELECT COUNT(*) FROM refresh_tokens WHERE family_id = '{family}' AND used_at IS NOT NULL"));
+    assert!(access <= 3, "{access} access tokens");
+    assert!(spent <= 100, "{spent} spent refresh tokens");
+    assert_eq!(h.get("/v1/sync", Some(&p.access)).await.status, StatusCode::OK);
+    // The phone goes on renewing, and a recent spent token is still caught as a reuse.
+    let before = p.refresh.clone();
+    refresh(&h, &mut p).await;
+    h.clock.advance(61);
+    let r = refresh_with(&h, &p.key, &before).await;
+    assert_eq!(error(&r), "reauth_required");
+    assert_eq!(refresh_with(&h, &p.key, &p.refresh).await.status, StatusCode::UNAUTHORIZED, "the whole family ended");
+}

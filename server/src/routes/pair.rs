@@ -25,6 +25,19 @@ use crate::{guard, AppState};
 
 pub const PAIR_TTL: i64 = 300;
 pub const MAX_OPEN_PAIRINGS: i64 = 3;
+/// Active devices of one account (desktops and phones together). Each device has its own
+/// mailbox quota, so this also bounds what friends can queue for one account.
+pub const MAX_DEVICES: i64 = 10;
+
+/// 409 `too_many_devices` when the account already has `MAX_DEVICES` active devices
+/// (a confirmed pairing not claimed yet counts: its device exists).
+fn check_device_room(c: &rusqlite::Connection, account: &str) -> ApiResult<()> {
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM devices WHERE account_id = ?1 AND revoked_at IS NULL", [account], |r| r.get(0))?;
+    if n >= MAX_DEVICES {
+        return Err(ApiError::Conflict("too_many_devices"));
+    }
+    Ok(())
+}
 
 struct Pairing {
     account_id: String,
@@ -112,6 +125,7 @@ pub async fn create(
             if open >= MAX_OPEN_PAIRINGS {
                 return Err(ApiError::Conflict("too_many_pairings"));
             }
+            check_device_room(c, &s.account_id)?;
             let id = crypto::new_id();
             let expires_at = now + PAIR_TTL;
             c.execute(
@@ -220,6 +234,7 @@ pub async fn confirm(
             if p.device_id.is_some() {
                 return Err(ApiError::Conflict("already_confirmed"));
             }
+            check_device_room(&tx, &s.account_id)?;
             let device_id = crypto::new_id();
             // A phone is known by its P-256 key; a desktop by the Ed25519 key it logs in with.
             let pubkey = match p.kind {
