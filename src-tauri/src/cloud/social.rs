@@ -28,6 +28,9 @@ use super::service::{hex_decode, not_signed_in, now, Cloud};
 use crate::error::{AppError, Result};
 
 pub const RETENTION_S: i64 = 90 * 86_400;
+/// An upload (its zip and its file key) is forgotten after this long: the server drops a share
+/// after 7 days.
+pub const UPLOAD_KEEP_S: i64 = 8 * 86_400;
 /// The keys of a friend are fetched again after this long when a message is sent.
 const DIR_TTL_S: i64 = 3600;
 const SCHEMA: &str = "
@@ -73,6 +76,8 @@ pub fn fp_of(s: &str) -> Option<[u8; 32]> {
 
 pub struct Social {
     pub conn: Connection,
+    /// The profile folder (`uploads/` holds the zips being shared).
+    dir: std::path::PathBuf,
 }
 
 impl Social {
@@ -89,7 +94,7 @@ impl Social {
         let _ = conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()));
         conn.execute_batch(SCHEMA)?;
         let _ = crate::platform::restrict_file(&path);
-        Ok(Social { conn })
+        Ok(Social { conn, dir: dir.to_path_buf() })
     }
 
     pub fn meta(&self, k: &str) -> Option<String> {
@@ -124,12 +129,24 @@ impl Social {
     }
 
     pub fn unread_total(&self) -> u32 {
-        self.conn.query_row("SELECT COUNT(*) FROM messages WHERE mine = 0 AND unread = 1", [], |r| r.get::<_, i64>(0)).unwrap_or(0) as u32
+        // Only the conversations still listed: a friend who left cannot be opened, so cannot be read.
+        self.conn
+            .query_row("SELECT COUNT(*) FROM messages WHERE mine = 0 AND unread = 1 AND account IN (SELECT account FROM contacts)", [], |r| r.get::<_, i64>(0))
+            .unwrap_or(0) as u32
     }
 
-    /// Retention: messages after 90 days, seen ids after 30, old private keys after 15, parked
-    /// messages after a day.
+    /// Retention: messages after 90 days, seen ids after 30, old private keys after 15, uploads
+    /// (zip and file key) after 8, parked messages after a day.
     pub fn purge(&self, now_s: i64) -> Result<()> {
+        let gone: Vec<String> = {
+            let mut q = self.conn.prepare("DELETE FROM uploads WHERE created_at < ?1 RETURNING transfer_id")?;
+            let r = q.query_map([now_s - UPLOAD_KEEP_S], |r| r.get::<_, String>(0))?.collect::<std::result::Result<_, _>>()?;
+            r
+        };
+        // A transfer id is hex: never a path.
+        for id in gone.iter().filter(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_alphanumeric())) {
+            let _ = std::fs::remove_file(self.dir.join("uploads").join(format!("{id}.zip")));
+        }
         self.conn.execute("DELETE FROM messages WHERE created_at < ?1", [now_s - RETENTION_S])?;
         self.conn.execute("DELETE FROM seen WHERE at < ?1", [now_s * 1000 - seal::SEEN_KEEP_MS])?;
         self.conn.execute("DELETE FROM msgkeys WHERE retired_at IS NOT NULL AND retired_at < ?1", [now_s - seal::OLD_KEY_KEEP_S])?;

@@ -6,7 +6,9 @@
 //! friend and once per other desktop of mine (the « sent » copy), then `POST /v1/messages`.
 //! A `409 stale_key` (or `400 invalid_device`) means a key moved: the keys are fetched again and
 //! the message is sealed again, once. A `429` waits. A friend whose key changed gets nothing
-//! until `cloud_friend_verify`.
+//! until `cloud_friend_verify`. A message the server keeps refusing waits without holding the
+//! others back and fails after `OUTBOX_MAX_TRIES`; any message fails after `OUTBOX_MAX_AGE_S`
+//! (7 days: the friend would refuse it after 15). `failed` is shown as « Non envoyé ».
 //!
 //! **Receiving**: `GET /v1/mailbox?after=` until it is empty. One page is one SQLite
 //! transaction: the message is opened (`seal::open_message`, whose replay check is the atomic
@@ -20,7 +22,7 @@
 //! transaction, before the acknowledgement), the keys are fetched, and the parked messages are
 //! opened once more.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -39,6 +41,12 @@ use super::social::{contact_get, ident_ok, key_changed_error, now_ms, SeenDb, So
 use crate::error::{AppError, Result};
 
 const PAGE: u32 = 50;
+/// A message still in the outbox after this long fails (`failed`, « Non envoyé ») instead of
+/// leaving late: the friend's desktop refuses a message older than 15 days, and the server
+/// keeps a mailbox item 14 days.
+pub const OUTBOX_MAX_AGE_S: i64 = 7 * 86_400;
+/// A message the server keeps refusing for a reason of its own fails after this many tries.
+pub const OUTBOX_MAX_TRIES: i64 = 12;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -109,21 +117,35 @@ struct OutRow {
     msg_id: String,
     account: String,
     env: String,
+    created_at: i64,
+    tries: i64,
 }
 
 enum Flush {
     Sent,
     /// Left in the outbox for later (rate limit, key changed, nobody ready).
     Later(i64),
+    /// Refused by the server for this message: tried again in 5 minutes, counted in `tries`.
+    Refused,
     /// Never going to work.
     Dropped,
 }
 
 // ───────────────────────────── one worker at a time per profile ─────────────────────────────
 
-static BUSY: Mutex<Option<HashSet<(PathBuf, &'static str)>>> = Mutex::new(None);
+/// The running workers, and whether someone asked for one more pass while it ran.
+static BUSY: Mutex<Option<HashMap<(PathBuf, &'static str), bool>>> = Mutex::new(None);
 
 struct Busy(PathBuf, &'static str);
+
+impl Busy {
+    /// Whether a run was asked (and skipped) since the last call: the worker then goes once
+    /// more, so a `mail` push or a message queued during a run is never left waiting.
+    fn again(&self) -> bool {
+        let mut g = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_mut().and_then(|m| m.get_mut(&(self.0.clone(), self.1))).is_some_and(std::mem::take)
+    }
+}
 
 impl Drop for Busy {
     fn drop(&mut self) {
@@ -133,10 +155,20 @@ impl Drop for Busy {
     }
 }
 
+/// One worker of each kind per profile; a second one only leaves a note for the first.
 fn busy(dir: &std::path::Path, what: &'static str) -> Option<Busy> {
     let mut g = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-    let set = g.get_or_insert_with(HashSet::new);
-    set.insert((dir.to_path_buf(), what)).then(|| Busy(dir.to_path_buf(), what))
+    let map = g.get_or_insert_with(HashMap::new);
+    match map.get_mut(&(dir.to_path_buf(), what)) {
+        Some(asked) => {
+            *asked = true;
+            None
+        }
+        None => {
+            map.insert((dir.to_path_buf(), what), false);
+            Some(Busy(dir.to_path_buf(), what))
+        }
+    }
 }
 
 // ───────────────────────────── rows ─────────────────────────────
@@ -382,33 +414,54 @@ impl Cloud {
         self.social().ok().and_then(|s| s.conn.query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get::<_, i64>(0)).ok()).unwrap_or(0) as usize
     }
 
-    /// Sends what waits, oldest first. Stops at a network failure or a rate limit. Returns how
-    /// many were accepted by the server.
+    /// Sends what waits, oldest first. Stops at a network failure, a server down or a rate
+    /// limit; a message the server keeps refusing waits and fails after `OUTBOX_MAX_TRIES`
+    /// without holding the others back, and any message fails after `OUTBOX_MAX_AGE_S`.
+    /// Returns how many were accepted by the server.
     pub fn flush_outbox(&self) -> Result<u32> {
         self.ensure_enabled()?;
         if !self.state().signed_in() {
             return Ok(0);
         }
-        let Some(_busy) = busy(self.store.dir(), "flush") else { return Ok(0) };
+        let Some(busy) = busy(self.store.dir(), "flush") else { return Ok(0) };
         let social = self.social()?;
         self.ensure_self_contact(&social)?;
         let me = self.me_base()?;
+        let mut sent = 0;
+        loop {
+            sent += self.flush_pass(&social, &me)?;
+            if !busy.again() {
+                return Ok(sent);
+            }
+        }
+    }
+
+    fn flush_pass(&self, social: &Social, me: &MeBase) -> Result<u32> {
         let rows: Vec<OutRow> = {
-            let mut q = social.conn.prepare("SELECT msg_id, account, env FROM outbox WHERE next_at <= ?1 ORDER BY created_at, rowid")?;
-            let r = q.query_map([now()], |r| Ok(OutRow { msg_id: r.get(0)?, account: r.get(1)?, env: r.get(2)? }))?.collect::<std::result::Result<_, _>>()?;
+            let mut q = social.conn.prepare("SELECT msg_id, account, env, created_at, tries FROM outbox WHERE next_at <= ?1 ORDER BY created_at, rowid")?;
+            let r = q.query_map([now()], |r| Ok(OutRow { msg_id: r.get(0)?, account: r.get(1)?, env: r.get(2)?, created_at: r.get(3)?, tries: r.get(4)? }))?.collect::<std::result::Result<_, _>>()?;
             r
         };
         if rows.is_empty() {
             return Ok(0);
         }
-        let key = self.current_key(&social)?;
+        let key = self.current_key(social)?;
         let mut sent = 0;
         for row in rows {
-            let outcome = match self.flush_row(&social, &me, &key, &row) {
-                Ok(o) => o,
-                Err(e) if matches!(e.code(), "cloud_key_changed" | "no_recipient") => Flush::Later(120),
-                Err(e) if matches!(e.code(), "cloud_blocked" | "msg_invalid" | "msg_too_long" | "cloud_not_found") => Flush::Dropped,
-                Err(e) => return Err(e),
+            let outcome = if now() - row.created_at > OUTBOX_MAX_AGE_S {
+                Flush::Dropped
+            } else {
+                match self.flush_row(social, me, &key, &row) {
+                    Ok(o) => o,
+                    Err(e) if matches!(e.code(), "cloud_key_changed" | "no_recipient") => Flush::Later(120),
+                    Err(e) if matches!(e.code(), "cloud_blocked" | "msg_invalid" | "msg_too_long" | "cloud_not_found" | "json") => Flush::Dropped,
+                    // Nothing goes through right now: everything waits, nothing is counted.
+                    Err(e) if matches!(e.code(), "cloud_network" | "cloud_server" | "cloud_rate_limited" | "cloud_unauthorized" | "cloud_revoked" | "cloud_forbidden" | "cloud_signed_out" | "cloud_disabled" | "database" | "io") => return Err(e),
+                    // Refused for this message only (a key the server and this desktop do not
+                    // agree on, unreadable keys of the friend…): the others go on.
+                    Err(_) if row.tries + 1 >= OUTBOX_MAX_TRIES => Flush::Dropped,
+                    Err(_) => Flush::Refused,
+                }
             };
             match outcome {
                 Flush::Sent => {
@@ -424,10 +477,13 @@ impl Cloud {
                         emit_message(&social.conn, &row.account, &row.msg_id);
                     }
                 }
+                Flush::Refused => {
+                    social.conn.execute("UPDATE outbox SET next_at = ?2, tries = tries + 1 WHERE msg_id = ?1", params![row.msg_id, now() + 300])?;
+                }
                 Flush::Later(secs) => {
-                    social.conn.execute("UPDATE outbox SET next_at = ?2, tries = tries + 1 WHERE msg_id = ?1", params![row.msg_id, now() + secs])?;
+                    social.conn.execute("UPDATE outbox SET next_at = ?2 WHERE msg_id = ?1", params![row.msg_id, now() + secs])?;
                     // A rate limit is for everything: do not hammer.
-                    if secs >= 60 && secs != 120 {
+                    if secs == 60 {
                         break;
                     }
                 }
@@ -450,6 +506,8 @@ impl Cloud {
             let a = self.call("POST", "/v1/messages", Some(json!({ "to": row.account, "msg_id": row.msg_id, "items": items })))?;
             match (a.status, a.code().as_deref()) {
                 (200 | 201, _) => return Ok(Flush::Sent),
+                // Sealed again once with fresh keys; refused again, it is this message's problem
+                // (`flush_pass` makes it wait, then fail), not the whole outbox's.
                 (409, Some("stale_key")) | (400, Some("invalid_device")) if attempt == 0 => continue,
                 (404, _) => return Ok(Flush::Dropped),
                 (429, _) => return Ok(Flush::Later(60)),
@@ -472,7 +530,7 @@ impl Cloud {
         if !self.state().signed_in() {
             return Ok(0);
         }
-        let Some(_busy) = busy(self.store.dir(), "drain") else { return Ok(0) };
+        let Some(busy) = busy(self.store.dir(), "drain") else { return Ok(0) };
         let social = self.social()?;
         self.ensure_self_contact(&social)?;
         let me = self.me_base()?;
@@ -484,7 +542,13 @@ impl Cloud {
                 return Err(status_error(&a));
             }
             let page: MailboxRes = a.json()?;
-            let Some(last) = page.items.last().map(|i| i.seq) else { break };
+            let Some(last) = page.items.last().map(|i| i.seq) else {
+                // Empty: done, unless a push came in meanwhile (its receive was skipped).
+                if busy.again() {
+                    continue;
+                }
+                break;
+            };
             // A sender this desktop does not know yet is a new friend: their fingerprint is pinned first.
             let me_id = me.account.as_str();
             if page.items.iter().any(|i| i.from != me_id && contact_get(&social.conn, &i.from).ok().flatten().is_none()) {
@@ -495,11 +559,11 @@ impl Cloud {
             // The page is committed: only now does the server forget it.
             self.call_ok("POST", "/v1/mailbox/ack", Some(json!({ "upto": last })))?;
             cursor = last;
-            if !page.more {
+            if !page.more && !busy.again() {
                 break;
             }
         }
-        drop(_busy);
+        drop(busy);
         if retry_parked {
             self.retry_parked(&social, &me);
         }
@@ -546,8 +610,8 @@ impl Cloud {
         if fx.shares {
             crate::notify::emit("tekshare-changed", ());
         }
-        for share_id in &fx.acked {
-            let _ = social.conn.execute("UPDATE uploads SET state = 'acked' WHERE share_id = ?1", [share_id]);
+        for (account, share_id) in &fx.acked {
+            self.upload_received(social, account, share_id);
         }
         Ok(stored)
     }
@@ -568,6 +632,19 @@ impl Cloud {
         match seal::open_message(&body, &id, &target, now_ms(), &mut SeenDb(tx)) {
             Ok(r) => Opened::Message(Box::new(r)),
             Err(_) => Opened::Dropped,
+        }
+    }
+
+    /// The friend has the file: the upload is closed, its file key erased and its zip deleted.
+    /// Only an upload to that same friend: an acknowledgement never closes another friend's share.
+    fn upload_received(&self, social: &Social, account: &str, share_id: &str) {
+        let ids: Vec<String> = social
+            .conn
+            .prepare("UPDATE uploads SET state = 'acked', fk = zeroblob(32), nonce = zeroblob(7) WHERE account = ?1 AND share_id = ?2 RETURNING transfer_id")
+            .and_then(|mut q| q.query_map([account, share_id], |r| r.get::<_, String>(0))?.collect::<std::result::Result<_, _>>())
+            .unwrap_or_default();
+        for id in ids {
+            let _ = std::fs::remove_file(self.upload_path(&id));
         }
     }
 
@@ -609,7 +686,8 @@ enum Opened {
 struct Effects {
     emit: Vec<(String, String)>,
     delivered: BTreeMap<String, Vec<String>>,
-    acked: Vec<String>,
+    /// (friend, share_id) of the uploads that friend says they received.
+    acked: Vec<(String, String)>,
     shares: bool,
 }
 
@@ -678,8 +756,9 @@ fn apply(tx: &Connection, me: &MeBase, rec: Received, fx: &mut Effects) -> Resul
             return Ok(false);
         }
         Kind::ShareAck { share_id } => {
+            // Only the friend the share was for can close it.
             if !rec.mine {
-                fx.acked.push(share_id);
+                fx.acked.push((peer, share_id));
             }
             return Ok(false);
         }
@@ -737,6 +816,298 @@ mod tests {
         let c = social.contact("bob").unwrap().unwrap();
         assert!(!c.key_changed && c.verified && c.fp == [4u8; 32] && c.dir.is_none());
         assert!(cloud.send_text("bob", "salut").is_ok());
+    }
+
+    // ───────── a small world: me (two desktops), Bob and Carol, with real keys ─────────
+
+    use crate::cloud::devlog::tests::{add_desktop, id, key, push, vouch};
+    use crate::cloud::devlog::LogEntry;
+    use crate::cloud::seal::{key_not_after, sign_msgkey, MsgKey, PeerKey, Target};
+    use crate::cloud::testkit::fake_server;
+    use std::sync::{Arc, OnceLock};
+
+    /// One desktop of an account, with its message key (epoch 1).
+    struct Desk {
+        account: String,
+        fp: [u8; 32],
+        dev: u8,
+        secret: MsgSecret,
+    }
+
+    fn secret_of_dev(dev: u8) -> MsgSecret {
+        MsgSecret::from_bytes(&[dev; 32]).unwrap()
+    }
+
+    /// `GET /v1/accounts/{id}/keys` of an account whose root desktop is `dev` (key `key(dev)`),
+    /// plus `others` desktops vouched by it.
+    fn keys_answer(root_key: u8, root_dev: u8, others: &[u8]) -> (Value, [u8; 32]) {
+        let root = key(root_key);
+        let fp = super::super::crypto::sha256(root.verifying_key().as_bytes());
+        let mut log: Vec<LogEntry> = Vec::new();
+        push(&mut log, &root, add_desktop(root_dev, &root));
+        let mut keys: Vec<MsgKey> = vec![sign_msgkey(&root, &fp, &id(root_dev), 1, &secret_of_dev(root_dev), key_not_after(now()))];
+        for &d in others {
+            push(&mut log, &root, add_desktop(d, &key(d)));
+            push(&mut log, &key(d), vouch(root_dev, &root));
+            keys.push(sign_msgkey(&key(d), &fp, &id(d), 1, &secret_of_dev(d), key_not_after(now())));
+        }
+        (json!({ "pubkey": URL_SAFE_NO_PAD.encode(root.verifying_key().to_bytes()), "fingerprint": hex(&fp), "log": log, "msg_keys": keys }), fp)
+    }
+
+    struct World {
+        _tmp: tempfile::TempDir,
+        cloud: Cloud,
+        social: Social,
+        me: Desk,
+        my_other: Desk,
+        bob: Desk,
+        carol: Desk,
+        answers: BTreeMap<String, Value>,
+    }
+
+    /// Me: `signed_in_cloud` (root key 5 on device 10) and my other desktop 12; Bob (21) and
+    /// Carol (31) are friends whose keys this desktop verified a moment ago.
+    fn world(server: &str) -> World {
+        let tmp = tempfile::tempdir().unwrap();
+        let cloud = signed_in_cloud(tmp.path(), server);
+        let social = cloud.social().unwrap();
+        let me_id = cloud.my_account().unwrap();
+        let (mine, my_fp) = keys_answer(5, 10, &[12]);
+        assert_eq!(cloud.me_base().unwrap().fp, my_fp, "the test account is the one of `signed_in_cloud`");
+        let (b, bob_fp) = keys_answer(21, 21, &[]);
+        let (c, carol_fp) = keys_answer(31, 31, &[]);
+        social.conn.execute("INSERT INTO msgkeys(epoch, secret, created_at, published) VALUES(1, ?1, ?2, 1)", params![&secret_of_dev(10).to_bytes()[..], now()]).unwrap();
+        for (account, fp, name, dir) in [(&me_id, my_fp, "Lou", &mine), (&"bob".to_string(), bob_fp, "Bob", &b), (&"carol".to_string(), carol_fp, "Carol", &c)] {
+            social.conn.execute("INSERT INTO contacts(account, fp, name, dir, dir_at, created_at) VALUES(?1, ?2, ?3, ?4, ?5, 1)", params![account, hex(&fp), name, dir.to_string(), now()]).unwrap();
+        }
+        let answers = BTreeMap::from([(me_id.clone(), mine), ("bob".to_string(), b), ("carol".to_string(), c)]);
+        World {
+            _tmp: tmp,
+            cloud,
+            social,
+            me: Desk { account: me_id.clone(), fp: my_fp, dev: 10, secret: secret_of_dev(10) },
+            my_other: Desk { account: me_id, fp: my_fp, dev: 12, secret: secret_of_dev(12) },
+            bob: Desk { account: "bob".into(), fp: bob_fp, dev: 21, secret: secret_of_dev(21) },
+            carol: Desk { account: "carol".into(), fp: carol_fp, dev: 31, secret: secret_of_dev(31) },
+            answers,
+        }
+    }
+
+    /// A mailbox item sealed by `from` for `to`, as the server would hand it (`from_account`
+    /// is what the server claims: normally `from.account`).
+    fn sealed(from: &Desk, from_account: &str, to: &Desk, kind: Kind, conv: &str, seq: i64) -> (MailItem, String) {
+        let msg_id = new_id16().unwrap();
+        let ident = Identity { account: &from.account, fp: from.fp, device_id: id(from.dev), epoch: 1, key: &from.secret };
+        let target = Target { account: to.account.clone(), fp: to.fp, key: PeerKey { device_id: id(to.dev), epoch: 1, public: *to.secret.public(), not_after: key_not_after(now()) } };
+        let env = Envelope::new(kind, conv, now_ms(), seq as u64);
+        let s = seal::seal_message(&super::super::guard::Guard::default(), &ident, &[target], msg_id, &env).unwrap();
+        let item = MailItem { seq, from: from_account.to_string(), from_device: hex(&id(from.dev)), msg_id: hex(&msg_id), body: URL_SAFE_NO_PAD.encode(s[0].body()), created_at: 0 };
+        (item, hex(&msg_id))
+    }
+
+    fn receive_items(w: &World, items: &[MailItem]) -> u32 {
+        w.cloud.process_items(&w.social, &w.cloud.me_base().unwrap(), items, true, items.last().map(|i| i.seq)).unwrap()
+    }
+
+    fn state_of(w: &World, id: &str) -> String {
+        w.social.conn.query_row("SELECT state FROM messages WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    fn reactions_of(w: &World, id: &str) -> String {
+        w.social.conn.query_row("SELECT reactions FROM messages WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_receipt_or_a_reaction_only_touches_its_own_conversation_and_direction() {
+        let w = world("http://127.0.0.1:9");
+        let c = &w.social.conn;
+        let (to_bob, to_carol, from_carol, from_bob) = ("b1".repeat(16), "c1".repeat(16), "c2".repeat(16), "b2".repeat(16));
+        insert_message(c, &to_bob, "bob", true, "text", Some("à Bob"), 1, 1, "sent", false, None).unwrap();
+        insert_message(c, &to_carol, "carol", true, "text", Some("à Carol"), 1, 2, "sent", false, None).unwrap();
+        insert_message(c, &from_carol, "carol", false, "text", Some("de Carol"), 1, 3, "delivered", true, None).unwrap();
+        insert_message(c, &from_bob, "bob", false, "text", Some("de Bob"), 1, 4, "delivered", true, None).unwrap();
+        let ids = vec![to_carol.clone(), from_carol.clone(), from_bob.clone(), to_bob.clone()];
+        let (r, _) = sealed(&w.bob, "bob", &w.me, Kind::Receipt { ids, state: ReceiptState::Read }, &w.me.account, 1);
+        let (r1, _) = sealed(&w.bob, "bob", &w.me, Kind::React { target: to_carol.clone(), e: "👍".into() }, &w.me.account, 2);
+        let (r2, _) = sealed(&w.bob, "bob", &w.me, Kind::React { target: from_carol.clone(), e: "👍".into() }, &w.me.account, 3);
+        let (r3, _) = sealed(&w.bob, "bob", &w.me, Kind::React { target: to_bob.clone(), e: "🎉".into() }, &w.me.account, 4);
+        receive_items(&w, &[r, r1, r2, r3]);
+        assert_eq!(state_of(&w, &to_bob), "read", "Bob's receipt counts for my message to Bob");
+        assert_eq!(state_of(&w, &to_carol), "sent", "never for a message of another conversation");
+        assert_eq!(state_of(&w, &from_carol), "delivered");
+        assert_eq!(state_of(&w, &from_bob), "delivered", "never for a message Bob sent himself");
+        let unread: i64 = c.query_row("SELECT COUNT(*) FROM messages WHERE unread = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(unread, 2, "a friend's receipt never marks my side read");
+        assert_eq!(reactions_of(&w, &to_carol), "{}");
+        assert_eq!(reactions_of(&w, &from_carol), "{}");
+        assert_eq!(reactions_of(&w, &to_bob), r#"{"bob":"🎉"}"#, "a reaction is Bob's, on Bob's conversation");
+    }
+
+    #[test]
+    fn only_one_of_my_desktops_makes_a_sent_copy() {
+        let w = world("http://127.0.0.1:9");
+        // Bob's desktop, and a server that says the item comes from me.
+        let (forged, forged_id) = sealed(&w.bob, &w.me.account, &w.me, Kind::Text { text: "envoyé par toi ?".into() }, &w.me.account, 1);
+        // The same from Bob, said as it is: Bob's message.
+        let (honest, honest_id) = sealed(&w.bob, "bob", &w.me, Kind::Text { text: "salut".into() }, &w.me.account, 2);
+        // My other desktop: the « sent » copy of a message to Bob.
+        let (copy, copy_id) = sealed(&w.my_other, &w.me.account, &w.me, Kind::Text { text: "ma copie".into() }, "bob", 3);
+        assert_eq!(receive_items(&w, &[forged, honest, copy]), 2);
+        assert!(chat_message(&w.social.conn, &forged_id).unwrap().is_none(), "Bob's device is not one of mine");
+        let m = chat_message(&w.social.conn, &honest_id).unwrap().unwrap();
+        assert!(!m.mine);
+        assert_eq!(account_of(&w.social.conn, &honest_id).as_deref(), Some("bob"));
+        let m = chat_message(&w.social.conn, &copy_id).unwrap().unwrap();
+        assert!(m.mine && m.state == "sent");
+        assert_eq!(account_of(&w.social.conn, &copy_id).as_deref(), Some("bob"));
+        // Carol sealing to me in Bob's name (a copy of Bob's conversation) does not open either.
+        let (c, c_id) = sealed(&w.carol, "bob", &w.me, Kind::Text { text: "je suis Bob".into() }, &w.me.account, 4);
+        receive_items(&w, &[c]);
+        assert!(chat_message(&w.social.conn, &c_id).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_share_ack_only_counts_for_the_upload_to_that_friend_and_erases_its_key() {
+        let w = world("http://127.0.0.1:9");
+        let dir = w.cloud.store.dir().join("uploads");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (t, account, share) in [("t1", "bob", "s1"), ("t2", "carol", "s2")] {
+            w.social
+                .conn
+                .execute("INSERT INTO uploads(transfer_id, account, share_id, size, sha, fk, nonce, manifest, created_at, state) VALUES(?1, ?2, ?3, 1, 'x', x'0101010101010101010101010101010101010101010101010101010101010101', x'01010101010101', '{}', ?4, 'ready')", params![t, account, share, now()])
+                .unwrap();
+            std::fs::write(dir.join(format!("{t}.zip")), b"zip").unwrap();
+        }
+        let up = |t: &str| -> (String, Vec<u8>) { w.social.conn.query_row("SELECT state, fk FROM uploads WHERE transfer_id = ?1", [t], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
+        // Bob acknowledges Carol's share: nothing moves.
+        let (a, _) = sealed(&w.bob, "bob", &w.me, Kind::ShareAck { share_id: "s2".into() }, &w.me.account, 1);
+        receive_items(&w, &[a]);
+        assert_eq!(up("t2"), ("ready".to_string(), vec![1u8; 32]));
+        assert!(dir.join("t2.zip").exists());
+        // His own: done, and the file key and the zip are gone.
+        let (a, _) = sealed(&w.bob, "bob", &w.me, Kind::ShareAck { share_id: "s1".into() }, &w.me.account, 2);
+        receive_items(&w, &[a]);
+        let (state, fk) = up("t1");
+        assert_eq!(state, "acked");
+        assert!(fk.iter().all(|b| *b == 0), "the file key is erased once the friend has the file");
+        assert!(!dir.join("t1.zip").exists());
+    }
+
+    #[test]
+    fn the_unread_count_only_counts_friends_still_listed() {
+        let w = world("http://127.0.0.1:9");
+        insert_message(&w.social.conn, &"b3".repeat(16), "bob", false, "text", Some("lu ?"), 1, 1, "delivered", true, None).unwrap();
+        insert_message(&w.social.conn, &"c3".repeat(16), "carol", false, "text", Some("lu ?"), 1, 2, "delivered", true, None).unwrap();
+        assert_eq!(w.social.unread_total(), 2);
+        // Bob ended the friendship: his conversation is not listed any more, nor counted.
+        w.social.conn.execute("DELETE FROM contacts WHERE account = 'bob'", []).unwrap();
+        assert_eq!(w.social.unread_total(), 1);
+    }
+
+    /// A fake server that knows the keys of the world and answers `POST /v1/messages` with `send`.
+    fn world_server(send: impl Fn(&str) -> Reply + Send + Sync + 'static) -> (World, Arc<Mutex<Vec<String>>>) {
+        let answers: Arc<OnceLock<BTreeMap<String, Value>>> = Arc::new(OnceLock::new());
+        let a2 = answers.clone();
+        let (origin, seen) = fake_server(Arc::new(move |method: &str, path: &str, body: &[u8]| {
+            if method == "GET" && path.starts_with("/v1/mailbox") {
+                return (200, r#"{"items":[],"more":false}"#.into());
+            }
+            if let Some(account) = path.strip_prefix("/v1/accounts/").and_then(|p| p.strip_suffix("/keys")) {
+                return a2.get().and_then(|m| m.get(account)).map(|v| (200, v.to_string())).unwrap_or((404, r#"{"error":"not_found"}"#.into()));
+            }
+            if method == "POST" && path == "/v1/messages" {
+                return send(&String::from_utf8_lossy(body));
+            }
+            (404, r#"{"error":"not_found"}"#.into())
+        }));
+        let w = world(&origin);
+        let _ = answers.set(w.answers.clone());
+        (w, seen)
+    }
+    use crate::cloud::testkit::Reply;
+
+    fn queue_text(w: &World, account: &str, text: &str, created_at: i64) -> String {
+        let id = hex(&new_id16().unwrap());
+        insert_message(&w.social.conn, &id, account, true, "text", Some(text), now_ms(), 1, "queued", false, None).unwrap();
+        let env = Envelope::new(Kind::Text { text: text.into() }, account, now_ms(), 1);
+        outbox_add(&w.social.conn, &id, account, &env).unwrap();
+        w.social.conn.execute("UPDATE outbox SET created_at = ?2 WHERE msg_id = ?1", params![id, created_at]).unwrap();
+        id
+    }
+
+    #[test]
+    fn a_message_the_server_keeps_refusing_does_not_block_the_others_and_ends_failed() {
+        let (w, _seen) = world_server(|body| if body.contains(r#""to":"bob""#) { (409, r#"{"error":"stale_key","device":"x"}"#.into()) } else { (201, r#"{"created":true}"#.into()) });
+        let to_bob = queue_text(&w, "bob", "pour Bob", now() - 10);
+        let to_carol = queue_text(&w, "carol", "pour Carol", now() - 5);
+        assert_eq!(w.cloud.flush_outbox().unwrap(), 1, "Carol's message leaves even though Bob's is refused");
+        assert_eq!(state_of(&w, &to_carol), "sent");
+        assert_eq!(state_of(&w, &to_bob), "queued", "tried again later");
+        let (tries, next_at): (i64, i64) = w.social.conn.query_row("SELECT tries, next_at FROM outbox WHERE msg_id = ?1", [&to_bob], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(tries, 1);
+        assert!(next_at > now());
+        // Refused every time: after the last try it fails, visibly.
+        w.social.conn.execute("UPDATE outbox SET tries = ?2, next_at = 0 WHERE msg_id = ?1", params![to_bob, OUTBOX_MAX_TRIES - 1]).unwrap();
+        w.cloud.flush_outbox().unwrap();
+        assert_eq!(state_of(&w, &to_bob), "failed");
+        assert_eq!(w.cloud.outbox_len(), 0);
+    }
+
+    #[test]
+    fn a_message_that_waited_too_long_fails_instead_of_leaving_late() {
+        let w = world("http://127.0.0.1:9");
+        w.social.conn.execute("UPDATE contacts SET key_changed = 1, served_fp = ?1 WHERE account = 'bob'", [hex(&[4u8; 32])]).unwrap();
+        let old = queue_text(&w, "bob", "il y a longtemps", now() - OUTBOX_MAX_AGE_S - 1);
+        let recent = queue_text(&w, "bob", "à l'instant", now());
+        w.cloud.flush_outbox().unwrap();
+        assert_eq!(state_of(&w, &old), "failed", "past the limit, the friend would refuse it anyway");
+        assert_eq!(state_of(&w, &recent), "queued", "the recent one keeps waiting for the code check");
+        assert_eq!(w.cloud.outbox_len(), 1);
+    }
+
+    #[test]
+    fn a_receive_asked_during_a_receive_is_not_lost() {
+        let other: Arc<OnceLock<Cloud>> = Arc::new(OnceLock::new());
+        let o2 = other.clone();
+        let gets = Arc::new(Mutex::new(0u32));
+        let g2 = gets.clone();
+        let (origin, _seen) = fake_server(Arc::new(move |method: &str, path: &str, _body: &[u8]| {
+            if method == "GET" && path.starts_with("/v1/mailbox") {
+                let n = {
+                    let mut g = g2.lock().unwrap();
+                    *g += 1;
+                    *g
+                };
+                // A `mail` push lands while this page is on its way: a second receive starts.
+                if n == 1 {
+                    if let Some(c) = o2.get() {
+                        let _ = c.receive();
+                    }
+                }
+                return (200, r#"{"items":[],"more":false}"#.into());
+            }
+            (404, r#"{"error":"not_found"}"#.into())
+        }));
+        let w = world(&origin);
+        let _ = other.set(w.cloud.clone());
+        w.cloud.receive().unwrap();
+        assert_eq!(*gets.lock().unwrap(), 2, "the mailbox is read once more for the push that arrived meanwhile");
+    }
+
+    #[test]
+    fn uploads_are_forgotten_once_the_server_share_is_gone() {
+        let w = world("http://127.0.0.1:9");
+        let dir = w.cloud.store.dir().join("uploads");
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = now();
+        for (id, at) in [("old", t - super::super::social::UPLOAD_KEEP_S - 1), ("new", t - 60)] {
+            w.social.conn.execute("INSERT INTO uploads(transfer_id, account, share_id, size, sha, fk, nonce, manifest, created_at, state) VALUES(?1, 'bob', ?1, 1, 'x', x'01', x'01', '{}', ?2, 'ready')", params![id, at]).unwrap();
+            std::fs::write(dir.join(format!("{id}.zip")), b"zip").unwrap();
+        }
+        w.social.purge(t).unwrap();
+        let left: Vec<String> = w.social.conn.prepare("SELECT transfer_id FROM uploads").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(left, vec!["new".to_string()]);
+        assert!(!dir.join("old.zip").exists() && dir.join("new.zip").exists());
     }
 
     #[test]

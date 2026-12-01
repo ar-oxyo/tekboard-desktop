@@ -361,6 +361,11 @@ pub fn start_background(app: tauri::AppHandle) {
                 let _ = c.flush_outbox();
                 c.resume_uploads(&ShareEnv::of(&state));
             }
+            // Every hour: the retention (90 days, uploads after 8) and the key rotation, even
+            // for a desktop whose connection never drops.
+            if tick % 60 == 0 {
+                let _ = c.ensure_msg_key();
+            }
             if tick % 15 == 0 && st.categories.values().any(|on| *on) {
                 let _ = c.sync(None, &|cat, m| build(&state, cat, m));
             }

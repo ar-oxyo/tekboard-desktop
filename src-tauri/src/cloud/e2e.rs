@@ -396,15 +396,16 @@ fn wait_until(what: &str, mut f: impl FnMut() -> bool) {
     panic!("timeout: {what}");
 }
 
-/// Reads every mailbox and sends every outbox a few times (what the push does in the app).
+/// Reads every mailbox and sends every outbox once (what the push does in the app), then waits:
+/// every desktop of the test shares 127.0.0.1, and the real server allows 300 requests a minute
+/// per address (burst 120). Pumping faster made the server answer 429 (a `DELETE` of a share
+/// lost, a chunk refused) and the test time out for no fault of the desktop.
 fn pump(cs: &[&Cloud]) {
-    for _ in 0..4 {
-        for c in cs {
-            let _ = c.receive();
-            let _ = c.flush_outbox();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(120));
+    for c in cs {
+        let _ = c.receive();
+        let _ = c.flush_outbox();
     }
+    std::thread::sleep(std::time::Duration::from_millis(250 * cs.len() as u64));
 }
 
 fn state_of(c: &Cloud, friend: &str, text: &str) -> Option<String> {
@@ -527,10 +528,14 @@ fn friends_messages_shares_and_a_changed_key_against_a_local_server() {
     wait_until("ack and deletion", || {
         pump(&[&a1, &b]);
         let (st, body) = http("GET", &format!("{server}/v1/shares"), Some(&b.store.token().unwrap()), None);
-        st == 200 && serde_json::from_slice::<Value>(&body).unwrap()["out"].as_array().unwrap().is_empty()
+        let acked = sb.conn.query_row("SELECT state FROM uploads", [], |r| r.get::<_, String>(0)).is_ok_and(|s| s == "acked");
+        st == 200 && serde_json::from_slice::<Value>(&body).unwrap()["out"].as_array().unwrap().is_empty() && acked
     });
-    let up: String = sb.conn.query_row("SELECT state FROM uploads", [], |r| r.get(0)).unwrap();
+    let (up, fk): (String, Vec<u8>) = sb.conn.query_row("SELECT state, fk FROM uploads", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!(up, "acked");
+    assert!(fk.iter().all(|x| *x == 0), "the file key is erased once Alice has the file");
+    let zips = std::fs::read_dir(b.store.dir().join("uploads")).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(zips, 0, "and the zip kept for the upload is deleted");
     println!("5. partage de 2 Mio reçu en quarantaine, accusé, supprimé du serveur");
 
     // 6. Alice recovers her account on a new computer: her key changes. Bob cannot write to her

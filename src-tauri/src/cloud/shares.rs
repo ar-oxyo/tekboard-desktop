@@ -105,7 +105,7 @@ fn transfer_row(id: &str, direction: &str, account: &str, nick: &str, m: &Manife
 }
 
 impl Cloud {
-    fn upload_path(&self, id: &str) -> std::path::PathBuf {
+    pub(super) fn upload_path(&self, id: &str) -> std::path::PathBuf {
         self.store.dir().join("uploads").join(format!("{id}.zip"))
     }
 
