@@ -1,3 +1,4 @@
+import { useCloudUnread } from "../features/connect/social";
 import { useMyFreshness } from "../features/myepitech/freshness";
 import { Inbox, PanelLeftClose, PanelLeftOpen, RefreshCw, Search } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
@@ -65,6 +66,7 @@ export function Sidebar() {
   const pinned = (repos.data ?? []).filter((r) => r.meta.favorite && r.meta.visibility === null).slice(0, 5);
   const current = sectionOf(page);
   const hasPhone = useFeature("cloud");
+  const connectUnread = useCloudUnread();
   useEffect(() => {
     const on = () => setRail(!rail);
     window.addEventListener("tekboard:toggle-rail", on);
@@ -137,7 +139,7 @@ export function Sidebar() {
           {item("logtime")}
           {item("analytics")}
           {item("playground")}
-          {item("connect")}
+          {item("connect", connectUnread > 0 && <Count rail={rail} n={connectUnread} />)}
           {hasPhone && item("phone")}
         </div>
 

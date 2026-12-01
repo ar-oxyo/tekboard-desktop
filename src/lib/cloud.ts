@@ -1,7 +1,7 @@
 // TekConnect Cloud (private alpha): what the window needs to explain and show. Pure, tested
 // in cloud.test.ts. The backend has the commands only in a `--features cloud` build: a
 // normal build answers "command not found", and the screens say TekConnect is not included.
-import { asAppError, type CloudLive } from "./api";
+import { asAppError, type ChatMessage, type CloudActivity, type CloudFriend, type CloudLive, type CloudNotification, type CloudServer } from "./api";
 import { t } from "./i18n";
 
 export type CloudCategoryId = "agenda" | "projects" | "tasks" | "stats" | "presence";
@@ -113,7 +113,7 @@ export function expiresIn(at: number, now: number = Date.now() / 1000): string {
 
 /** The live presence line: a tone and a sentence (no URL, no detail beyond the reason). */
 export function liveLabel(l: CloudLive): { tone: "ok" | "info" | "warn" | "neutral"; text: string } {
-  const online = l.friends.filter((f) => f.status === "online" || f.status === "away" || f.status === "busy").length;
+  const online = (l.friends ?? []).filter((f) => f.status === "online" || f.status === "away" || f.status === "busy").length;
   switch (l.state) {
     case "online":
       return { tone: "ok", text: online ? t("Connecté, {n} ami(s) en ligne", { n: online }) : t("Connecté, aucun ami en ligne") };
@@ -121,7 +121,155 @@ export function liveLabel(l: CloudLive): { tone: "ok" | "info" | "warn" | "neutr
       return { tone: "info", text: t("Connexion…") };
     case "offline":
       return { tone: "warn", text: l.retryIn ? t("Hors ligne, nouvel essai dans {s} s", { s: l.retryIn }) : t("Hors ligne") };
+    case "disabled":
+      return { tone: "neutral", text: t("Désactivé") };
     default:
       return { tone: "neutral", text: t("Arrêtée") };
+  }
+}
+
+// ───────────────────────── TekConnect remote: friends and conversations ─────────────────────────
+
+export const ACTIVITIES: CloudActivity[] = ["available", "coding", "session", "helping", "break", "dnd"];
+
+export const ACTIVITY_LABEL: Record<CloudActivity, string> = {
+  available: t("Disponible"),
+  coding: t("En train de coder"),
+  session: t("En session de travail"),
+  helping: t("Disponible pour aider"),
+  break: t("En pause"),
+  dnd: t("Ne pas déranger"),
+};
+
+export const STATUS_TEXT_MAX = 60;
+export const MESSAGE_MAX = 2000;
+
+/** How long a status text stays, in hours (0 = until changed). The server accepts 7 days at most. */
+export const STATUS_DURATIONS: Array<{ hours: number; label: string }> = [
+  { hours: 0, label: t("Jusqu'à ce que je le change") },
+  { hours: 1, label: t("1 heure") },
+  { hours: 4, label: t("4 heures") },
+  { hours: 24, label: t("Aujourd'hui") },
+  { hours: 168, label: t("7 jours") },
+];
+
+const ONLINE = new Set(["online", "away", "busy"]);
+export const isOnline = (f: Pick<CloudFriend, "status">): boolean => ONLINE.has(f.status);
+
+export interface FriendGroups {
+  online: CloudFriend[];
+  offline: CloudFriend[];
+}
+
+/** Friends in two groups. Inside each: unread first, then online before away before busy, then by name. */
+export function groupFriends(friends: CloudFriend[]): FriendGroups {
+  const rank: Record<string, number> = { online: 0, away: 1, busy: 2, offline: 3 };
+  const sorted = [...friends].sort((a, b) => (b.unread > 0 ? 1 : 0) - (a.unread > 0 ? 1 : 0) || rank[a.status] - rank[b.status] || a.displayName.localeCompare(b.displayName, "fr", { sensitivity: "base" }));
+  return { online: sorted.filter(isOnline), offline: sorted.filter((f) => !isOnline(f)) };
+}
+
+export const totalUnread = (friends: CloudFriend[]): number => friends.reduce((n, f) => n + f.unread, 0);
+
+/** The tone of the small dot on an avatar. */
+export function presenceTone(f: Pick<CloudFriend, "status">): "ok" | "warn" | "danger" | "neutral" {
+  return f.status === "online" ? "ok" : f.status === "away" ? "warn" : f.status === "busy" ? "danger" : "neutral";
+}
+
+/** What a bubble shows at its corner: a clock (waiting), one tick (sent), two (delivered), two inked (read), or a failure. */
+export type Tick = "clock" | "sent" | "delivered" | "read" | "failed";
+export function tickOf(m: Pick<ChatMessage, "mine" | "state">): Tick | null {
+  if (!m.mine) return null;
+  return m.state === "queued" ? "clock" : m.state === "sent" ? "sent" : m.state === "delivered" ? "delivered" : m.state === "read" ? "read" : "failed";
+}
+
+/** Whether the composer may send, and if not, why (shown on the disabled button). */
+export function sendBlock(friend: Pick<CloudFriend, "keyChanged" | "displayName">, text: string, live?: Pick<CloudLive, "state"> | null): string | null {
+  if (friend.keyChanged) return t("La clé de {n} a changé : teste le code d'abord.", { n: friend.displayName });
+  if (live?.state === "disabled") return t("TekConnect est désactivé.");
+  if (!text.trim()) return t("Écris un message.");
+  if (text.length > MESSAGE_MAX) return t("{n} caractères au plus.", { n: MESSAGE_MAX });
+  return null;
+}
+
+export type SocialToastKind = "message" | "social" | "notification";
+
+/** One toast per event, silenced while my own activity is "do not disturb" (or a type is turned off). */
+export function shouldToast(activity: CloudActivity | null | undefined, kind: SocialToastKind, off: ReadonlySet<string> = new Set()): boolean {
+  return activity !== "dnd" && !off.has(kind);
+}
+
+/** The unread badge text: "9+" past nine. */
+export const badgeText = (n: number): string => (n > 9 ? "9+" : String(n));
+
+export function statusTextProblem(text: string): string | null {
+  return text.length > STATUS_TEXT_MAX ? t("{n} caractères au plus.", { n: STATUS_TEXT_MAX }) : null;
+}
+
+/** `statusUntil` (Unix seconds) from a duration in hours, or null. */
+export const untilFromHours = (hours: number, now: number = Date.now() / 1000): number | null => (hours > 0 ? Math.round(now + hours * 3600) : null);
+
+/** The closest duration choice for a stored deadline, for the select. */
+export function hoursFromUntil(until: number | null, now: number = Date.now() / 1000): number {
+  if (!until || until <= now) return 0;
+  const h = (until - now) / 3600;
+  return STATUS_DURATIONS.slice(1).reduce((best, d) => (Math.abs(d.hours - h) < Math.abs(best - h) ? d.hours : best), 168);
+}
+
+/** The pill at the top of Connect. */
+export function connectPill(live: Pick<CloudLive, "state" | "retryIn"> | undefined, server: Pick<CloudServer, "origin" | "kind"> | undefined): { tone: "ok" | "info" | "warn" | "neutral"; text: string } {
+  const host = server ? server.origin.replace(/^https?:\/\//, "") : "";
+  switch (live?.state) {
+    case "online":
+      return { tone: "ok", text: host ? t("En ligne · {server}", { server: host }) : t("En ligne") };
+    case "connecting":
+      return { tone: "info", text: t("Connexion…") };
+    case "offline":
+      return { tone: "warn", text: live.retryIn ? t("Hors ligne, nouvel essai dans {s} s", { s: live.retryIn }) : t("Hors ligne") };
+    case "disabled":
+      return { tone: "neutral", text: t("TekConnect désactivé") };
+    default:
+      return { tone: "neutral", text: t("Pas de compte TekConnect") };
+  }
+}
+
+/** The notifications that were not read yet, one per sender (the server groups them already). */
+export const unreadNotifications = (list: CloudNotification[]): CloudNotification[] => list.filter((n) => !n.read);
+
+/** A message that arrived or changed state, folded into the list already shown (by id), in time order. */
+export function mergeMessage(list: ChatMessage[], m: ChatMessage): ChatMessage[] {
+  const i = list.findIndex((x) => x.id === m.id);
+  const next = i >= 0 ? list.map((x, j) => (j === i ? { ...x, ...m } : x)) : [...list, m];
+  return next.sort((a, b) => a.sentAt - b.sentAt);
+}
+
+/** A stable hex string from an account id, for the colour of an initials avatar. */
+export function hexOf(id: string): string {
+  let h = 0;
+  for (const ch of id) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+
+/** The words under a received or sent share card. */
+export function shareStatusText(status: string, mine: boolean): string {
+  switch (status) {
+    case "offered":
+      return mine ? t("En attente de réponse") : t("Te propose ce fichier");
+    case "sending":
+    case "receiving":
+      return mine ? t("Envoi…") : t("Réception…");
+    case "sent":
+      return t("Envoyé");
+    case "received":
+      return t("En quarantaine : à ranger dans Connect");
+    case "imported":
+      return t("Importé");
+    case "declined":
+      return t("Refusé");
+    case "expired":
+      return t("Expiré");
+    case "cancelled":
+      return t("Annulé");
+    default:
+      return t("Échec");
   }
 }

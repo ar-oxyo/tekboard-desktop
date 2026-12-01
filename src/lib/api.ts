@@ -2510,6 +2510,31 @@ export const api = {
   cloudDeleteAccount: () => invoke<void>("cloud_delete_account"),
   /** Tests a server address (no account needed). Rust command to write: see the Phone report. */
   cloudServerCheck: (server: string) => invoke<CloudServerCheck>("cloud_server_check", { server }),
+  // TekConnect remote: servers, profile, friends, conversations (contract: lot4-design §9).
+  cloudServers: () => invoke<CloudServer[]>("cloud_servers"),
+  cloudServerUse: (origin: string | null) => invoke<CloudStatus>("cloud_server_use", { origin }),
+  cloudSetEnabled: (enabled: boolean) => invoke<void>("cloud_set_enabled", { enabled }),
+  /** With an empty patch it only reads the profile back. */
+  cloudProfileSet: (patch: CloudProfilePatch) => invoke<CloudProfile>("cloud_profile_set", { ...patch }),
+  cloudFriends: () => invoke<CloudFriend[]>("cloud_friends"),
+  cloudRequests: () => invoke<CloudRequests>("cloud_requests"),
+  cloudFriendRequest: (accountId: string) => invoke<void>("cloud_friend_request", { accountId }),
+  cloudFriendAnswer: (requestId: string, accept: boolean) => invoke<void>("cloud_friend_answer", { requestId, accept }),
+  cloudFriendRemove: (accountId: string) => invoke<void>("cloud_friend_remove", { accountId }),
+  cloudBlock: (accountId: string, blocked: boolean) => invoke<void>("cloud_block", { accountId, blocked }),
+  cloudFriendCode: (accountId: string) => invoke<CloudFriendCode>("cloud_friend_code", { accountId }),
+  cloudFriendVerify: (accountId: string) => invoke<void>("cloud_friend_verify", { accountId }),
+  cloudMessages: (accountId: string, before: number | null, limit: number) => invoke<ChatMessage[]>("cloud_messages", { accountId, before, limit }),
+  cloudSend: (accountId: string, text: string) => invoke<ChatMessage>("cloud_send", { accountId, text }),
+  cloudNudge: (accountId: string, kind: string) => invoke<void>("cloud_nudge", { accountId, kind }),
+  cloudReact: (accountId: string, msgId: string, e: string) => invoke<void>("cloud_react", { accountId, msgId, e }),
+  cloudMarkRead: (accountId: string) => invoke<void>("cloud_mark_read", { accountId }),
+  cloudClearConversation: (accountId: string) => invoke<void>("cloud_clear_conversation", { accountId }),
+  cloudShareSend: (accountId: string, resource: ShareResource, confirmedSchool: boolean) => invoke<Transfer>("cloud_share_send", { accountId, resource, confirmedSchool }),
+  cloudShareAnswer: (transferId: string, accept: boolean) => invoke<Transfer>("cloud_share_answer", { transferId, accept }),
+  cloudNotifications: () => invoke<CloudNotification[]>("cloud_notifications"),
+  cloudNotificationsRead: (ids: string[]) => invoke<void>("cloud_notifications_read", { ids }),
+  cloudLive: () => invoke<CloudLive>("cloud_live"),
 
   startup: () => invoke<{ page: string | null; sheet: string | null; theme: string | null; repo: string | null; pick: string | null; tool: string | null; run: string | null; report: number | null; anchor: string | null }>("startup"),
 };
@@ -2587,10 +2612,13 @@ export interface CloudSyncReport {
 }
 
 export interface CloudLive {
-  state: "off" | "connecting" | "online" | "offline";
+  /** `disabled`: TekConnect turned off in Privacy; `off`: stopped (no account). */
+  state: "disabled" | "off" | "connecting" | "online" | "offline";
   retryIn: number | null;
-  friends: Array<{ accountId: string; status: string }>;
-  reason: string | null;
+  friends?: Array<{ accountId: string; status: string }>;
+  reason?: string | null;
+  /** Unread messages across all friends (badge in the sidebar). */
+  unread?: number;
 }
 
 /** The result of testing a TekConnect server address before creating an account. */
@@ -2663,4 +2691,96 @@ export interface CloudAccepted {
   permissions: string[];
   target: string | null;
   inviterAccountId: string;
+}
+
+// ───────────────────────── TekConnect remote: social ─────────────────────────
+export type CloudActivity = "available" | "coding" | "session" | "dnd" | "helping" | "break";
+export type CloudPresence = "online" | "away" | "busy" | "offline";
+export interface CloudServer {
+  id: string;
+  origin: string;
+  kind: "official" | "own" | "dev";
+  accountName?: string | null;
+  active: boolean;
+}
+export interface CloudProfile {
+  displayName: string;
+  avatar: string;
+  activity: CloudActivity;
+  statusText: string;
+  /** Unix seconds; null = no expiry. */
+  statusUntil: number | null;
+}
+export interface CloudProfilePatch {
+  displayName?: string;
+  avatar?: string;
+  /** Not in the section 9 contract: the activity is chosen here, so the arguments carry it. */
+  activity?: CloudActivity;
+  statusText?: string;
+  statusUntil?: number | null;
+}
+export interface CloudFriend {
+  accountId: string;
+  displayName: string;
+  avatar: string;
+  status: CloudPresence;
+  activity: CloudActivity | null;
+  statusText: string;
+  fingerprint: string;
+  verified: boolean;
+  keyChanged: boolean;
+  unread: number;
+}
+export interface CloudRequest {
+  id: string;
+  accountId: string;
+  displayName: string;
+  avatar: string;
+  createdAt: number;
+}
+export interface CloudRequests {
+  incoming: CloudRequest[];
+  outgoing: CloudRequest[];
+}
+export interface CloudFriendCode {
+  code: string;
+  verified: boolean;
+}
+export type ChatState = "queued" | "sent" | "delivered" | "read" | "failed";
+export interface ChatShare {
+  transferId: string;
+  title: string;
+  size: number;
+  /** Same words as a LAN transfer: `offered`, `receiving`, `received` (in quarantine), `imported`, `declined`... */
+  status: Transfer["status"];
+}
+export interface ChatMessage {
+  id: string;
+  mine: boolean;
+  kind: "text" | "nudge" | "react" | "share";
+  text?: string;
+  sentAt: number;
+  state: ChatState;
+  share?: ChatShare;
+  /** Reactions received on this message (kind `react` folded in by the backend). */
+  reactions?: string[];
+}
+export interface CloudNotification {
+  id: string;
+  kind: "message" | "share" | "room";
+  from: string;
+  fromName: string;
+  at: number;
+  read: boolean;
+}
+/** `cloud-message`: a message arrived or changed state. */
+export interface CloudMessageEvent {
+  accountId: string;
+  message: ChatMessage;
+}
+/** `cloud-social`: friends, requests, keys or profiles changed. */
+export interface CloudSocialEvent {
+  kind: "request" | "accepted" | "removed" | "key-changed" | "profile";
+  accountId: string;
+  name: string;
 }

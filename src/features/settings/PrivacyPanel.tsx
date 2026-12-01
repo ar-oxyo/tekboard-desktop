@@ -1,7 +1,7 @@
 // Settings → Confidentialité: what stays on this computer and what TekConnect sends and why.
 // Mobile Sync (encrypted copies for the phone) moved to the Phone section. TekBoard works fully
 // without any of it: in a normal build the cloud commands do not exist and the block says so.
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, HardDrive, Laptop, Link2, LogOut, ShieldCheck, Smartphone, Trash2, UserPlus } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState, type ReactNode } from "react";
@@ -9,12 +9,15 @@ import { Button, Card, CardTitle, cn, Dot, ErrorNote, Field, Input, Tag } from "
 import { api, asAppError, type CloudInviteCard, type CloudLive, type CloudStatus } from "../../lib/api";
 import { expiresIn, isMissingCommand, liveLabel, looksLikeInvite, serverProblem, STAYS_LOCAL } from "../../lib/cloud";
 import { t } from "../../lib/i18n";
-import { useFeature } from "../../lib/channel";
+import { useFeature, useIsDev } from "../../lib/channel";
 import { useUi } from "../../lib/store";
 import { RecoverDialog, RecoveryKitDialog } from "../cloud/AccountDialogs";
 import { useCloudBus } from "../cloud/bus";
 import { SentInviteDialog } from "../cloud/InviteCard";
 import { JoinDialog, PairDialog } from "../cloud/PairDialog";
+import { Switch } from "../cloud/MobileParts";
+import { CLOUD_KEYS, mutedKinds, setMuted, useCloudLive } from "../connect/social";
+import { ShieldQuestion } from "lucide-react";
 
 const STATUS_KEY = ["cloud", "status"];
 
@@ -99,17 +102,124 @@ function TekConnectBlock({ status, missing }: { status?: CloudStatus; missing: b
         <Link2 className="size-4 text-faint" />
         TekConnect
       </CardTitle>
-      {missing ? <NotIncluded /> : !status ? null : status.signedIn ? <Account status={status} /> : <SignUp />}
+      {missing ? <NotIncluded /> : !status ? null : (
+        <>
+          <Connection />
+          {status.signedIn ? <Account status={status} /> : <SignUp />}
+        </>
+      )}
     </Card>
   );
 }
 
-const SENDS: Array<{ what: string; how: string }> = [
-  { what: t("Ta clé publique et son empreinte"), how: t("Pour te reconnaître sans mot de passe ni e-mail.") },
-  { what: t("Ton nom affiché, le nom de tes appareils"), how: t("Pour que tes amis et toi sachiez qui est qui.") },
-  { what: t("Tes amis, demandes, blocages et invitations"), how: t("Le serveur relie les comptes ; il voit qui est ami avec qui.") },
-  { what: t("Ta présence quand TekBoard est ouvert"), how: t("Visible de tes amis seulement. « Invisible » apparaît hors ligne.") },
+const SERVER_KINDS = [
+  { kind: "official" as const, label: () => t("Officiel") },
+  { kind: "own" as const, label: () => t("Mon serveur") },
+  { kind: "dev" as const, label: () => t("Développement") },
 ];
+
+/** The switch, the server in use, and the one rule about accounts. */
+function Connection() {
+  const qc = useQueryClient();
+  const toast = useUi((s) => s.toast);
+  const dev = useIsDev();
+  const live = useCloudLive();
+  const servers = useQuery({ queryKey: CLOUD_KEYS.servers, queryFn: api.cloudServers, retry: false, staleTime: 30_000 });
+  const enabled = live.data ? live.data.state !== "disabled" : true;
+  const refresh = () => void qc.invalidateQueries({ queryKey: ["cloud"] });
+  const toggle = useMutation({ mutationFn: (on: boolean) => api.cloudSetEnabled(on), onSuccess: refresh, onError: (e) => toast({ kind: "error", title: "TekConnect", detail: asAppError(e).message }) });
+  const use = useMutation({ mutationFn: (origin: string | null) => api.cloudServerUse(origin), onSuccess: refresh, onError: (e) => toast({ kind: "error", title: t("Serveur"), detail: asAppError(e).message }) });
+  return (
+    <>
+      <ul>
+        <li className="grid grid-cols-1 items-center gap-x-6 gap-y-0.5 border-t border-line px-4 py-2.5 first:border-t-0 @3xl:grid-cols-[17rem_1fr]">
+          <span className="text-sm text-fg">TekConnect</span>
+          <span className="flex items-center gap-3">
+            <Switch on={enabled} label="TekConnect" disabled={toggle.isPending} onChange={(on) => toggle.mutate(on)} />
+            <span className="text-sm text-muted">{enabled ? t("Activé") : t("Désactivé : rien ne part, tes données restent ici.")}</span>
+          </span>
+        </li>
+        <li className="grid grid-cols-1 gap-x-6 gap-y-1 border-t border-line px-4 py-2.5 @3xl:grid-cols-[17rem_1fr]">
+          <span className="text-sm text-fg">{t("Serveur")}</span>
+          <div role="radiogroup" aria-label={t("Serveur")} className="space-y-1">
+            {SERVER_KINDS.filter((k) => k.kind !== "dev" || dev).map(({ kind, label }) => {
+              const s = servers.data?.find((x) => x.kind === kind);
+              const soon = kind === "official" && !s?.origin;
+              const on = !!s?.active;
+              return (
+                <button key={kind} type="button" role="radio" aria-checked={on} disabled={soon || use.isPending} onClick={() => !on && s && use.mutate(s.origin)} className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-ink/5 disabled:cursor-not-allowed disabled:opacity-60">
+                  <span aria-hidden className={cn("size-3 shrink-0 rounded-full border", on ? "border-accent bg-accent" : "border-line-strong")} />
+                  <span className="text-fg">{label()}</span>
+                  <span className={cn("min-w-0 truncate text-xs text-faint", !soon && "font-mono")}>{soon ? t("Bientôt disponible") : (s?.origin.replace(/^https?:\/\//, "") ?? (kind === "own" ? t("adresse à indiquer plus bas") : ""))}</span>
+                </button>
+              );
+            })}
+          </div>
+        </li>
+      </ul>
+      <p className="border-t border-line px-4 py-2.5 text-xs text-faint">{t("Un compte appartient à un seul serveur : TekBoard ne fusionne jamais deux comptes, et deux serveurs ne se parlent pas.")}</p>
+    </>
+  );
+}
+
+/** Details nobody needs every day: the fingerprint, key epoch, friends' fingerprints, notifications. */
+function Advanced({ status }: { status: CloudStatus }) {
+  const friends = useQuery({ queryKey: CLOUD_KEYS.friends, queryFn: api.cloudFriends, retry: false, staleTime: 30_000 });
+  const [muted, setLocal] = useState(() => mutedKinds());
+  const types = [
+    { id: "message", label: t("Nouveaux messages") },
+    { id: "social", label: t("Demandes d'amis et changements de clé") },
+    { id: "notification", label: t("Fichiers et invitations reçus") },
+  ] as const;
+  return (
+    <details className="group border-t border-line px-4 py-3">
+      <summary className="cursor-pointer text-sm text-muted hover:text-fg">{t("Avancé")}</summary>
+      <div className="mt-3 space-y-4 text-sm">
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-2 @3xl:grid-cols-[17rem_1fr]">
+          <dt className="text-fg">{t("Ton empreinte")}</dt>
+          <dd className="selectable font-mono text-xs break-all text-muted">{status.safetyCode ?? "—"}</dd>
+          <dt className="text-fg">{t("Époque des clés")}</dt>
+          <dd className="text-muted tabular-nums">{status.keyEpoch}</dd>
+          <dt className="text-fg">{t("Accusés de lecture")}</dt>
+          <dd className="text-muted">{t("Activés : tes amis voient « Lu », et toi aussi.")}</dd>
+          <dt className="text-fg">{t("Historique")}</dt>
+          <dd className="text-muted">{t("Gardé 90 jours sur cet ordinateur, en clair dans un fichier protégé.")}</dd>
+          <dt className="text-fg">{t("Visible du serveur")}</dt>
+          <dd className="text-muted">{t("Qui écrit à qui et quand, ton avatar, ton activité et ton texte de statut. Jamais le contenu.")}</dd>
+        </dl>
+        <div>
+          <p className="mb-1 text-fg">{t("Notifications")}</p>
+          <ul className="space-y-1.5">
+            {types.map((k) => (
+              <li key={k.id} className="flex items-center gap-3">
+                <Switch on={!muted.has(k.id)} label={k.label} onChange={(on) => (setMuted(k.id, !on), setLocal(mutedKinds()))} />
+                <span className="text-muted">{k.label}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1.5 text-xs text-faint">{t("En « Ne pas déranger », aucune notification ne s'affiche.")}</p>
+        </div>
+        {(friends.data ?? []).length > 0 && (
+          <div>
+            <p className="mb-1 flex items-center gap-1.5 text-fg">
+              <ShieldQuestion className="size-3.5 text-faint" />
+              {t("Empreintes de tes amis")}
+            </p>
+            <ul className="divide-y divide-line border-y border-line">
+              {(friends.data ?? []).map((f) => (
+                <li key={f.accountId} className="flex flex-wrap items-center gap-x-3 py-1.5">
+                  <span className="w-28 truncate text-fg">{f.displayName}</span>
+                  <span className="selectable min-w-0 flex-1 truncate font-mono text-xs text-muted">{f.fingerprint}</span>
+                  <Dot tone={f.keyChanged ? "warn" : f.verified ? "ok" : "neutral"}>{f.keyChanged ? t("Clé changée") : f.verified ? t("Vérifié") : t("Non vérifié")}</Dot>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
 
 function SignUp() {
   const [server, setServer] = useState("https://");
@@ -120,13 +230,7 @@ function SignUp() {
   const problem = serverProblem(server);
   return (
     <>
-      <p className="px-4 pt-4 text-sm text-muted">{t("Un compte sans mot de passe, pour retrouver tes amis et t'inviter au-delà du réseau local. Voici ce qui part si tu l'actives, et pourquoi :")}</p>
-      <ul className="mt-2">
-        {SENDS.map((r) => (
-          <Row key={r.what} {...r} />
-        ))}
-      </ul>
-      <p className="border-t border-line px-4 py-2.5 text-xs text-faint">{t("Le serveur voit aussi ton adresse IP et tes horaires de connexion. Il ne reçoit jamais tes données d'école en clair.")}</p>
+      <p className="max-w-[75ch] px-4 pt-4 text-sm text-muted">{t("Un compte sans mot de passe pour retrouver tes amis hors du même Wi-Fi. Le serveur garde ton nom affiché, ta clé publique, tes amis et ta présence ; tes messages sont chiffrés entre vos ordinateurs, et aucune donnée d'école n'est envoyée.")}</p>
       <form
         className="grid grid-cols-1 items-end gap-3 border-t border-line px-4 py-4 @3xl:grid-cols-[1fr_14rem_auto]"
         onSubmit={(e) => {
@@ -182,7 +286,6 @@ function LiveRow() {
       <span className="flex flex-wrap items-center gap-3">
         <Dot tone={label.tone}>{label.text}</Dot>
         {l.state === "offline" && l.reason && <span className="text-xs text-faint">{l.reason}</span>}
-        {l.state !== "offline" && <span className="text-xs text-faint">{t("Un signe toutes les 25 s ; sans réseau, TekBoard réessaie seul, de plus en plus espacé.")}</span>}
       </span>
     </li>
   );
@@ -270,6 +373,8 @@ function Account({ status }: { status: CloudStatus }) {
         )}
         {error && <ErrorNote>{asAppError(error).message}</ErrorNote>}
       </div>
+
+      <Advanced status={status} />
 
       <div className={cn("flex flex-wrap items-center gap-2 border-t border-line px-4 py-3", confirm && "bg-danger/10")}>
         {confirm ? (

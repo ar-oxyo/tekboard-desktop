@@ -2,7 +2,7 @@ import { useStaleMyPrompt } from "../features/myepitech/freshness";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useEffect, useRef, useState } from "react";
-import { useChannel } from "../lib/channel";
+import { useChannel, useFeature } from "../lib/channel";
 import { PageBarSlot, PageHeader, Spinner } from "../components/ui";
 import { Toaster } from "../components/Toaster";
 import { Tooltips } from "../components/Tooltips";
@@ -24,6 +24,7 @@ import { invalidate, listenData, setQueryClient } from "../lib/sync";
 import { listenConnect } from "../lib/connect";
 import { changesTitle } from "../lib/calfeed";
 import { ConnectPage } from "../features/connect/ConnectPage";
+import { useSocialEvents } from "../features/connect/social";
 import { ShareDialog } from "../features/connect/ShareDialog";
 import { ReceivedDialog } from "../features/connect/Received";
 import { LIVE_KEY, LivePage } from "../features/connect/LivePage";
@@ -135,6 +136,8 @@ export function App() {
   const received = useUi((s) => s.received);
   const settings = useSettings();
   const qc = useQueryClient();
+  const cloudOn = useFeature("cloud");
+  useSocialEvents();
   const tabbed = sectionOf(page).tabs ?? false;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   useCaptureShortcut();
@@ -494,7 +497,7 @@ export function App() {
           )}
           {page === "connect" && (
             <>
-              <PageHeader title={t("Personnes")} subtitle={t("Tes contacts TekBoard sur le réseau local")} />
+              <PageHeader title={t("Personnes")} subtitle={cloudOn ? t("Tes amis, en ligne et à proximité") : t("Tes contacts TekBoard sur le réseau local")} />
               <ConnectPage />
             </>
           )}
