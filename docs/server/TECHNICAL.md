@@ -2,7 +2,7 @@
 
 Pour installer : [`server/INSTALL.md`](../../server/INSTALL.md). Architecture du protocole : [`docs/alpha/TEKCONNECT.md`](../alpha/TEKCONNECT.md). Menaces : [`docs/alpha/THREAT-MODEL.md`](../alpha/THREAT-MODEL.md). Le serveur officiel et les serveurs personnels sont la même installation ; seul `deploy/.env` change.
 
-> Statut : **jamais lancé réellement avec Docker** au moment de cette rédaction (voir « Ce qui n'a pas été testé »). Les scripts sont testés avec de faux `docker`, `age` et `curl` (`server/tests/install_dry_run.sh`) ; `docker compose config` et `shellcheck` passent.
+> Statut : lancé de bout en bout avec Docker en local (domaine `tekboard.localhost`, `tls internal`, ports 18080/18443, binaire `--prebuilt`) : installation, relance, sauvegarde chiffrée, restauration, mise à jour, retour arrière, désinstallation et purge. Le certificat réel (ACME) reste à valider sur un VPS (voir « Ce qui n'a pas été testé »). Les scripts sont testés avec de faux `docker`, `age` et `curl` (`server/tests/install_dry_run.sh`) ; `docker compose config` et `shellcheck` passent.
 
 ## Version
 
@@ -62,7 +62,7 @@ Variables internes des scripts (jamais à écrire dans `.env`) : `TEKCONNECT_TAG
 
 - `tekconnect_data` : la base SQLite (0600) : clés publiques (dont la clé de preuve de chaque téléphone), SHA-256 des jetons d'accès et de renouvellement (jamais un jeton en clair), délai d'inactivité des téléphones, noms affichés, graphe social (demandes, amitiés, blocages, invitations), présence et horaires, copies Mobile Sync **chiffrées** (le serveur ne voit que des blobs, leur catégorie, taille et dates), journal des appareils.
 - `tekconnect_caddy_data` : certificats et clé du compte ACME. `tekconnect_caddy_config` : configuration automatique de Caddy.
-- `deploy/backups/` (hôte) : sauvegardes chiffrées `tekconnect-<date>.db.age`, dossier 0750 appartenant à 65532 (lis-les avec `sudo` ou via `tekboard-server restore`).
+- `deploy/backups/` (hôte) : sauvegardes chiffrées `tekconnect-<date>.db.age`, dossier 2750 appartenant à 65532, groupe de l'utilisateur de l'hôte (setgid), fichiers 0640 : lisibles sans `sudo`, et chiffrés par `age` de toute façon.
 - Pas de journal d'accès Caddy. Journal du serveur : méthode, route modèle, statut, durée ; ni IP, ni URL brute, ni en-têtes, ni corps.
 
 ## Conservation et suppression (RGPD)
@@ -118,6 +118,8 @@ Ils sont détaillés dans [`THREAT-MODEL.md`](../alpha/THREAT-MODEL.md) ; à ret
 
 ## Ce qui n'a pas été testé
 
-- Aucune image n'a été construite ni lancée sur la machine de développement. À faire avec Docker : `install.sh` de bout en bout, la cible `prebuilt` du Dockerfile, les healthchecks (`caddy` via `wget` sur l'admin, `backup` via le fichier témoin), le `email` global du Caddyfile, la poignée de main WebSocket à travers Caddy (101), l'obtention du certificat réel, HTTP/3, `restore` et `rollback`, les droits du volume `/data` et du dossier `backups/`, la mise à jour avec retour automatique.
+- Sur un vrai VPS : l'obtention du certificat réel (ACME, ports 80/443 ouverts, DNS), HTTP/3 (UDP 443), le `email` global du Caddyfile avec Let's Encrypt, et la mise à jour avec `git pull` (le test local n'était pas un clone git). Le reste a été joué en local : installation, healthchecks, WebSocket à travers Caddy (101, en HTTP/1.1 : un client HTTP/2 reçoit 400), `restore`, `rollback`, retour automatique, droits de `/data` et de `backups/`. Compiler Rust dans Docker n'a pas été essayé (binaire `--prebuilt`).
+- Mesures locales : images `tekconnect-server` 45 Mo, `tekconnect-backup` 27 Mo, `caddy` 83 Mo ; au repos, serveur 2 Mio, sauvegarde 1 Mio, Caddy 14 Mio.
+- Options de test : `TEKCONNECT_HTTP_PORT` et `TEKCONNECT_HTTPS_PORT` (`deploy/.env`, 80 et 443 par défaut) ne servent qu'à un essai local ; `alt-svc` annonce toujours 443 pour HTTP/3.
 - Les versions exactes des images de base (`caddy:2.10-alpine`, `rust:1-bookworm`, `node:24-bookworm-slim`, `debian:bookworm-slim`, `distroless/cc-debian12:nonroot`, `alpine:3.21`) : à épingler.
 - Sous charge réelle.

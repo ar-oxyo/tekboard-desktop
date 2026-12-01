@@ -184,5 +184,12 @@ check "5. both confirmations: down -v" docker_log_has 'down -v'
 check "6. down without -v" docker_log_has ' down '
 refuse "6. volumes kept" docker_log_has 'down -v'
 
+# --- 7. custom ports are written, defaults leave .env without them ----------------------------------
+check "7. default install has no port keys" bash -c "! grep -q '^TEKCONNECT_HTTPS_PORT' '$R/deploy/.env'"
+R7=$(new_repo r7)
+TEKCONNECT_HTTP_PORT=18080 TEKCONNECT_HTTPS_PORT=18443 "$R7/server/install.sh" "${INSTALL_ARGS[@]}" --key-dir "$T/keys7" > /dev/null 2>&1 || fail "7. install with custom ports"
+check "7. http port written" grep -qx 'TEKCONNECT_HTTP_PORT=18080' "$R7/deploy/.env"
+check "7. https port written" grep -qx 'TEKCONNECT_HTTPS_PORT=18443' "$R7/deploy/.env"
+
 printf '\n%s failure(s)\n' "$FAILS"
 [ "$FAILS" -eq 0 ]

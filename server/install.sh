@@ -118,14 +118,23 @@ need openssl "contrôle du certificat" openssl
 need curl "contrôles HTTPS, DNS" curl
 need age "chiffrement des sauvegardes (age et age-keygen)" age
 
-# Ports 80 and 443: free, or held by our own Caddy.
+# Published ports: 80 and 443 unless deploy/.env (or TEKCONNECT_HTTP_PORT / TEKCONNECT_HTTPS_PORT in
+# the environment) says otherwise: only for a local try next to another service.
+HTTP_P=$(env_get TEKCONNECT_HTTP_PORT); HTTP_P=${HTTP_P:-${TEKCONNECT_HTTP_PORT:-80}}
+HTTPS_P=$(env_get TEKCONNECT_HTTPS_PORT); HTTPS_P=${HTTPS_P:-${TEKCONNECT_HTTPS_PORT:-443}}
+for p in "$HTTP_P" "$HTTPS_P"; do
+  case $p in '' | *[!0-9]*) die "Port invalide : « $p »." ;; esac
+  [ "$p" -ge 1 ] && [ "$p" -le 65535 ] || die "Port invalide : « $p »."
+done
+
+# Ports (80 and 443 by default): free, or held by our own Caddy.
 port_busy() { ss -ltn 2> /dev/null | awk -v p=":$1\$" '$4 ~ p {f = 1} END {exit !f}'; }
 OURS=''
 if command -v docker > /dev/null 2>&1 && [ -f "$ENV_FILE" ]; then
   OURS=$(dc ps -q caddy 2> /dev/null || true)
 fi
 if command -v ss > /dev/null 2>&1; then
-  for p in 80 443; do
+  for p in "$HTTP_P" "$HTTPS_P"; do
     if port_busy "$p"; then
       if [ -n "$OURS" ]; then
         ok "Port $p tenu par notre Caddy"
@@ -138,7 +147,7 @@ if command -v ss > /dev/null 2>&1; then
     fi
   done
 else
-  warn "« ss » est absent : impossible de contrôler les ports 80 et 443."
+  warn "« ss » est absent : impossible de contrôler les ports $HTTP_P et $HTTPS_P."
 fi
 
 MEM_MB=$(awk '/^MemTotal/ {m = $2} /^SwapTotal/ {s = $2} END {print int((m + s) / 1024)}' /proc/meminfo)
@@ -282,9 +291,15 @@ want() { # want KEY: the value this installation would write
     BACKUP_KEEP_DAYS) printf '%s' 14 ;;
     BACKUP_INTERVAL_HOURS) printf '%s' 24 ;;
     BACKUP_HOST_DIR) printf '%s' ./backups ;;
+    TEKCONNECT_HTTP_PORT) printf '%s' "$HTTP_P" ;;
+    TEKCONNECT_HTTPS_PORT) printf '%s' "$HTTPS_P" ;;
   esac
 }
-ENV_KEYS='TEKCONNECT_DOMAIN TEKCONNECT_TLS_MODE TEKCONNECT_CONTACT AGE_RECIPIENT TEKBOARD_MODE BACKUP_KEEP_DAYS BACKUP_INTERVAL_HOURS BACKUP_HOST_DIR'
+# Optional keys, written only when they differ from the default.
+OPT_ENV_KEYS=''
+[ "$HTTP_P" = 80 ] || OPT_ENV_KEYS="$OPT_ENV_KEYS TEKCONNECT_HTTP_PORT"
+[ "$HTTPS_P" = 443 ] || OPT_ENV_KEYS="$OPT_ENV_KEYS TEKCONNECT_HTTPS_PORT"
+ENV_KEYS="TEKCONNECT_DOMAIN TEKCONNECT_TLS_MODE TEKCONNECT_CONTACT AGE_RECIPIENT TEKBOARD_MODE BACKUP_KEEP_DAYS BACKUP_INTERVAL_HOURS BACKUP_HOST_DIR$OPT_ENV_KEYS"
 
 if [ ! -f "$ENV_FILE" ]; then
   if [ "$DRY" = 1 ]; then
@@ -294,7 +309,11 @@ if [ ! -f "$ENV_FILE" ]; then
     TMP_ENV=$ENV_FILE.new
     (umask 077 && cp "$DEPLOY/.env.example" "$TMP_ENV")
     for k in $ENV_KEYS; do
-      sed -i "s|^$k=.*|$k=$(want "$k")|" "$TMP_ENV"
+      if grep -q "^$k=" "$TMP_ENV"; then
+        sed -i "s|^$k=.*|$k=$(want "$k")|" "$TMP_ENV"
+      else
+        printf '%s=%s\n' "$k" "$(want "$k")" >> "$TMP_ENV"
+      fi
     done
     chmod 600 "$TMP_ENV"
     mv "$TMP_ENV" "$ENV_FILE"
@@ -329,17 +348,10 @@ fi
 step "6. Dossier des sauvegardes"
 if [ "$DRY" = 1 ] && [ ! -f "$ENV_FILE" ]; then BDIR=$DEPLOY/backups; else BDIR=$(backup_dir); fi
 act mkdir -p "$BDIR"
-act chmod 750 "$BDIR"
-if [ ! -d "$BDIR" ] || [ "$(stat -c %u "$BDIR")" != 65532 ]; then
-  # The backup container writes as 65532; this is the only privileged step, on our own folder.
-  if [ "$(id -u)" = 0 ]; then
-    act chown "65532:$(id -g)" "$BDIR"
-  elif confirm "Lancer « sudo chown 65532:$(id -g) $BDIR » (le conteneur de sauvegarde écrit avec cet identifiant) ?"; then
-    act sudo chown "65532:$(id -g)" "$BDIR"
-  else
-    warn "Sans ce chown, les sauvegardes échoueront : sudo chown 65532:$(id -g) $BDIR"
-  fi
-fi
+# setgid: the backup files inherit the host user's group (see deploy/backup/backup.sh).
+{ [ ! -d "$BDIR" ] || [ "$(stat -c %u "$BDIR")" = "$(id -u)" ]; } && act chmod 2750 "$BDIR"
+NEED_CHOWN=0
+if [ ! -d "$BDIR" ] || [ "$(stat -c %u "$BDIR")" != 65532 ] || [ "$(stat -c %a "$BDIR")" != 2750 ]; then NEED_CHOWN=1; fi
 
 # ---------------------------------------------------------------------------------------
 step "7. Image"
@@ -371,6 +383,21 @@ else
     die "Construction refusée : rien n'a été démarré."
   fi
 fi
+
+# The backup container writes as 65532. Root chowns directly; anyone else does it through
+# Docker (the user is in the docker group already): no sudo, no password.
+if [ "$NEED_CHOWN" = 1 ]; then
+  if [ "$(id -u)" = 0 ]; then
+    act chown "65532:$(id -g)" "$BDIR"
+    act chmod 2750 "$BDIR"
+  elif confirm "Donner le dossier $BDIR à l'identifiant 65532 (le conteneur de sauvegarde écrit avec lui, via docker, sans sudo) ?"; then
+    act docker run --rm --network none --user 0 --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add FSETID --entrypoint sh \
+      -v "$BDIR:/b" "tekconnect-backup:$TAG" -c "chown 65532:$(id -g) /b && chmod 2750 /b"
+  else
+    warn "Sans cela, les sauvegardes échoueront : sudo chown 65532:$(id -g) $BDIR"
+  fi
+fi
+
 if [ "$CURRENT" != "$TAG" ]; then
   if [ "$DRY" = 1 ]; then
     info "  (simulation) deploy/.release : TAG=$TAG PREVIOUS=${CURRENT:-$PREVIOUS}"
@@ -399,25 +426,27 @@ else
     [ -z "${PREVIOUS:-$CURRENT}" ] || warn "Pour revenir à la version précédente : server/tekboard-server rollback"
     exit 1
   fi
-  info "  Contrôle de https://$DOMAIN (le certificat peut demander une minute)..."
+  PUBLIC=$(public_host)
+  info "  Contrôle de https://$PUBLIC (le certificat peut demander une minute)..."
   HTTPS_OK=0
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
     if [ "$(https_get /healthz)" = ok ]; then HTTPS_OK=1; break; fi
     sleep 5
   done
   if [ "$HTTPS_OK" = 1 ]; then
-    ok "https://$DOMAIN/healthz répond."
+    ok "https://$PUBLIC/healthz répond."
     WS=$(ws_code)
     if [ "$WS" = 101 ]; then ok "WebSocket /v1/ws : poignée de main acceptée (101)."; else warn "WebSocket /v1/ws : code $WS (101 attendu). Voir : server/tekboard-server doctor"; fi
   else
-    warn "https://$DOMAIN ne répond pas encore : DNS pas propagé, ou certificat en cours. Lance : server/tekboard-server doctor"
+    warn "https://$PUBLIC ne répond pas encore : DNS pas propagé, ou certificat en cours. Lance : server/tekboard-server doctor"
   fi
 fi
 
 # ---------------------------------------------------------------------------------------
 step "9. À saisir dans TekBoard"
 info "  Réglages > Confidentialité > TekConnect"
-info "    Adresse du serveur : https://$DOMAIN"
+if [ "$DRY" = 1 ] || [ "$HTTPS_P" = 443 ]; then PUBLIC=$DOMAIN; else PUBLIC=$DOMAIN:$HTTPS_P; fi
+info "    Adresse du serveur : https://$PUBLIC"
 if [ "$DRY" = 1 ]; then
   info "    Empreinte de la page du téléphone : (lue sur /m/shell.json une fois le serveur lancé)"
 else
