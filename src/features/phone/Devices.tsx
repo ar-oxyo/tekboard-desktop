@@ -112,6 +112,7 @@ function PhoneIdle() {
       <p className="min-w-0 flex-1 basis-60 text-sm text-muted">{t("Un téléphone reste connecté tant qu'il s'ouvre au moins une fois dans ce délai. Au-delà, il faut l'associer de nouveau.")}</p>
       <Select
         size="sm"
+        className="w-32 shrink-0"
         value={idle.data ? String(idle.data) : null}
         onChange={(v) => set.mutate(Number(v) as PhoneIdleDays)}
         options={IDLE_CHOICES.map((d) => ({ value: String(d), label: t("{n} jours", { n: d }) }))}
