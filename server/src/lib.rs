@@ -13,7 +13,9 @@ pub mod guard;
 pub mod log;
 pub mod presence;
 pub mod purge;
+pub mod msgkey;
 pub mod ratelimit;
+pub mod rooms;
 pub mod routes;
 pub mod shell;
 pub mod social;
@@ -32,7 +34,7 @@ use crate::db::Db;
 use crate::log::Logger;
 use crate::presence::Presence;
 use crate::ratelimit::{Limiters, RateLimiter};
-use crate::routes::{account, auth, devlog as devlog_routes, invites, pair, relations, session, sync, ws};
+use crate::routes::{account, auth, devlog as devlog_routes, invites, keys, messages, pair, relations, rooms as room_routes, session, shares, sync, ws};
 
 /// Largest JSON body accepted anywhere.
 pub const JSON_LIMIT: usize = 16 * 1024;
@@ -45,6 +47,8 @@ pub struct AppState {
     pub log: Logger,
     pub presence: Arc<Presence>,
     pub limits: Arc<Limiters>,
+    /// Live connections of the relayed rooms (Dev channel).
+    pub rooms: Arc<rooms::Hub>,
     /// The phone's page under `/m/`, when `TEKCONNECT_SHELL_DIR` is set and checks out.
     pub shell: Arc<Option<shell::Shell>>,
 }
@@ -55,10 +59,13 @@ impl AppState {
             global: RateLimiter::new(&cfg.rate_global, clock.clone()),
             public: RateLimiter::new(&cfg.rate_public, clock.clone()),
             write: RateLimiter::new(&cfg.rate_write, clock.clone()),
+            msg: RateLimiter::new(&cfg.rate_msg, clock.clone()),
+            chunk: RateLimiter::new(&cfg.rate_chunk, clock.clone()),
         };
         Self {
             db,
             cfg: Arc::new(cfg),
+            rooms: Arc::new(rooms::Hub::new(clock.clone())),
             clock,
             log,
             presence: Arc::new(Presence::default()),
@@ -96,6 +103,7 @@ pub fn router(state: AppState) -> Router {
         .route("/m/{*path}", get(shell::file))
         .route("/v1/auth/logout", post(auth::logout))
         .route("/v1/me", get(account::me).patch(account::patch_me))
+        .route("/v1/me/profile", put(account::put_profile))
         .route("/v1/account", delete(account::delete_account))
         .route("/v1/devices", get(account::devices))
         .route("/v1/devices/{id}", delete(account::revoke_device).patch(account::patch_device))
@@ -113,6 +121,18 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/notifications/read", post(relations::read_notifications))
         .route("/v1/presence", get(relations::presence))
         .route("/v1/ws", get(ws::upgrade))
+        .route("/v1/keys/msg", put(keys::put_msg_key))
+        .route("/v1/accounts/{id}/keys", get(keys::account_keys))
+        .route("/v1/messages", post(messages::send.layer(DefaultBodyLimit::max(messages::MAX_SEND_BODY))))
+        .route("/v1/mailbox", get(messages::mailbox))
+        .route("/v1/mailbox/ack", post(messages::ack))
+        .route("/v1/shares", get(shares::list).post(shares::create))
+        .route("/v1/shares/{id}", delete(shares::delete))
+        .route("/v1/shares/{id}/ready", post(shares::ready))
+        .route(
+            "/v1/shares/{id}/chunks/{n}",
+            put(shares::put_chunk.layer(DefaultBodyLimit::max((shares::CHUNK + shares::TAG) as usize))).get(shares::get_chunk),
+        )
         .route("/v1/invites", get(invites::list).post(invites::create))
         .route("/v1/invites/{id}", get(invites::details).delete(invites::revoke))
         .route("/v1/invites/{id}/accept", post(invites::accept))
@@ -127,6 +147,17 @@ pub fn router(state: AppState) -> Router {
                 .get(sync::get)
                 .delete(sync::delete),
         );
+
+    // Relayed TekSpace rooms (Dev channel): absent, so 404, unless `TEKCONNECT_ROOMS=1`.
+    let api = if state.cfg.rooms {
+        api.route("/v1/rooms", get(room_routes::list).post(room_routes::create))
+            .route("/v1/rooms/{id}", delete(room_routes::delete))
+            .route("/v1/rooms/{id}/members", post(room_routes::add_member))
+            .route("/v1/rooms/{id}/members/{account}", delete(room_routes::remove_member))
+            .route("/v1/rooms/{id}/ws", get(room_routes::upgrade))
+    } else {
+        api
+    };
 
     Router::new()
         .merge(public)

@@ -33,7 +33,19 @@ pub struct Config {
     pub rate_write: Rate,
     /// The phone's page (the PWA's `dist/`), served under `/m/`. None: no page.
     pub shell_dir: Option<PathBuf>,
+    /// Sealed messages, per account (`POST /v1/messages`).
+    pub rate_msg: Rate,
+    /// Chunks of shared files uploaded or downloaded, per account.
+    pub rate_chunk: Rate,
+    /// Bytes of shared files the whole server keeps at most (`TEKCONNECT_SHARE_TOTAL_MAX`);
+    /// beyond, a new share gets 507.
+    pub share_total_max: u64,
+    /// Relayed TekSpace rooms (Dev channel, `TEKCONNECT_ROOMS=1`). Off: `/v1/rooms*` is 404.
+    pub rooms: bool,
 }
+
+/// 2 GiB of shared files by default.
+pub const SHARE_TOTAL_MAX_DEFAULT: u64 = 2 << 30;
 
 pub const HEARTBEAT_SECS: u64 = 25;
 pub const IDLE_CUTOFF_SECS: u64 = 60;
@@ -50,10 +62,21 @@ impl Config {
         let public_url = check_public_url(&public_url)?;
         let trust_proxy = matches!(var("TEKCONNECT_TRUST_PROXY").as_deref(), Some("1") | Some("true"));
         let shell_dir = var("TEKCONNECT_SHELL_DIR").map(PathBuf::from);
-        Ok(Self { bind, db_path, public_url, trust_proxy, shell_dir, ..Self::defaults() })
+        let share_total_max = match var("TEKCONNECT_SHARE_TOTAL_MAX") {
+            None => SHARE_TOTAL_MAX_DEFAULT,
+            Some(v) => v
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| "TEKCONNECT_SHARE_TOTAL_MAX : un nombre d'octets est attendu".to_string())?,
+        };
+        let rooms = matches!(var("TEKCONNECT_ROOMS").as_deref(), Some("1") | Some("true"));
+        Ok(Self { bind, db_path, public_url, trust_proxy, shell_dir, share_total_max, rooms, ..Self::defaults() })
     }
 
-    /// Values for tests: generous limits, short WebSocket timeouts.
+    /// Values for tests: generous general limits, short WebSocket timeouts. The message and
+    /// chunk buckets keep their real values, so the tests exercise them.
     pub fn for_tests() -> Self {
         Self {
             ws_hello_timeout: Duration::from_millis(500),
@@ -77,6 +100,10 @@ impl Config {
             rate_public: Rate { burst: 10, per_minute: 20 },
             rate_write: Rate { burst: 60, per_minute: 120 },
             shell_dir: None,
+            rate_msg: Rate { burst: 30, per_minute: 60 },
+            rate_chunk: Rate { burst: 20, per_minute: 120 },
+            share_total_max: SHARE_TOTAL_MAX_DEFAULT,
+            rooms: false,
         }
     }
 }

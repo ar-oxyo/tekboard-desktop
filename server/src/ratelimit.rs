@@ -69,6 +69,10 @@ pub struct Limiters {
     pub global: RateLimiter,
     pub public: RateLimiter,
     pub write: RateLimiter,
+    /// `msg`: sealed messages per account (burst 30, then 60 a minute).
+    pub msg: RateLimiter,
+    /// `chunk`: shared-file chunks per account (burst 20, then 120 a minute).
+    pub chunk: RateLimiter,
 }
 
 /// The client address used as a key. Behind our own proxy (`trust_proxy`), the

@@ -77,7 +77,14 @@ async fn presence_reaches_friends_only_and_follows_heartbeat() {
     let mut wa = open(addr).await;
     send(&mut wa, json!({ "type": "hello", "token": a.token })).await;
     let ready = until(&mut wa, "ready").await.unwrap();
-    assert_eq!(ready["friends"], json!([{ "account_id": b.account_id, "status": "online" }]), "only friends, with status");
+    assert_eq!(
+        ready["friends"],
+        json!([{
+            "account_id": b.account_id, "status": "online", "activity": null, "display_name": "Bob",
+            "avatar": null, "status_text": null, "status_until": null,
+        }]),
+        "only friends, with status and profile (Lot 4)"
+    );
 
     let p = until(&mut wb, "presence").await.unwrap();
     assert_eq!(p["account_id"], a.account_id);

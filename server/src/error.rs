@@ -18,6 +18,14 @@ pub enum ApiError {
     PayloadTooLarge,
     UnsupportedMediaType,
     TooManyRequests,
+    /// 413 with a precise code (`too_large`, `quota_exceeded`).
+    TooLarge(&'static str),
+    /// 429 with a precise code (`mailbox_full`).
+    Limited(&'static str),
+    /// 409 `stale_key`: the named device has a newer message key (an id the server checked).
+    StaleKey(String),
+    /// 507: the server-wide room for shared files is used up.
+    StorageFull,
     /// The detail goes to the (redacted) log only, never to the client.
     Internal(String),
 }
@@ -36,17 +44,20 @@ impl ApiError {
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Gone => StatusCode::GONE,
-            Self::Conflict(_) => StatusCode::CONFLICT,
-            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Conflict(_) | Self::StaleKey(_) => StatusCode::CONFLICT,
+            Self::PayloadTooLarge | Self::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
+            Self::TooManyRequests | Self::Limited(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::StorageFull => StatusCode::INSUFFICIENT_STORAGE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
     pub fn code(&self) -> &'static str {
         match self {
-            Self::BadRequest(c) | Self::Forbidden(c) | Self::Conflict(c) | Self::Auth(c) => c,
+            Self::BadRequest(c) | Self::Forbidden(c) | Self::Conflict(c) | Self::Auth(c) | Self::TooLarge(c) | Self::Limited(c) => c,
+            Self::StaleKey(_) => "stale_key",
+            Self::StorageFull => "storage_full",
             Self::Unauthorized => "unauthorized",
             Self::NotFound => "not_found",
             Self::Gone => "gone",
@@ -60,7 +71,11 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let mut res = (self.status(), Json(serde_json::json!({ "error": self.code() }))).into_response();
+        let body = match &self {
+            Self::StaleKey(device) => serde_json::json!({ "error": self.code(), "device": device }),
+            _ => serde_json::json!({ "error": self.code() }),
+        };
+        let mut res = (self.status(), Json(body)).into_response();
         if let Self::Internal(detail) = self {
             res.extensions_mut().insert(ErrorDetail(detail));
         }
