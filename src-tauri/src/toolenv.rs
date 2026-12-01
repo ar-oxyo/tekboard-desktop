@@ -312,6 +312,8 @@ mod tests {
         assert_eq!(find_in("claude", &[("user", dirs)]).unwrap().path, newest);
     }
 
+    // A login shell's PATH is a Unix thing (`:`-separated, `/`-rooted): not asked on Windows.
+    #[cfg(unix)]
     #[test]
     fn the_login_shell_path_is_read_between_markers_whatever_else_is_printed() {
         let out = format!("motd line\n\u{1b}[0mprompt noise{START}/home/u/.local/bin:/usr/bin:relative/dir:{END}trailing");
