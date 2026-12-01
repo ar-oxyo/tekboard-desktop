@@ -935,3 +935,29 @@ async fn t15_a_recovery_drops_the_old_desktops_keys_and_mail_and_tells_friends()
     let pushed = until(&mut bws, "keys").await.expect("the friend is told to fetch the keys again");
     assert_eq!(pushed["account_id"], acc.as_str());
 }
+
+#[tokio::test]
+async fn t16_a_ping_flood_does_not_fan_out_to_friends() {
+    let h = H::new();
+    let (a, b) = (h.signup("Alice").await, h.signup("Bob").await);
+    h.befriend(&a, &b).await;
+    let addr = serve(&h).await;
+    let mut bws = presence_ws(addr, &b.token, None).await;
+    let mut aws = presence_ws(addr, &a.token, None).await;
+    until(&mut bws, "presence").await; // A came online
+    for i in 0..40 {
+        let status = if i % 2 == 0 { "away" } else { "online" };
+        wsend(&mut aws, json!({ "type": "ping", "status": status })).await;
+    }
+    let end = Instant::now() + Duration::from_millis(500);
+    let mut seen = 0;
+    while let Some(m) = next_within(&mut bws, end.saturating_duration_since(Instant::now()).as_millis() as u64 + 1).await {
+        if m["type"] == "presence" && m["account_id"] == a.account_id.as_str() {
+            seen += 1;
+        }
+        if Instant::now() >= end {
+            break;
+        }
+    }
+    assert!((1..=12).contains(&seen), "{seen} presence messages for 40 pings");
+}
