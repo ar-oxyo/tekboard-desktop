@@ -92,7 +92,7 @@ function PhoneLink() {
 }
 
 function NotIncluded() {
-  return <p className="px-4 py-4 text-sm text-muted">{t("Cette version de TekBoard n'inclut pas TekConnect Cloud (alpha privée). Rien ne part d'ici ; Connect, sur ton réseau local, reste disponible.")}</p>;
+  return <p className="px-4 py-4 text-sm text-muted">{t("Cette version de TekBoard n'inclut pas TekConnect Cloud. Rien ne part d'ici ; Connect, sur ton réseau local, reste disponible.")}</p>;
 }
 
 function TekConnectBlock({ status, missing }: { status?: CloudStatus; missing: boolean }) {
