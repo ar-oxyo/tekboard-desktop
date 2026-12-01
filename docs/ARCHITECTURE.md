@@ -1,5 +1,17 @@
 # Architecture
 
+## Connected Experience (overview)
+
+The Connected Experience mission adds two builds from one code base and what runs in each. Details live in the sections below; this is only the map.
+
+- **Channels.** Release (`dev.tekboard.app`) and Dev (`dev.tekboard.dev`, cargo feature `channel-dev`) share nothing at run time: data, runtime folder, LAN service and link scheme all go through `channel.rs`. See `docs/WORKFLOW.md`; progress in `docs/SUIVI-CONNECTED.md`.
+- **Logtime plan, both channels.** `logplan.rs` in the "Backend modules" table, with `Rhythm::load` as the single source of working days.
+- **Available activities, both channels (read only).** `myactivities.rs`, in "MY Epitech activities and pre-registrations".
+- **Registrations and pre-registrations, Dev only** (`my-write`). `mywrite.rs` and `myprereg.rs`, same section; study in `docs/alpha/MY-WRITE.md`.
+- **Cloud and sessions, Dev only** (`cloud`). Account, Mobile Sync, device log and the phone's persistent sessions: "TekConnect Cloud" below, `docs/alpha/TEKCONNECT.md` ("Sessions persistantes du téléphone"), threats in `docs/alpha/THREAT-MODEL.md`.
+- **Phone and remote TekConnect, Dev only** (`cloud`). The phone page is `mobile/`, the Phone space and TekConnect screens are in Settings and Connect on the desktop: see "TekConnect Cloud" below.
+- **Server.** Install: `server/INSTALL.md`; operation and limits: `docs/server/TECHNICAL.md`.
+
 ## Stack
 
 - **Tauri 2** shell, **Rust** backend, **React + TypeScript** UI (Vite, Tailwind 4).
