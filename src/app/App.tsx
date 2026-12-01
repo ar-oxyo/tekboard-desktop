@@ -16,7 +16,8 @@ import { SubjectsPage } from "../features/subjects/SubjectsPage";
 import { TemplatesPage } from "../features/templates/TemplatesPage";
 import { keys, useAccent, useAutoAmbiance, useColorMode, useDevMode, useLitePref, useMotionPref, useSettings } from "../lib/hooks";
 import { THEME_KEY } from "../lib/appearance";
-import { api, asAppError } from "../lib/api";
+import { api, asAppError, type MyPreregNotice } from "../lib/api";
+import { noticeText } from "../lib/activities";
 
 type Startup = Awaited<ReturnType<typeof api.startup>>;
 import { listenJobs } from "../lib/jobs";
@@ -243,6 +244,11 @@ export function App() {
     const unauth = listen<{ unauthorized: boolean }>("my-synced", (e) => {
       if (e.payload.unauthorized) useUi.getState().toast({ kind: "error", title: t("MY Epitech a refusé la session"), detail: t("La synchronisation automatique est arrêtée. Clique sur « Sync » (École → MY Epitech) pour te reconnecter.") });
     });
+    // Pre-registrations (TekBoard Dev): what the scheduler did, wherever you are.
+    const prereg = listen<MyPreregNotice>("my-prereg", (e) => {
+      const n = noticeText(e.payload);
+      useUi.getState().toast({ kind: e.payload.state === "registered" ? "ok" : e.payload.state === "failed" ? "error" : "info", title: n.title, detail: n.detail, duration: 12_000, action: { label: t("Voir"), run: () => useUi.setState({ page: "agenda", planView: "prereg" }) } });
+    });
     // The agenda feeds, read in the background: a discreet word when sessions ahead changed.
     const agenda = listen<number>("cal-changed", (e) => {
       useUi.getState().toast({ kind: "info", title: changesTitle(e.payload), detail: t("Horaires, salles ou annulations : ton planning est à jour."), action: { label: t("Voir"), run: () => useUi.getState().setPage("agenda") } });
@@ -271,6 +277,7 @@ export function App() {
       void off.then((f) => f());
       void unauth.then((f) => f());
       void agenda.then((f) => f());
+      void prereg.then((f) => f());
       void connect.then((f) => f());
       void request.then((f) => f());
       void offer.then((f) => f());

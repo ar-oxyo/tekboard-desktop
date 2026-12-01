@@ -6,7 +6,7 @@ import { locale, plural, t } from "./i18n";
 
 /** What can be asked for a session from this screen, or why nothing can. */
 export function actionFor(e: MyWriteEvent): { action: MyWriteAction | null; reason: string | null } {
-  if (e.slots) return { action: null, reason: t("Séance à créneaux : l'inscription se fait sur le site.") };
+  if (e.slots) return { action: null, reason: t("Séance à créneaux : choisis ton créneau dans Planning, Activités disponibles.") };
   return { action: e.registered === true ? "unregister" : "register", reason: null };
 }
 
@@ -119,5 +119,5 @@ export function secondsLeft(expiresAt: number, nowMs: number): number {
 /** True when nothing in `value` looks like a bearer token or a JWT (fixtures, logs, previews). */
 export function holdsNoToken(value: unknown): boolean {
   const text = JSON.stringify(value) ?? "";
-  return !/eyJ[\w-]+\.[\w-]+\.[\w-]+/.test(text) && !/Bearer (?!<jeton masqué>)\S/.test(text);
+  return !/eyJ[\w-]+\.[\w-]+\.[\w-]+/.test(text) && !/Bearer (?!<jeton masqué>|•)\S/.test(text);
 }

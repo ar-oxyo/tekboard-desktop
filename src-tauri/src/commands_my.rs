@@ -845,3 +845,41 @@ pub fn my_aer_forget(app: AppHandle, state: State<'_, AppState>) -> Result<()> {
     crate::notify::changed(&["my"]);
     Ok(())
 }
+
+// ───────────────────────────── activities (read only) ─────────────────────────────
+
+/// Activities open to registration over the next three weeks (`myactivities`). With `refresh`,
+/// the two answers are read again when older than two minutes; never a write.
+#[tauri::command(async)]
+pub fn my_activities(state: State<'_, AppState>, refresh: bool) -> Result<crate::myactivities::ActivityList> {
+    use crate::myactivities as act;
+    let at = now();
+    let token = valid_token(&state);
+    let mut notes = Vec::new();
+    if let (true, Some(t)) = (refresh, token.as_deref()) {
+        match act::refresh(&state.db, &act::Live(t), at) {
+            Ok(n) => notes = n,
+            Err(why) => {
+                state.my.lock().unwrap_or_else(|e| e.into_inner()).token = None;
+                notes.push(why);
+            }
+        }
+    }
+    let mut list = act::list(&state.conn(), at, &act::rooms_now(at));
+    list.connected = valid_token(&state).is_some();
+    list.notes.extend(notes);
+    Ok(list)
+}
+
+/// The slots of one session of the list (read on demand, kept two minutes).
+#[tauri::command(async)]
+pub fn my_activity_slots(state: State<'_, AppState>, event_id: i64) -> Result<crate::myactivities::SlotList> {
+    use crate::myactivities as act;
+    let at = now();
+    let a = act::find(&state.conn(), at, event_id).ok_or_else(|| AppError::new("my_activity_unknown", "Cette séance n'est plus dans la liste : actualise."))?;
+    if !a.slots {
+        return Err(AppError::new("my_activity_no_slots", "Cette séance n'a pas de créneaux."));
+    }
+    let token = valid_token(&state).ok_or_else(myepitech::not_connected)?;
+    Ok(act::slots(&act::Live(&token), &a, at))
+}

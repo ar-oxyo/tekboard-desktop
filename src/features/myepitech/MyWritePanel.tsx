@@ -2,16 +2,15 @@
 // Shown only when the backend has the commands. Off by default, dry run by default, every action
 // previewed then confirmed in a dialog, then read back on the site. See docs/alpha/MY-WRITE.md.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarCheck, FlaskConical, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
-import { CodeView } from "../../components/DiffView";
+import { CalendarCheck, FlaskConical } from "lucide-react";
+import { useState } from "react";
 import { Hint, useLite } from "../../components/lite";
-import { Modal } from "../../components/Modal";
 import { Badge, Button, Dot, EmptyState, ErrorNote, Notice, Spinner, Tag } from "../../components/ui";
 import { api, asAppError, type MyWriteAction, type MyWriteEvent, type MyWriteOutcome, type MyWritePreview } from "../../lib/api";
 import { timeAgo } from "../../lib/format";
-import { plural, t } from "../../lib/i18n";
-import { actionFor, actionLabel, noteText, outcomeText, requestText, seatsLabel, secondsLeft, stateLabel, whenLabel } from "../../lib/mywrite";
+import { t } from "../../lib/i18n";
+import { actionFor, actionLabel, seatsLabel, stateLabel, whenLabel } from "../../lib/mywrite";
+import { WriteDialog } from "./WriteDialog";
 import { useUi } from "../../lib/store";
 
 export const MY_WRITE_STATUS = ["my-write-status"] as const;
@@ -112,7 +111,7 @@ export function MyWritePanel() {
         </section>
       )}
 
-      {preview && <ConfirmDialog preview={preview} outcome={outcome} onOutcome={(o) => { setOutcome(o); refresh(); }} onClose={close} />}
+      {preview && <WriteDialog preview={preview} outcome={outcome} onOutcome={(o) => { setOutcome(o); refresh(); }} onClose={close} />}
     </div>
   );
 }
@@ -140,95 +139,5 @@ function EventRow({ event: e, busy, onAct }: { event: MyWriteEvent; busy: boolea
         {action ? `${actionLabel(action)}…` : t("Sur le site")}
       </Button>
     </li>
-  );
-}
-
-function ConfirmDialog({ preview: p, outcome, onOutcome, onClose }: { preview: MyWritePreview; outcome: MyWriteOutcome | null; onOutcome: (o: MyWriteOutcome) => void; onClose: () => void }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (outcome) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [outcome]);
-  const left = secondsLeft(p.expiresAt, now);
-  const commit = useMutation({ mutationFn: () => api.myWriteCommit(p.nonce), onSuccess: onOutcome });
-  const register = p.action === "register";
-  const title = register ? t("S'inscrire à cette séance ?") : t("Te désinscrire de cette séance ?");
-  const source = p.stateSource === "site" ? t("relu sur MY Epitech à l'instant") : p.stateSource === "sync" ? t("d'après la dernière synchro") : t("non relu");
-  const refused = commit.error ? asAppError(commit.error) : null;
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      width="w-[680px]"
-      title={title}
-      description={p.dryRun ? t("À blanc : rien ne sera envoyé, tu verras la requête qui serait partie.") : t("Envoi réel : la requête part sur ton compte MY Epitech.")}
-      footer={
-        outcome ? (
-          <Button variant="primary" onClick={onClose}>{t("Fermer")}</Button>
-        ) : (
-          <>
-            <span className="mr-auto text-xs text-muted">{left > 0 ? plural(left, "Aperçu valable encore {n} seconde", "Aperçu valable encore {n} secondes") : t("Aperçu expiré")}</span>
-            <Button variant="ghost" onClick={onClose}>{t("Annuler")}</Button>
-            <Button variant="primary" busy={commit.isPending} disabled={left === 0} disabledReason={t("Aperçu expiré : ferme et recommence.")} onClick={() => commit.mutate()}>
-              {p.dryRun ? t("Tester à blanc") : register ? t("Confirmer l'inscription") : t("Confirmer la désinscription")}
-            </Button>
-          </>
-        )
-      }
-    >
-      <div className="flex flex-col gap-4 text-sm">
-        <dl className="grid grid-cols-[120px_minmax(0,1fr)] gap-x-4 gap-y-1.5">
-          <dt className="text-muted">{t("Séance")}</dt>
-          <dd className="min-w-0 text-fg">{p.event.title}</dd>
-          <dt className="text-muted">{t("Quand")}</dt>
-          <dd>{whenLabel(p.event.start, p.event.end)}</dd>
-          {p.event.module && (
-            <>
-              <dt className="text-muted">{t("Module")}</dt>
-              <dd><Tag>{p.event.module}</Tag></dd>
-            </>
-          )}
-          {seatsLabel(p.event) && (
-            <>
-              <dt className="text-muted">{t("Places")}</dt>
-              <dd>{seatsLabel(p.event)}{p.event.capacity !== null && <span className="text-muted"> · {t("{n} inscrits sur {c}", { n: p.event.registrations ?? "?", c: p.event.capacity })}</span>}</dd>
-            </>
-          )}
-          <dt className="text-muted">{t("État actuel")}</dt>
-          <dd>{stateLabel(p.registered)} <span className="text-muted">({source})</span></dd>
-        </dl>
-
-        {p.overlaps.length > 0 && (
-          <Notice tone="warn" icon={<TriangleAlert className="size-4" />}>{t("Tu es déjà inscrit à une séance au même moment : {list}.", { list: p.overlaps.join(", ") })}</Notice>
-        )}
-
-        <div>
-          <p className="mb-1.5 text-xs text-muted">{t("Conséquences")}</p>
-          <ul className="flex list-disc flex-col gap-1 pl-4 text-xs leading-relaxed text-fg">
-            {p.notes.map((n) => <li key={n}>{noteText(n, p)}</li>)}
-          </ul>
-        </div>
-
-        <div>
-          <p className="mb-1.5 text-xs text-muted">{p.dryRun ? t("Requête qui serait envoyée") : t("Requête envoyée à la confirmation")}</p>
-          <CodeView text={requestText(p.request)} className="rounded-md" />
-        </div>
-
-        {refused && <ErrorNote title={t("Rien n'a été envoyé")}>{refused.message}</ErrorNote>}
-        {outcome && (
-          <Notice tone={outcome.dryRun ? "info" : outcome.confirmed ? "ok" : "warn"} icon={outcome.dryRun ? <FlaskConical className="size-4" /> : undefined}>
-            <span className="block">{outcomeText(outcome)}</span>
-            {outcome.sent && (
-              <span className="mt-1 block text-xs text-muted">
-                {outcome.error ? t("Réponse HTTP {s}", { s: outcome.error.status || "—" }) + (outcome.error.serverMessage ? ` · ${outcome.error.serverMessage}` : "") + " · " : ""}
-                {outcome.registered !== null ? t("État relu : {state}.", { state: stateLabel(outcome.registered) }) : t("État non relu.")}
-              </span>
-            )}
-          </Notice>
-        )}
-      </div>
-    </Modal>
   );
 }

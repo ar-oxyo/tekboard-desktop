@@ -1,4 +1,4 @@
-# Alpha privée : écriture vers MY Epitech (inscription à une séance)
+# Alpha privée : écriture vers MY Epitech (séances, créneaux, préinscriptions)
 
 Branche `alpha/my-write-access`, strictement locale. Étude faite le 27/11/2026, avant tout code.
 
@@ -153,12 +153,95 @@ pas eu lieu : c'est la relecture qui fait foi.
 
 ## Ce que le prototype en tire
 
-- Uniquement `POST` / `DELETE /events/{id}/registrations` sur un identifiant numérique, et les
-  `GET` de relecture. Rien d'autre, ni lot, ni créneaux, ni inscription forcée.
+- Uniquement `POST` / `DELETE /events/{id}/registrations` et
+  `POST` / `DELETE /events/{id}/slots/{slotId}/registrations` (créneaux, sans corps : la doc n'en
+  liste aucun) sur des identifiants numériques, et les `GET` de relecture. Rien d'autre : ni lot,
+  ni inscription forcée (`…/registrations/{login}`), ni répartition automatique de groupe.
 - Fonction Cargo `my-write` absente des builds normaux, réglage désactivé par défaut, mode à blanc
   par défaut, envoi réel à réarmer à chaque session, deux temps avec un nonce de 60 s, une écriture
   toutes les 5 s au plus, relecture de l'état réel après l'écriture.
-- Artix n'a aucun outil d'écriture vers MY Epitech.
+- Artix n'a aucun outil d'écriture vers MY Epitech, ni accès aux préinscriptions ou au journal.
+
+## Activités disponibles (lecture seule)
+
+`myactivities` (compilé dans **tous** les builds : il n'écrit rien) lit les deux réponses que la
+synchro lit déjà, `GET /events?startDate&endDate` (dont `audience` vaut `mine` par défaut
+**[DOC]** : séances des modules suivis et celles où l'on est inscrit) et la même avec
+`registered=me`, de nouveau seulement si elles ont plus de 2 minutes. La liste garde les
+21 prochains jours. Places = `registrationsCount` / `maxCapacity` (repli `maxRegistrations`) ;
+état `open`, `soon` (fermeture dans moins de 24 h), `full` ou `closed` (date de début moins
+`registrationDeadlineHours`, ou fin moins ce délai pour une séance à créneaux) ; salle par
+`rooms[].name`, sinon `roomIds` → `GET /campus/rooms/by-user` (une fois par jour, en mémoire) ; type
+déduit de `isExam` et des mots des titres (aucun champ « type » **[DOC]**). Créneaux :
+`GET /events/{id}/slots` à la demande, gardés 2 minutes en mémoire ; le schéma n'a pas de champ
+d'inscription **[DOC]**, donc « pris » n'est affiché que si la réponse le dit. Tous les textes sont
+coupés, nettoyés des caractères de contrôle et de tout ce qui ressemble à un JWT.
+
+**Pourquoi hors de `my-write`** : c'est un `GET` de même nature que la synchro, avec le même jeton
+en mémoire et les mêmes garanties (aucune redirection suivie, réponse bornée). Les boutons
+d'action, eux, n'existent que dans TekBoard Dev.
+
+## Éligibilité avant toute inscription
+
+Aucune route « suis-je éligible » n'existe **[DOC]**. TekBoard n'inscrit qu'à une séance présente
+dans la liste `audience=mine` gardée par la synchro, ouverte (avant sa date limite), non complète,
+et, avec l'envoi réel armé, relue juste avant l'aperçu (`GET /events/{id}` pour les places et le
+délai, `GET …/registrations/me` ou le `mySlotStartDate` de `registered=me` pour l'état). Un créneau
+doit avoir été lu il y a moins de 2 minutes, être avant son délai et ne pas être annoncé pris ; un
+deuxième créneau de la même séance est refusé. La relecture d'un créneau passe par
+`GET /events?…&registered=me` (`mySlotStartDate`), seule façon documentée de lire son propre
+créneau : tout autre résultat est « inconnu », jamais une confirmation.
+
+## Préinscriptions (alpha `my-write`)
+
+Une préinscription est une demande sur **une** séance (et, à créneaux, les créneaux voulus dans
+l'ordre). Table `my_prereg` (dernière migration), états `waiting`, `available`, `registering`,
+`registered`, `full`, `expired`, `failed`, `cancelled`, une seule demande active par séance (index
+unique) et par activité.
+
+- **Consentement** : l'automatisme est une case explicite dans la modale de transparence, propre à
+  cette demande, horodaté (`consent_at`), révocable d'un clic (« Retirer l'automatique »). Sans lui,
+  TekBoard notifie « place disponible » et l'étudiant confirme par l'aperçu habituel.
+- **Ordonnanceur local** (`myprereg::tick`, fil lancé seulement dans un build `my-write`) : un tour
+  toutes les 20 s au plus, qui ne fait rien s'il n'y a pas de demande due, si le réglage est coupé
+  ou si la session MY est absente ou expirée ; rien ne tourne quand TekBoard est fermé. Chaque
+  demande est regardée toutes les 2 à 5 minutes (120 s + 0 à 180 s de jitter), avec recul
+  exponentiel (jusqu'à 30 min) sur erreur, `429` compris. Au plus 10 demandes actives.
+- **Une écriture** : au plus une par tour, jamais deux en même temps (`reserve_write`, partagé avec
+  les écritures à la main, et l'intervalle de 5 s), jamais sans une lecture « pas inscrit » juste
+  avant, jamais sur une séance fermée, complète ou dont tous les créneaux voulus sont pris. Une
+  demande donne au plus une inscription : dès qu'un créneau passe, les autres sont abandonnés ;
+  au plus deux envois par demande, le second seulement après une relecture « pas inscrit ».
+- **Écriture réelle** : toujours soumise à l'envoi réel armé pour la session en cours. Non armé,
+  une demande automatique ne fait que notifier.
+- **Résultat** : relecture, journal, notification système (`notify-send` sous Linux, `osascript`
+  sous macOS, texte en arguments, jamais via un shell ; rien sous Windows) et toast dans la
+  fenêtre (`my-prereg`).
+
+## Journal local des écritures
+
+Table `my_write_log` : chaque écriture et chaque essai à blanc (origine manuelle ou automatique,
+méthode, route avec identifiants seulement, code HTTP, résultat, message serveur expurgé). Tout
+texte passe par `redact` (jeton, JWT, valeur `Bearer`, clés) avant d'être écrit ; purge au-delà de
+90 jours ; consultable et vidable dans Planning › Journal. Tests : un JWT factice renvoyé par le
+serveur n'apparaît ni dans l'aperçu, ni dans le résultat, ni dans le journal, ni dans l'export de
+données (archive relue fichier par fichier), ni dans le rapport Doctor (`secrets::scrub` masque
+désormais tout JWT et toute valeur `Bearer`), ni dans les copies mobiles (`cloud::dto`) ; ces
+modules n'impriment rien.
+
+## Risques résiduels de la préinscription
+
+- **Débit** : aucune limite documentée **[DOC]**. 10 demandes × 2 à 3 lectures toutes les 2 à
+  5 min restent sous une requête toutes les 6 s en moyenne ; à tester en réel avant d'en ouvrir
+  plusieurs.
+- **« Pris » inconnu** : sans champ d'inscription par créneau, TekBoard peut tenter un créneau
+  déjà pris ; le site refuse, la demande repasse « Complet » et attend le tour suivant.
+- **Fermeture approchée** : pour une séance à créneaux, la fermeture globale est estimée à la fin
+  moins le délai ; chaque créneau garde son propre délai.
+- **Écriture ambiguë** (coupure après l'envoi) : état « Inscription en cours » et relecture au tour
+  suivant avant tout nouvel envoi.
+- **Notification** : rien sous Windows hors de la fenêtre ; sous Linux, dépend de `notify-send`.
+- **Session** : un jeton expiré arrête tout (bandeau) ; un `401` oublie la session en mémoire.
 
 ## Sources
 

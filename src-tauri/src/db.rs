@@ -546,6 +546,51 @@ const MIGRATIONS: &[&str] = &[
         expires_at INTEGER NOT NULL,
         PRIMARY KEY (to_fp, space)
      );",
+    // MY Epitech pre-registrations (`myprereg`, used by the `my-write` alpha only) and the local
+    // journal of writes to MY Epitech (redacted, kept 90 days). Empty in every other build.
+    "CREATE TABLE my_prereg (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id INTEGER NOT NULL,
+        activity_id INTEGER,
+        title TEXT NOT NULL DEFAULT '',
+        module TEXT,
+        start_iso TEXT NOT NULL,
+        end_iso TEXT,
+        closes_at INTEGER NOT NULL,
+        slot_ids TEXT NOT NULL DEFAULT '[]',
+        priority INTEGER NOT NULL DEFAULT 0,
+        auto INTEGER NOT NULL DEFAULT 0,
+        consent_at INTEGER,
+        state TEXT NOT NULL DEFAULT 'waiting',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        sends INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0,
+        last_try_at INTEGER,
+        next_try_at INTEGER,
+        result TEXT,
+        slot_id INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        CHECK (state IN ('waiting','available','registering','registered','full','expired','failed','cancelled'))
+     );
+     CREATE UNIQUE INDEX my_prereg_one_active ON my_prereg (event_id) WHERE state IN ('waiting','available','registering','full');
+     CREATE TABLE my_write_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        origin TEXT NOT NULL,
+        action TEXT NOT NULL,
+        method TEXT NOT NULL,
+        route TEXT NOT NULL,
+        event_id INTEGER NOT NULL,
+        slot_id INTEGER,
+        title TEXT NOT NULL DEFAULT '',
+        dry_run INTEGER NOT NULL,
+        sent INTEGER NOT NULL,
+        status INTEGER,
+        outcome TEXT NOT NULL,
+        detail TEXT
+     );
+     CREATE INDEX my_write_log_at ON my_write_log (at);",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -1022,6 +1067,32 @@ mod tests {
         assert_eq!(trusted, 1, "contacts are kept");
         conn.execute("INSERT INTO space_invites (to_fp, space, host_fp, created_at, expires_at) VALUES ('f', 's1', 'h', 1, 2)", []).unwrap();
         assert!(conn.execute("INSERT INTO space_invites (to_fp, space, host_fp, created_at, expires_at) VALUES ('f', 's1', 'h', 3, 4)", []).is_err(), "one per contact and space");
+    }
+
+    #[test]
+    fn the_my_prereg_migration_comes_last_and_adds_empty_tables_to_an_older_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        let at = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE my_prereg")).unwrap();
+        assert_eq!(at, MIGRATIONS.len() - 1, "appended at the end");
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(at) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        conn.execute("INSERT INTO my_cache (route, fetched_at, status, body) VALUES ('/events', 1, 200, '[]')", []).unwrap();
+        migrate(&conn).unwrap();
+        for table in ["my_prereg", "my_write_log"] {
+            let n: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM my_cache", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "the cache is kept");
+        let add = |state: &str| conn.execute("INSERT INTO my_prereg (event_id, start_iso, closes_at, state, created_at, updated_at) VALUES (5, 'x', 1, ?1, 1, 1)", [state]);
+        add("waiting").unwrap();
+        assert!(add("full").is_err(), "one active request per session");
+        add("cancelled").unwrap();
+        add("registered").unwrap();
+        assert!(add("whatever").is_err(), "known states only");
+        let (auto, slots): (bool, String) = conn.query_row("SELECT auto, slot_ids FROM my_prereg LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((auto, slots.as_str()), (false, "[]"), "no consent by default");
     }
 
     #[test]

@@ -106,6 +106,55 @@ pub fn scrub_with(text: &str, key: Option<&str>, links: &[String]) -> String {
     for link in links {
         out = crate::calfeed::scrub_link(&out, link);
     }
+    mask_bearers(&mask_jwts(&out))
+}
+
+/// What replaces a session token (MY Epitech JWT, bearer value) in any text that leaves.
+pub const TOKEN_MASK: &str = "<jeton masqué>";
+
+/// `eyJ…` followed by two dot-separated parts (a JWT, whoever it belongs to): masked.
+pub fn mask_jwts(text: &str) -> String {
+    let jwt_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("eyJ") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let len = tail.find(|c: char| !(jwt_char(c) || c == '.')).unwrap_or(tail.len());
+        let candidate = &tail[..len];
+        let parts: Vec<&str> = candidate.split('.').collect();
+        if parts.len() >= 3 && parts.iter().take(3).all(|p| !p.is_empty()) {
+            out.push_str(TOKEN_MASK);
+        } else {
+            out.push_str(candidate);
+        }
+        rest = &tail[len..];
+        if len == 0 {
+            out.push_str(&rest[..3.min(rest.len())]);
+            rest = &rest[3.min(rest.len())..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `Bearer <value>` (an `Authorization` header copied into a message): the value is masked.
+fn mask_bearers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("Bearer ") {
+        let (head, tail) = rest.split_at(i + "Bearer ".len());
+        out.push_str(head);
+        let len = tail.find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',').unwrap_or(tail.len());
+        let value = &tail[..len];
+        if value.is_empty() || value.starts_with('<') || value.chars().all(|c| c == '•') {
+            out.push_str(value);
+        } else {
+            out.push_str(TOKEN_MASK);
+        }
+        rest = &tail[len..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -140,6 +189,17 @@ mod tests {
         let p = dir.path().join("secrets.json");
         set_in(&p, &crate::calfeed::secret_key("student"), Some(crate::calfeed::tests::LINK)).unwrap();
         assert_eq!(read_all(&p)[&crate::calfeed::secret_key("student")], crate::calfeed::tests::LINK);
+    }
+
+    #[test]
+    fn scrubbing_hides_any_jwt_and_bearer_value() {
+        const FAKE: &str = "eyJhbGciOiJub25lIn0.eyJsb2dpbiI6ImZha2VAZXhhbXBsZS5pbnZhbGlkIn0.ZmFrZS1zaWduYXR1cmU";
+        let text = format!("refused: Authorization: Bearer {FAKE}; again \"{FAKE}\" Bearer abc.def, Bearer <jeton masqué> Bearer ••••");
+        let clean = scrub_with(&text, None, &[]);
+        assert!(!clean.contains("eyJhbGci") && !clean.contains("ZmFrZS") && !clean.contains("abc.def"), "{clean}");
+        assert_eq!(clean.matches(TOKEN_MASK).count(), 4, "{clean}");
+        assert!(clean.ends_with("Bearer ••••"));
+        assert_eq!(scrub_with("eyJ alone, eyJa.b", None, &[]), "eyJ alone, eyJa.b", "not a JWT");
     }
 
     #[test]

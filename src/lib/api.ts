@@ -1349,7 +1349,13 @@ export interface MyWritePreview {
   action: MyWriteAction;
   dryRun: boolean;
   event: MyWriteEvent;
+  /** The slot, for a session with slots. */
+  slot: MySlot | null;
   request: MyWriteRequest;
+  destination: string;
+  account: string | null;
+  /** What leaves TekBoard, as codes (`token`, `event_id`, `slot_id`, `empty_body`, `no_body`, `user_agent`). */
+  sentData: string[];
   registered: boolean | null;
   stateSource: "site" | "sync" | "unknown";
   notes: string[];
@@ -1358,13 +1364,135 @@ export interface MyWritePreview {
 export interface MyWriteOutcome {
   action: MyWriteAction;
   eventId: number;
+  slotId: number | null;
   dryRun: boolean;
   sent: boolean;
   request: MyWriteRequest;
+  httpStatus: number | null;
   error: { kind: string; status: number; serverMessage: string | null } | null;
   registered: boolean | null;
   checkedAt: number | null;
   confirmed: boolean;
+}
+export interface MyWriteJournalEntry {
+  id: number;
+  at: number;
+  origin: "manual" | "auto";
+  action: MyWriteAction;
+  method: string;
+  route: string;
+  eventId: number;
+  slotId: number | null;
+  title: string;
+  dryRun: boolean;
+  sent: boolean;
+  status: number | null;
+  /** `dry_run`, `confirmed`, `unknown`, `mismatch`, or an error kind. */
+  outcome: string;
+  detail: string | null;
+}
+export type PreregState = "waiting" | "available" | "registering" | "registered" | "full" | "expired" | "failed" | "cancelled";
+export interface MyPrereg {
+  id: number;
+  eventId: number;
+  activityId: number | null;
+  title: string;
+  module: string | null;
+  start: string;
+  end: string | null;
+  closesAt: number;
+  slotIds: number[];
+  priority: number;
+  auto: boolean;
+  consentAt: number | null;
+  state: PreregState;
+  attempts: number;
+  sends: number;
+  errors: number;
+  lastTryAt: number | null;
+  nextTryAt: number | null;
+  result: string | null;
+  slotId: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface MyPreregStatus {
+  items: MyPrereg[];
+  maxActive: number;
+  enabled: boolean;
+  armed: boolean;
+  connected: boolean;
+  nextAt: number | null;
+  wait: "session" | "disabled" | null;
+}
+export interface MyPreregPreview {
+  nonce: string;
+  expiresAt: number;
+  auto: boolean;
+  activity: MyActivity;
+  slots: MySlot[];
+  request: MyWriteRequest;
+  destination: string;
+  account: string | null;
+  sentData: string[];
+  notes: string[];
+  armed: boolean;
+}
+export interface MyPreregNotice {
+  id: number;
+  eventId: number;
+  state: "registered" | "available" | "expired" | "failed";
+  title: string;
+  reason: string | null;
+}
+// ── MY Epitech activities (read only, every build)
+export type MyActivityKind = "exam" | "defense" | "review" | "kickoff" | "followup" | "workshop" | "talk" | "session";
+export interface MyActivity {
+  id: number;
+  activityId: number | null;
+  title: string;
+  module: string | null;
+  moduleName: string | null;
+  kind: MyActivityKind;
+  start: string;
+  end: string | null;
+  rooms: string[];
+  registrations: number | null;
+  capacity: number | null;
+  seatsLeft: number | null;
+  /** `soon`: registration closes within a day. */
+  state: "open" | "soon" | "full" | "closed";
+  closesAt: number;
+  deadlineHours: number | null;
+  slots: boolean;
+  slotsCount: number | null;
+  registered: boolean | null;
+  mySlotStart: string | null;
+  mySlotEnd: string | null;
+  exam: boolean;
+  eligible: boolean;
+}
+export interface MyActivityList {
+  activities: MyActivity[];
+  fetchedAt: number | null;
+  windowDays: number;
+  connected: boolean;
+  notes: string[];
+}
+export interface MySlot {
+  id: number;
+  start: string;
+  end: string | null;
+  taken: boolean | null;
+  mine: boolean;
+  closesAt: number;
+  open: boolean;
+}
+export interface MySlotList {
+  eventId: number;
+  slots: MySlot[];
+  fetchedAt: number | null;
+  note: string | null;
 }
 // ── MY Epitech
 export interface MyStatus {
@@ -2401,10 +2529,21 @@ export const api = {
   myWriteSetEnabled: (enabled: boolean) => invoke<MyWriteStatus>("my_write_set_enabled", { enabled }),
   myWriteArm: (armed: boolean) => invoke<MyWriteStatus>("my_write_arm", { armed }),
   myWriteEvents: () => invoke<MyWriteEvents>("my_write_events"),
-  myWritePrepare: (action: MyWriteAction, eventId: number) => invoke<MyWritePreview>("my_write_prepare", { action, eventId }),
+  myWritePrepare: (action: MyWriteAction, eventId: number, slotId: number | null = null) => invoke<MyWritePreview>("my_write_prepare", { action, eventId, slotId }),
   /** Only after the confirmation dialog. */
   myWriteCommit: (nonce: string) => invoke<MyWriteOutcome>("my_write_commit", { nonce }),
   myWriteCancel: (nonce: string) => invoke<void>("my_write_cancel", { nonce }),
+  myWriteJournal: () => invoke<MyWriteJournalEntry[]>("my_write_journal"),
+  myWriteJournalClear: () => invoke<void>("my_write_journal_clear"),
+  myPreregList: () => invoke<MyPreregStatus>("my_prereg_list"),
+  myPreregPrepare: (eventId: number, slotIds: number[], auto: boolean) => invoke<MyPreregPreview>("my_prereg_prepare", { eventId, slotIds, auto }),
+  myPreregCommit: (nonce: string) => invoke<MyPrereg>("my_prereg_commit", { nonce }),
+  myPreregCancel: (id: number) => invoke<void>("my_prereg_cancel", { id }),
+  myPreregRevoke: (id: number) => invoke<void>("my_prereg_revoke", { id }),
+  myPreregMove: (id: number, up: boolean) => invoke<void>("my_prereg_move", { id, up }),
+  // Activities open to registration: read only, in every build.
+  myActivities: (refresh: boolean) => invoke<MyActivityList>("my_activities", { refresh }),
+  myActivitySlots: (eventId: number) => invoke<MySlotList>("my_activity_slots", { eventId }),
   myAcademic: () => invoke<Academic>("my_academic"),
   myOverview: () => invoke<MyOverview>("my_overview"),
   myApplyDeadlines: (projectIds: number[]) => invoke<number>("my_apply_deadlines", { projectIds }),

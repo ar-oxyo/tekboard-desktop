@@ -5,7 +5,7 @@
 import { listen } from "@tauri-apps/api/event";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 
-export type Domain = "hub" | "plan" | "repos" | "focus" | "memory" | "insights" | "runs" | "subjects" | "my" | "libraries" | "settings" | "prompts" | "templates" | "ai" | "activity" | "playground" | "arena" | "boards" | "brain" | "agenda" | "cloud";
+export type Domain = "hub" | "plan" | "repos" | "focus" | "memory" | "insights" | "runs" | "subjects" | "my" | "libraries" | "settings" | "prompts" | "templates" | "ai" | "activity" | "playground" | "arena" | "boards" | "brain" | "agenda" | "cloud" | "my-prereg";
 
 /** Query key prefixes fed by each domain. */
 export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
@@ -17,7 +17,7 @@ export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
   insights: [["insights"], ["today"]],
   runs: [["runs"], ["job-active"], ["today"]],
   subjects: [["subjects"], ["briefs"], ["subject-briefs"]],
-  my: [["my-status"], ["cal-status"], ["my-data"], ["my-logtime"], ["my-overview"], ["my-academic"], ["repos"], ["plan"], ["subjects"]],
+  my: [["my-status"], ["my-activities"], ["cal-status"], ["my-data"], ["my-logtime"], ["my-overview"], ["my-academic"], ["repos"], ["plan"], ["subjects"]],
   libraries: [["libraries"], ["lib-status"], ["lib-catalog"], ["lib-presets"], ["lib-suggestions"]],
   settings: [["settings"], ["ui-prefs"], ["claude-info"]],
   prompts: [["prompts"]],
@@ -34,6 +34,7 @@ export const DOMAIN_KEYS: Record<Domain, QueryKey[]> = {
   agenda: [["repos", "agenda"], ["cal-status"], ["today"]],
   // TekConnect Cloud (alpha): account, Mobile Sync, devices, invitations.
   cloud: [["cloud"]],
+  "my-prereg": [["my-prereg"], ["my-activities"], ["my-write-journal"], ["my-write-status"]],
 };
 
 /** What each writing command changes. Read-only commands are absent. */
@@ -140,6 +141,12 @@ export const COMMAND_DOMAINS: Record<string, Domain[]> = {
   plan_category_delete: ["plan"],
   my_apply_deadlines: ["repos", "plan"],
   my_forget: ["my"],
+  my_write_commit: ["my-prereg"],
+  my_prereg_commit: ["my-prereg"],
+  my_prereg_cancel: ["my-prereg"],
+  my_prereg_revoke: ["my-prereg"],
+  my_prereg_move: ["my-prereg"],
+  my_write_journal_clear: ["my-prereg"],
   cal_set_link: ["agenda"],
   cal_fetch_link: ["agenda"],
   cal_remove: ["agenda"],

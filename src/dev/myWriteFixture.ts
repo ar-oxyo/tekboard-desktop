@@ -3,6 +3,7 @@
 // a real or fake one. `?mywrite=on` starts with the switch on, `?mywrite=armed` armed as well;
 // `?fail=my_write_status` shows the screen of a normal build (feature absent).
 import type { MyWriteAction, MyWriteEvent, MyWriteOutcome, MyWritePreview, MyWriteStatus } from "../lib/api";
+import { activities, fixtureSlot } from "./activitiesFixture";
 
 const API = "https://my.epitech.eu/api";
 const MASKED = "Bearer <jeton masqué>";
@@ -42,11 +43,20 @@ function status(p: URLSearchParams): MyWriteStatus {
 
 const refused = (code: string, message: string) => ({ code, message });
 
-function request(action: MyWriteAction, id: number) {
+function request(action: MyWriteAction, id: number, slot: number | null = null) {
+  const body = action === "register" && slot === null ? "{}" : null;
   const headers: Array<[string, string]> = [["Authorization", MASKED], ["Accept", "application/json"]];
-  if (action === "register") headers.push(["Content-Type", "application/json"]);
+  if (body) headers.push(["Content-Type", "application/json"]);
   headers.push(["User-Agent", AGENT]);
-  return { method: action === "register" ? "POST" : "DELETE", url: `${API}/events/${id}/registrations`, headers, body: action === "register" ? "{}" : null };
+  const route = slot === null ? `/events/${id}/registrations` : `/events/${id}/slots/${slot}/registrations`;
+  return { method: action === "register" ? "POST" : "DELETE", url: `${API}${route}`, headers, body };
+}
+
+/** A session of the Planning's activities, as the write commands see it. */
+function fromActivity(id: number): MyWriteEvent | undefined {
+  const a = activities.find((x) => x.id === id);
+  if (!a) return undefined;
+  return { id: a.id, title: a.title, module: a.module, start: a.start, end: a.end, registrations: a.registrations, capacity: a.capacity, seatsLeft: a.seatsLeft, full: a.state === "full", deadlineHours: a.deadlineHours, exam: a.exam, slots: a.slots, registered: a.registered, checkedAt: null };
 }
 
 export const myWriteFixtures = {
@@ -74,15 +84,21 @@ export const myWriteFixtures = {
   my_write_prepare: (a: Record<string, unknown>, p: URLSearchParams): MyWritePreview => {
     init(p);
     const action = a.action as MyWriteAction;
-    const event = events.find((e) => e.id === a.eventId);
+    const event = events.find((e) => e.id === a.eventId) ?? fromActivity(Number(a.eventId));
+    const slotId = typeof a.slotId === "number" ? a.slotId : null;
     if (!state.enabled) throw refused("my_write_disabled", "Les actions MY Epitech expérimentales sont désactivées.");
     if (!event) throw refused("my_write_unknown_event", "Cette séance n'est pas dans tes données synchronisées à venir.");
-    if (event.slots) throw refused("my_write_slots", "Séance à créneaux : l'inscription se fait sur le site, pas ici.");
-    const notes = action === "register" ? [...(event.full ? ["full"] : []), "attendance", "unregister_limits"] : ["unregister_final"];
+    if (event.slots && slotId === null) throw refused("my_write_slots", "Séance à créneaux : choisis un créneau dans la liste de la séance.");
+    const slot = slotId === null ? null : fixtureSlot(event.id, slotId);
+    const activity = activities.find((x) => x.id === event.id);
+    if (action === "register" && (slot ? slot.taken === true : event.full)) throw refused("my_write_full", "Séance complète : TekBoard n'envoie rien. Une préinscription peut attendre qu'une place se libère.");
+    if (action === "register" && activity?.state === "closed") throw refused("my_write_closed", "Les inscriptions à cette séance sont fermées (date limite passée) : TekBoard n'envoie rien.");
+    const notes = action === "register" ? [...(event.deadlineHours ? ["deadline"] : []), "attendance", "unregister_limits"] : ["unregister_final"];
     if (event.exam) notes.push("exam");
     notes.push("notified");
     const nonce = Math.random().toString(16).slice(2).padEnd(32, "0");
-    const preview: MyWritePreview = { nonce, expiresAt: nowS() + 60, action, dryRun: !state.armed, event, request: request(action, event.id), registered: event.registered, stateSource: state.armed ? "site" : "sync", notes, overlaps: action === "register" && event.id === 81231 ? ["Review - Unix system"] : [] };
+    const sentData = ["token", "event_id", ...(slotId === null ? [] : ["slot_id"]), action === "register" && slotId === null ? "empty_body" : "no_body", "user_agent"];
+    const preview: MyWritePreview = { nonce, expiresAt: nowS() + 60, action, dryRun: !state.armed, event, slot, request: request(action, event.id, slotId), destination: "my.epitech.eu", account: "camille.martin@epitech.eu", sentData, registered: slot ? slot.mine : event.registered, stateSource: state.armed ? "site" : "sync", notes, overlaps: action === "register" && event.id === 81231 ? ["Review - Unix system"] : [] };
     pending.set(nonce, preview);
     return preview;
   },
@@ -94,13 +110,15 @@ export const myWriteFixtures = {
     if (!p) throw refused("my_write_nonce_unknown", "Cet aperçu a déjà servi ou n'existe pas : prépare l'action à nouveau.");
     if (now > p.expiresAt) throw refused("my_write_nonce_expired", "Aperçu expiré (plus de 60 s) : prépare l'action à nouveau.");
     state.lastWrite = now;
-    const out: MyWriteOutcome = { action: p.action, eventId: p.event.id, dryRun: p.dryRun, sent: false, request: p.request, error: null, registered: null, checkedAt: null, confirmed: false };
+    const out: MyWriteOutcome = { action: p.action, eventId: p.event.id, slotId: p.slot?.id ?? null, dryRun: p.dryRun, sent: false, request: p.request, httpStatus: null, error: null, registered: null, checkedAt: null, confirmed: false };
     if (p.dryRun) return out;
     // Armed, in the browser mock: a full event answers like MY Epitech would; anything else passes.
     const e = events.find((x) => x.id === p.event.id);
-    if (p.action === "register" && e?.full) return { ...out, sent: true, error: { kind: "full", status: 400, serverMessage: null }, registered: false, checkedAt: now };
+    if (p.action === "register" && e?.full) return { ...out, sent: true, httpStatus: 400, error: { kind: "full", status: 400, serverMessage: null }, registered: false, checkedAt: now };
     if (e) Object.assign(e, { registered: p.action === "register", checkedAt: now });
-    return { ...out, sent: true, registered: p.action === "register", checkedAt: now, confirmed: true };
+    const act = activities.find((x) => x.id === p.event.id);
+    if (act) Object.assign(act, { registered: p.action === "register", eligible: p.action !== "register" });
+    return { ...out, sent: true, httpStatus: p.action === "register" ? 201 : 200, registered: p.action === "register", checkedAt: now, confirmed: true };
   },
   my_write_cancel: (a: Record<string, unknown>) => {
     pending.delete(String(a.nonce));

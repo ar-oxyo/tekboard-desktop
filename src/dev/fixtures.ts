@@ -13,6 +13,7 @@ import { cloudFixtures } from "./cloudFixture";
 import { hubIdeasFixtures, hubLinksJob } from "./hubIdeasFixture";
 import { hubDeps, hubProjectFixtures, hubStructureJob, hubTasks } from "./hubProjectFixture";
 import { myWriteFixtures } from "./myWriteFixture";
+import { activitiesFixtures } from "./activitiesFixture";
 
 type Fixture = unknown | ((args: Record<string, unknown>, params: URLSearchParams) => unknown);
 
@@ -361,6 +362,7 @@ export const fixtures: Record<string, Fixture> = {
   ...hubIdeasFixtures,
   ...hubProjectFixtures,
   ...myWriteFixtures,
+  ...activitiesFixtures,
   my_overview: { syncedAt: now - 40 * 60, account: "camille.martin@epitech.eu", projects: [], creditsAcquired: 12, creditsTotal: 60, blocks: [], exams: [] },
   my_logtime: (_a: Record<string, unknown>, p: URLSearchParams) => logtimeOf(p),
   logtime_plan_set: (a: Record<string, unknown>, p: URLSearchParams) => logtimeOf(p, a.plan as LogtimePlan),
