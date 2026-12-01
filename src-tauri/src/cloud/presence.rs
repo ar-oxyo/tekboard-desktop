@@ -8,6 +8,12 @@
 //!   the server keeps notifications meanwhile and they are read again on reconnection.
 //! - An expired session is renewed once by challenge-response; a revoked device stops.
 //!
+//! Besides the presence of the friends (with their activity), the server pushes `mail` (a message
+//! waits for this desktop: the host reads the mailbox), `profile` and `keys` (a friend changed
+//! their card or their message keys), and notifications. Right after `ready` the host does its
+//! catch-up work (`on_ready`: publish the message key, read the mailbox, send the outbox, resume
+//! the uploads). `retry_now` cuts the wait of a back-off, `ping_now` sends the activity at once.
+//!
 //! The window gets `cloud-presence` events (`LiveState`) and `cloud-notification` ones.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,12 +60,14 @@ impl Backoff {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendStatus {
     #[serde(alias = "account_id")]
     pub account_id: String,
     pub status: String,
+    #[serde(default)]
+    pub activity: Option<String>,
 }
 
 /// What the window shows: `off` (no account, or stopped), `connecting`, `online`, `offline`.
@@ -72,6 +80,8 @@ pub struct LiveState {
     pub friends: Vec<FriendStatus>,
     /// Why the last connection ended, in plain words (no URL, no token).
     pub reason: Option<String>,
+    /// Unread messages, all friends together (filled by the command, not by the loop).
+    pub unread: u32,
 }
 
 #[derive(Debug, PartialEq)]
@@ -79,6 +89,12 @@ pub enum Incoming {
     Ready(Vec<FriendStatus>),
     Presence(FriendStatus),
     Notification(Value),
+    /// A message waits in this device's mailbox.
+    Mail(i64),
+    /// A friend (or I) changed profile.
+    Profile(Value),
+    /// A friend's message keys changed.
+    Keys(String),
     Pong,
     Error(String),
     Unknown,
@@ -93,6 +109,9 @@ pub fn parse_incoming(text: &str) -> Incoming {
             Err(_) => Incoming::Unknown,
         },
         Some("notification") => Incoming::Notification(v.get("notification").cloned().unwrap_or(v)),
+        Some("mail") => Incoming::Mail(v.get("seq").and_then(Value::as_i64).unwrap_or(0)),
+        Some("profile") => Incoming::Profile(v),
+        Some("keys") => Incoming::Keys(v.get("account_id").and_then(Value::as_str).unwrap_or("").to_string()),
         Some("pong") => Incoming::Pong,
         Some("error") => Incoming::Error(v.get("error").and_then(Value::as_str).unwrap_or("error").to_string()),
         _ => Incoming::Unknown,
@@ -102,7 +121,10 @@ pub fn parse_incoming(text: &str) -> Incoming {
 /// One friend's change applied to the list (added if new; `offline` stays listed).
 pub fn apply(friends: &mut Vec<FriendStatus>, f: FriendStatus) {
     match friends.iter_mut().find(|x| x.account_id == f.account_id) {
-        Some(x) => x.status = f.status,
+        Some(x) => {
+            x.status = f.status;
+            x.activity = f.activity;
+        }
         None => friends.push(f),
     }
 }
@@ -144,6 +166,40 @@ pub trait Host: Send + Sync + 'static {
     fn emit(&self, s: &LiveState);
     fn notify(&self, n: &Value);
     fn random(&self) -> f64;
+    /// TekConnect is turned off: the loop stops and says `disabled`.
+    fn disabled(&self) -> bool {
+        false
+    }
+    /// This desktop's own activity, sent with the pings.
+    fn activity(&self) -> Option<String> {
+        None
+    }
+    /// Right after `ready`: the catch-up work (blocking; the loop does not wait for it).
+    fn on_ready(&self) {}
+    /// `mail`, `profile` and `keys` frames.
+    fn on_frame(&self, _frame: &Incoming) {}
+}
+
+/// What the status a friend sees follows from the activity.
+pub fn status_of(activity: Option<&str>) -> &'static str {
+    match activity {
+        Some("dnd") => "busy",
+        Some("break") => "away",
+        _ => "online",
+    }
+}
+
+static RETRY: tokio::sync::Notify = tokio::sync::Notify::const_new();
+static PING: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Tries to connect now instead of waiting for the back-off.
+pub fn retry_now() {
+    RETRY.notify_one();
+}
+
+/// Sends the activity to the server now (it changed).
+pub fn ping_now() {
+    PING.notify_one();
 }
 
 enum Ended {
@@ -186,6 +242,10 @@ pub async fn run<H: Host>(host: Arc<H>, gen: u64) {
     let mut friends: Vec<FriendStatus> = Vec::new();
     let mut renewed = false;
     while current(gen) {
+        if host.disabled() {
+            publish(&*host, LiveState { state: "disabled".into(), ..Default::default() });
+            return;
+        }
         let Some((origin, token)) = host.session() else {
             publish(&*host, LiveState { state: "off".into(), ..Default::default() });
             return;
@@ -216,11 +276,15 @@ pub async fn run<H: Host>(host: Arc<H>, gen: u64) {
             Ended::Failed(r) => r,
         };
         let wait = backoff.next(host.random());
-        publish(&*host, LiveState { state: "offline".into(), retry_in: Some(wait.as_secs().max(1)), friends: friends.clone(), reason: Some(reason) });
-        // Sleeps in short steps so that a stop is seen quickly.
+        publish(&*host, LiveState { state: "offline".into(), retry_in: Some(wait.as_secs().max(1)), friends: friends.clone(), reason: Some(reason), ..Default::default() });
+        // Sleeps in short steps so that a stop is seen quickly; `retry_now` cuts the wait.
         let until = tokio::time::Instant::now() + wait;
         while tokio::time::Instant::now() < until && current(gen) {
-            tokio::time::sleep(Duration::from_millis(250).min(until - tokio::time::Instant::now())).await;
+            let step = Duration::from_millis(250).min(until - tokio::time::Instant::now());
+            tokio::select! {
+                _ = tokio::time::sleep(step) => {}
+                _ = RETRY.notified() => break,
+            }
         }
     }
 }
@@ -264,7 +328,17 @@ async fn connect_and_run(host: &dyn Host, origin: &str, token: &str, gen: u64, b
         Ok(x) => x,
         Err(_) => return Ended::Failed("Le serveur refuse la connexion en direct.".into()),
     };
-    let hello = json!({ "type": "hello", "token": token, "status": "online" }).to_string();
+    let ping_body = |t: &str, host: &dyn Host| {
+        let activity = host.activity();
+        let mut v = json!({ "type": t, "status": status_of(activity.as_deref()) });
+        if let Some(a) = activity {
+            v["activity"] = json!(a);
+        }
+        v
+    };
+    let mut hello = ping_body("hello", host);
+    hello["token"] = json!(token);
+    let hello = hello.to_string();
     if ws.send(Message::Text(hello.into())).await.is_err() {
         return Ended::Failed("Connexion coupée.".into());
     }
@@ -280,14 +354,19 @@ async fn connect_and_run(host: &dyn Host, origin: &str, token: &str, gen: u64, b
     }
     backoff.reset();
     publish(host, LiveState { state: "online".into(), friends: friends.clone(), ..Default::default() });
+    host.on_ready();
     let mut beat = tokio::time::interval(HEARTBEAT);
     beat.tick().await;
     let mut check = tokio::time::interval(Duration::from_millis(500));
     loop {
         tokio::select! {
             _ = beat.tick() => {
-                let ping = json!({ "type": "ping", "status": "online" }).to_string();
-                if ws.send(Message::Text(ping.into())).await.is_err() {
+                if ws.send(Message::Text(ping_body("ping", host).to_string().into())).await.is_err() {
+                    return Ended::Closed("Connexion coupée.".into());
+                }
+            }
+            _ = PING.notified() => {
+                if ws.send(Message::Text(ping_body("ping", host).to_string().into())).await.is_err() {
                     return Ended::Closed("Connexion coupée.".into());
                 }
             }
@@ -304,6 +383,7 @@ async fn connect_and_run(host: &dyn Host, origin: &str, token: &str, gen: u64, b
                         publish(host, LiveState { state: "online".into(), friends: friends.clone(), ..Default::default() });
                     }
                     Incoming::Notification(n) => host.notify(&n),
+                    f @ (Incoming::Mail(_) | Incoming::Profile(_) | Incoming::Keys(_)) => host.on_frame(&f),
                     Incoming::Error(e) if e == "unauthorized" => return Ended::Unauthorized,
                     _ => {}
                 },
@@ -338,10 +418,10 @@ mod tests {
     fn server_messages_are_read_and_applied() {
         let ready = parse_incoming(r#"{"type":"ready","account_id":"a","friends":[{"account_id":"b","status":"online"}]}"#);
         let Incoming::Ready(mut list) = ready else { panic!("ready") };
-        assert_eq!(list, vec![FriendStatus { account_id: "b".into(), status: "online".into() }]);
+        assert_eq!(list, vec![FriendStatus { account_id: "b".into(), status: "online".into(), activity: None }]);
         let Incoming::Presence(p) = parse_incoming(r#"{"type":"presence","account_id":"b","status":"away"}"#) else { panic!("presence") };
         apply(&mut list, p);
-        apply(&mut list, FriendStatus { account_id: "c".into(), status: "busy".into() });
+        apply(&mut list, FriendStatus { account_id: "c".into(), status: "busy".into(), ..Default::default() });
         assert_eq!(list.iter().map(|f| f.status.as_str()).collect::<Vec<_>>(), vec!["away", "busy"]);
         assert_eq!(parse_incoming(r#"{"type":"error","error":"unauthorized"}"#), Incoming::Error("unauthorized".into()));
         assert_eq!(parse_incoming(r#"{"type":"pong"}"#), Incoming::Pong);

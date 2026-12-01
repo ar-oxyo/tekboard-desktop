@@ -5,14 +5,20 @@
 use tauri::State;
 
 use crate::cloud::dto::{self, Masker};
+use crate::cloud::mailbox::ChatMessage;
 use crate::cloud::presence::{self, LiveState};
+use crate::cloud::servers::{ServerView, Servers};
 use crate::cloud::service::{self, AcceptRes, Cloud, Created, DeviceRes, InviteCard, InviteView, Joining, NewInvite, PairPoll, PairStart, RevokeReport, Status, SyncReport};
-use crate::cloud::store::{KnownDevice, Store};
+use crate::cloud::shares::ShareEnv;
+use crate::cloud::social::{Friend, FriendCode, Notification, Profile, ProfilePatch, Requests};
+use crate::cloud::store::KnownDevice;
 use crate::commands::AppState;
+use crate::connect::share::{self, Resource, Transfer};
 use crate::error::Result;
 
+/// The cloud service of the active server profile (off when TekConnect is turned off).
 fn cloud(state: &AppState) -> Cloud {
-    Cloud::new(Store::new(&state.data_dir), crate::cloud::guard::Guard::of(state))
+    Servers::new(&state.data_dir).open(crate::cloud::guard::Guard::of(state))
 }
 
 /// The JSON of one mobile copy, from this computer's data. Every free text goes through
@@ -56,6 +62,8 @@ pub fn cloud_status(state: State<'_, AppState>) -> Status {
 
 #[tauri::command(async)]
 pub fn cloud_create(state: State<'_, AppState>, server: String, display_name: String) -> Result<Created> {
+    // One account per server: the profile of this address is made (or found) first.
+    Servers::new(&state.data_dir).use_origin(Some(&server))?;
     let r = cloud(&state).create_account(&server, &display_name, &service::device_name())?;
     start_presence();
     Ok(r)
@@ -63,6 +71,7 @@ pub fn cloud_create(state: State<'_, AppState>, server: String, display_name: St
 
 #[tauri::command(async)]
 pub fn cloud_recover(state: State<'_, AppState>, server: String, code: String) -> Result<Status> {
+    Servers::new(&state.data_dir).use_origin(Some(&server))?;
     let r = cloud(&state).recover(&server, &code, &service::device_name())?;
     start_presence();
     Ok(r)
@@ -70,6 +79,8 @@ pub fn cloud_recover(state: State<'_, AppState>, server: String, code: String) -
 
 #[tauri::command(async)]
 pub fn cloud_join_start(state: State<'_, AppState>, link: String) -> Result<Joining> {
+    let origin = crate::cloud::invite::parse_pair_link(&link)?.origin;
+    Servers::new(&state.data_dir).use_origin(Some(&origin))?;
     cloud(&state).join_start(&link)
 }
 
@@ -207,58 +218,318 @@ pub fn cloud_presence() -> LiveState {
     presence::last_state()
 }
 
+/// The app's state, from the global handle (the presence loop and its helpers have no `State`).
+fn app_state() -> Option<tauri::State<'static, AppState>> {
+    use tauri::Manager;
+    crate::notify::app()?.try_state::<AppState>()
+}
+
 /// What the presence loop needs from the app.
 struct LiveHost;
 
 impl presence::Host for LiveHost {
     fn session(&self) -> Option<(String, String)> {
-        let app = crate::notify::app()?;
-        use tauri::Manager;
-        let state = app.try_state::<AppState>()?;
+        let state = app_state()?;
         let c = cloud(&state);
         let st = c.state();
-        Some((st.server.clone()?, c.store.token()?.to_string())).filter(|_| st.signed_in())
+        Some((st.server.clone()?, c.store.token()?.to_string())).filter(|_| st.signed_in() && c.enabled)
+    }
+    fn disabled(&self) -> bool {
+        app_state().is_some_and(|s| !Servers::new(&s.data_dir).enabled())
+    }
+    fn activity(&self) -> Option<String> {
+        let state = app_state()?;
+        cloud(&state).my_activity()
     }
     fn renew(&self) -> Result<()> {
-        let app = crate::notify::app().ok_or_else(|| crate::error::AppError::new("cloud_signed_out", "TekBoard se ferme."))?;
-        use tauri::Manager;
-        let state = app.try_state::<AppState>().ok_or_else(|| crate::error::AppError::new("cloud_signed_out", "TekBoard se ferme."))?;
+        let state = app_state().ok_or_else(|| crate::error::AppError::new("cloud_signed_out", "TekBoard se ferme."))?;
         cloud(&state).renew_session()
     }
     fn emit(&self, s: &LiveState) {
-        crate::notify::emit("cloud-presence", s.clone());
+        crate::notify::emit("cloud-presence", live_of(s.clone()));
     }
     fn notify(&self, n: &serde_json::Value) {
-        crate::notify::emit("cloud-notification", n.clone());
+        use crate::cloud::social::{emit_social, notification_of};
+        let person = |k: &str| {
+            let p = &n["payload"][k];
+            (p["account_id"].as_str().unwrap_or("").to_string(), p["display_name"].as_str().unwrap_or("").to_string())
+        };
+        match n["kind"].as_str().unwrap_or("") {
+            "message" | "share" | "room" => {
+                if let Some(x) = notification_of(n) {
+                    crate::notify::emit("cloud-notification", x);
+                }
+            }
+            "friend_request" => {
+                let (id, name) = person("from");
+                emit_social("request", &id, &name);
+            }
+            "friend_accepted" => {
+                let (id, name) = person("by");
+                emit_social("accepted", &id, &name);
+            }
+            _ => {}
+        }
     }
     fn random(&self) -> f64 {
         let b = crate::cloud::crypto::random::<8>().unwrap_or([7; 8]);
         (u64::from_be_bytes(b) >> 11) as f64 / (1u64 << 53) as f64
     }
+    fn on_ready(&self) {
+        std::thread::spawn(|| {
+            let Some(state) = app_state() else { return };
+            let c = cloud(&state);
+            // Friends first (their fingerprints are pinned here), then the key, the mailbox, the
+            // outbox and the uploads, in that order.
+            let _ = c.friends();
+            let _ = c.ensure_msg_key();
+            let _ = c.receive();
+            let _ = c.flush_outbox();
+            c.resume_uploads(&ShareEnv::of(&state));
+            crate::notify::emit("cloud-presence", live_of(presence::last_state()));
+        });
+    }
+    fn on_frame(&self, f: &presence::Incoming) {
+        use presence::Incoming;
+        match f {
+            Incoming::Mail(_) => {
+                std::thread::spawn(|| {
+                    if let Some(state) = app_state() {
+                        let c = cloud(&state);
+                        let _ = c.receive();
+                        let _ = c.flush_outbox();
+                    }
+                });
+            }
+            Incoming::Profile(v) => {
+                crate::cloud::social::emit_social("profile", v["account_id"].as_str().unwrap_or(""), v["display_name"].as_str().unwrap_or(""));
+            }
+            Incoming::Keys(account) => {
+                let account = account.clone();
+                std::thread::spawn(move || {
+                    if let Some(state) = app_state() {
+                        let c = cloud(&state);
+                        // The mailbox is emptied first, inside `refresh_keys`.
+                        if let Ok(social) = c.social() {
+                            let _ = c.refresh_friend_keys(&social, &account);
+                        }
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The live state with the unread count (read from the local history).
+fn live_of(mut s: LiveState) -> LiveState {
+    if let Some(state) = app_state() {
+        let c = cloud(&state);
+        if !c.enabled {
+            s = LiveState { state: "disabled".into(), ..Default::default() };
+        }
+        s.unread = c.social().map(|x| x.unread_total()).unwrap_or(0);
+    }
+    s
 }
 
 fn start_presence() {
     presence::start(std::sync::Arc::new(LiveHost));
 }
 
-/// Every 15 minutes, the enabled categories are sent again (nothing when all are off or
-/// no account exists: no request at all).
+/// Every minute the outbox is tried again and the uploads resume; every 15 minutes the enabled
+/// categories are sent again (nothing when TekConnect is off, all are off, or no account exists:
+/// no request at all).
 pub fn start_background(app: tauri::AppHandle) {
     use tauri::Manager;
     // Live presence, only with an account (no connection at all otherwise).
     if app.try_state::<AppState>().is_some_and(|s| cloud(&s).state().signed_in()) {
         start_presence();
     }
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(15 * 60));
-        if let Some(state) = app.try_state::<AppState>() {
+    std::thread::spawn(move || {
+        let mut tick = 0u32;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            tick += 1;
+            let Some(state) = app.try_state::<AppState>() else { continue };
             let c = cloud(&state);
             let st = c.state();
-            if st.signed_in() && st.categories.values().any(|on| *on) {
+            if !c.enabled || !st.signed_in() {
+                continue;
+            }
+            if presence::last_state().state == "online" {
+                let _ = c.flush_outbox();
+                c.resume_uploads(&ShareEnv::of(&state));
+            }
+            // Every hour: the retention (90 days, uploads after 8) and the key rotation, even
+            // for a desktop whose connection never drops.
+            if tick % 60 == 0 {
+                let _ = c.ensure_msg_key();
+            }
+            if tick % 15 == 0 && st.categories.values().any(|on| *on) {
                 let _ = c.sync(None, &|cat, m| build(&state, cat, m));
             }
         }
     });
+}
+
+// ───────────────────────────── servers, profile, friends ─────────────────────────────
+
+#[tauri::command(async)]
+pub fn cloud_servers(state: State<'_, AppState>) -> Vec<ServerView> {
+    Servers::new(&state.data_dir).views()
+}
+
+/// Switches to another server (`None` or empty: the official one). One account per server.
+#[tauri::command(async)]
+pub fn cloud_server_use(state: State<'_, AppState>, origin: Option<String>) -> Result<Status> {
+    Servers::new(&state.data_dir).use_origin(origin.as_deref())?;
+    presence::stop();
+    let c = cloud(&state);
+    if c.state().signed_in() && c.enabled {
+        start_presence();
+    }
+    Ok(c.status())
+}
+
+/// Turns TekConnect on or off. Off: no connection, no request, nothing in the background; the
+/// local data stay.
+#[tauri::command(async)]
+pub fn cloud_set_enabled(state: State<'_, AppState>, enabled: bool) -> Result<()> {
+    Servers::new(&state.data_dir).set_enabled(enabled)?;
+    presence::stop();
+    if enabled {
+        if cloud(&state).state().signed_in() {
+            start_presence();
+        }
+    } else {
+        crate::notify::emit("cloud-presence", LiveState { state: "disabled".into(), ..Default::default() });
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn cloud_profile(state: State<'_, AppState>) -> Result<Profile> {
+    cloud(&state).profile()
+}
+
+#[tauri::command(async)]
+pub fn cloud_profile_set(state: State<'_, AppState>, display_name: Option<String>, avatar: Option<String>, activity: Option<String>, status_text: Option<String>, status_until: Option<i64>) -> Result<Profile> {
+    cloud(&state).profile_set(&ProfilePatch { display_name, avatar, activity, status_text, status_until })
+}
+
+#[tauri::command(async)]
+pub fn cloud_friends(state: State<'_, AppState>) -> Result<Vec<Friend>> {
+    cloud(&state).friends()
+}
+
+#[tauri::command(async)]
+pub fn cloud_requests(state: State<'_, AppState>) -> Result<Requests> {
+    cloud(&state).requests()
+}
+
+#[tauri::command(async)]
+pub fn cloud_friend_request(state: State<'_, AppState>, account_id: String) -> Result<()> {
+    cloud(&state).friend_request(&account_id)
+}
+
+#[tauri::command(async)]
+pub fn cloud_friend_answer(state: State<'_, AppState>, request_id: String, accept: bool) -> Result<()> {
+    cloud(&state).friend_answer(&request_id, accept)
+}
+
+#[tauri::command(async)]
+pub fn cloud_friend_remove(state: State<'_, AppState>, account_id: String) -> Result<()> {
+    cloud(&state).friend_remove(&account_id)
+}
+
+#[tauri::command(async)]
+pub fn cloud_block(state: State<'_, AppState>, account_id: String, blocked: bool) -> Result<()> {
+    cloud(&state).block(&account_id, blocked)
+}
+
+#[tauri::command(async)]
+pub fn cloud_friend_code(state: State<'_, AppState>, account_id: String) -> Result<FriendCode> {
+    cloud(&state).friend_code(&account_id)
+}
+
+#[tauri::command(async)]
+pub fn cloud_friend_verify(state: State<'_, AppState>, account_id: String) -> Result<()> {
+    cloud(&state).friend_verify(&account_id)
+}
+
+// ───────────────────────────── conversations ─────────────────────────────
+
+#[tauri::command(async)]
+pub fn cloud_messages(state: State<'_, AppState>, account_id: String, before: Option<i64>, limit: u32) -> Result<Vec<ChatMessage>> {
+    // The card of a share shows the transfer's own state (it moves when the file is put away).
+    let status = |id: &str| share::get(&state.conn(), id).ok().flatten().map(|t| t.status);
+    cloud(&state).messages(&account_id, before, limit, &status)
+}
+
+#[tauri::command(async)]
+pub fn cloud_send(state: State<'_, AppState>, account_id: String, text: String) -> Result<ChatMessage> {
+    cloud(&state).send_text(&account_id, &text)
+}
+
+#[tauri::command(async)]
+pub fn cloud_nudge(state: State<'_, AppState>, account_id: String, kind: String) -> Result<()> {
+    let _ = kind;
+    cloud(&state).nudge(&account_id)
+}
+
+#[tauri::command(async)]
+pub fn cloud_react(state: State<'_, AppState>, account_id: String, msg_id: String, e: String) -> Result<()> {
+    cloud(&state).react(&account_id, &msg_id, &e)
+}
+
+#[tauri::command(async)]
+pub fn cloud_mark_read(state: State<'_, AppState>, account_id: String) -> Result<()> {
+    cloud(&state).mark_read(&account_id)
+}
+
+#[tauri::command(async)]
+pub fn cloud_clear_conversation(state: State<'_, AppState>, account_id: String) -> Result<()> {
+    cloud(&state).clear_conversation(&account_id)
+}
+
+#[tauri::command(async)]
+pub fn cloud_share_send(state: State<'_, AppState>, account_id: String, resource: Resource, confirmed_school: bool) -> Result<Transfer> {
+    cloud(&state).share_send(&state, &account_id, &resource, confirmed_school)
+}
+
+#[tauri::command(async)]
+pub fn cloud_share_answer(state: State<'_, AppState>, transfer_id: String, accept: bool) -> Result<Transfer> {
+    cloud(&state).share_answer(&ShareEnv::of(&state), &transfer_id, accept)
+}
+
+#[tauri::command(async)]
+pub fn cloud_notifications(state: State<'_, AppState>) -> Result<Vec<Notification>> {
+    cloud(&state).notifications()
+}
+
+#[tauri::command(async)]
+pub fn cloud_notifications_read(state: State<'_, AppState>, ids: Vec<String>) -> Result<()> {
+    cloud(&state).notifications_read(&ids)
+}
+
+/// The live state with the unread count: `disabled` when TekConnect is off.
+#[tauri::command(async)]
+pub fn cloud_live(state: State<'_, AppState>) -> LiveState {
+    let c = cloud(&state);
+    let mut s = if c.enabled { presence::last_state() } else { LiveState { state: "disabled".into(), ..Default::default() } };
+    s.unread = if c.state().signed_in() { c.social().map(|x| x.unread_total()).unwrap_or(0) } else { 0 };
+    s
+}
+
+/// Tries to connect now, and sends what waits.
+#[tauri::command(async)]
+pub fn cloud_retry_now(state: State<'_, AppState>) -> Result<()> {
+    let c = cloud(&state);
+    c.ensure_enabled_pub()?;
+    presence::retry_now();
+    c.flush_soon();
+    Ok(())
 }
 
 /// `tekboard://invite/<id>[#prefix]` opened from a browser or a chat: the window shows the
