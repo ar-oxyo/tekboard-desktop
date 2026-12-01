@@ -1,8 +1,8 @@
 {
   "version": "0.1.0-alpha.1",
-  "sha256": "9a07b2233c7ff927210cc838fcfe7c209fd243654945e39719ba3236fc52d993",
+  "sha256": "7b8e67ce8c74f78e2b2b3d300ba87876d6a68afac464c911990c66a232497382",
   "files": {
-    "assets/index-C4xZhwzp.js": "40068c084d97f453a8053bd5165a2d0999693103b2cd693a21e9c6c8aaf0a9ea",
+    "assets/index-C4xZhwzp.js": "38be2ad2c855b0b763e3db56d03ee53ebe0d3338ae7e22cd9370c92fb45832c6",
     "assets/index-Duhs2_78.css": "3f496a4216104e445ad10112a88600eeccdc9342e6e008d74983d9fb4a84f66a",
     "assets/jsQR-BUpVEpfF.js": "5397bd3596a9f181124fb59545b38615cd44a9c03cbdf5c77b98dd85232f64c3",
     "fonts/ARCHIVO-OFL.txt": "c3c8402eec0e31dc9a76851235b1c02a0bb821488b2db8e35bcc2ab60ca8fc2b",
@@ -15,6 +15,6 @@
     "icons/maskable.svg": "bad480cb92627f900603ba3f9d512a19bfbfa4cd82f2ff3dfcf170cca2c79e05",
     "index.html": "05a7eb7ceb817018fd2d01ef0dc2a7b8593e7a5543fe58fc96ce92814f6bb2c3",
     "manifest.webmanifest": "d8574c1c1c50e6d4643461fc449503767effc03f23cf85346894750c9354bc13",
-    "sw.js": "4b461338ec75d9229dd4cb500fac78a28017bc31dced3328a14e1cba303c4dd8"
+    "sw.js": "435f121976518feef755cba55820dafdd85c078d7095783228c863c2e7ffb707"
   }
 }
