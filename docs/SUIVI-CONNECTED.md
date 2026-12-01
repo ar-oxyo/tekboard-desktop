@@ -5,22 +5,35 @@ Branche d'intégration : `develop`. Elle est tirée de `feature/tekboard-evoluti
 ## Lots
 | Lot | Contenu | État |
 |---|---|---|
-| 0 | Intégration de `alpha/my-write-access` et `alpha/tekconnect-cloud` dans develop | fait (655be44, 53573f6) : 516 tests Rust avec les features, 446 sans, 268 tests front |
-| 1 | Canaux Dev et Release, icône en pointillés, isolation, commandes | en cours |
-| 2 | Objectifs de logtime, activités disponibles, inscriptions et préinscriptions, transparence | à faire |
-| 3 | Serveur : sessions persistantes, isolation, `install.sh` et administration, documentation | à faire |
-| 4 | TekConnect distant : statuts, avatars, conversations chiffrées de bout en bout, TekShare, TekSpace | à faire |
-| 5 | Phone, nouvel espace du desktop | à faire |
-| 6 | Refonte du mobile | à faire |
-| 7 | Finitions du desktop (vocabulaire HUB, audit) | à faire |
+| 0 | Intégration des deux alphas | fait (655be44, 53573f6) |
+| 1 | Canaux Dev et Release, icône en pointillés, isolation, commandes | fait (8aa275a). Binaire Dev testé dans des dossiers XDG temporaires ; installé par `npm run dev:install` |
+| 2a | Objectifs de logtime (`logplan.rs`), Artix, champ `rhythm` du mobile | fait (0f41919) |
+| 2b | Activités disponibles, inscriptions et créneaux, préinscriptions, journal, transparence | fait (7f1b006) ; **test réel par l'utilisateur à faire** |
+| 3a | `server/install.sh`, `server/tekboard-server`, INSTALL et TECHNICAL | fait (e10eec1) ; test Docker réel à faire |
+| 3b | Sessions persistantes (renouvellement rotatif lié à l'appareil), `cloud_server_check` | en cours |
+| 4 | TekConnect distant : interface T3 faite (d0d7ba2) ; serveur T1, crypto T2, service T4 et salles T5 à faire | en cours |
+| 5 | Espace Phone | fait (88bc8c4) |
+| 6 | Refonte du mobile | fait (eef0057) ; test sur de vrais téléphones à faire |
+| 7 | Finitions du desktop, passes 1 et 2 | fait (3eb7ab7, 35dd748) |
 | 8 | Validation et Release candidate | à faire |
+
+## Ce que l'utilisateur doit tester en réel (Lot 2b, dans TekBoard Dev)
+1. Lancer une synchro, puis ouvrir Planning › Activités disponibles. Comparer places, états, salles et créneaux avec MY Epitech.
+2. Activer les actions sans armer l'envoi réel, puis cliquer « S'inscrire… ». Contrôler l'aperçu, les détails techniques et la ligne ajoutée au journal.
+3. Armer l'envoi réel. S'inscrire puis se désinscrire d'une séance sans enjeu. Contrôler l'état relu et le code HTTP.
+4. Prendre un créneau sans enjeu, puis le libérer.
+5. Créer une préinscription sans automatisme sur une séance complète. Attendre la notification, puis confirmer en un clic.
+6. Créer une préinscription automatique, une seule, avec l'envoi réel armé. Contrôler la notification, le journal et qu'aucun second envoi ne part.
+7. Laisser la session MY expirer. Le bandeau doit s'afficher et rien ne doit partir.
 
 ## Passage de Dev à la Release
 Une fonctionnalité reste derrière sa feature cargo, donc seulement dans Dev, tant que les critères de `docs/WORKFLOW.md` ne sont pas remplis.
 
 | Fonctionnalité | Feature | Où | Dernier constat |
 |---|---|---|---|
-| Inscriptions MY | `my-write` | Dev | jamais testé sur le vrai service |
+| Activités disponibles (lecture) | aucune | Dev et Release | testé seulement sur le faux backend |
+| Inscriptions, créneaux, préinscriptions | `my-write` | Dev | jamais testé sur le vrai service |
+| Objectifs de logtime | aucune | Dev et Release | testé (Rust et vitest) |
 | Phone, Mobile Sync, TekConnect distant | `cloud` | Dev | jamais déployé, jamais testé sur de vrais téléphones |
 
 ## Décisions
