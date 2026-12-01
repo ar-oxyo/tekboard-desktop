@@ -20,6 +20,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::extract::{check_id, ApiJson, Full, Scope};
 use crate::routes::account::decode_wrapped_key;
 use crate::routes::auth::create_session;
+use crate::routes::session;
 use crate::{guard, AppState};
 
 pub const PAIR_TTL: i64 = 300;
@@ -29,6 +30,7 @@ struct Pairing {
     account_id: String,
     kind: PairKind,
     device_pubkey: Option<Vec<u8>>,
+    proof_pubkey: Option<Vec<u8>>,
     expires_at: i64,
     phone_pubkey: Option<Vec<u8>>,
     mac: Option<Vec<u8>>,
@@ -40,7 +42,7 @@ struct Pairing {
 impl Pairing {
     fn load(c: &rusqlite::Connection, id: &str) -> ApiResult<Option<Self>> {
         Ok(c.query_row(
-            "SELECT account_id, expires_at, phone_pubkey, mac, claim_hash, device_id, consumed_at, kind, device_pubkey
+            "SELECT account_id, expires_at, phone_pubkey, mac, claim_hash, device_id, consumed_at, kind, device_pubkey, proof_pubkey
              FROM pairings WHERE id = ?1",
             [id],
             |r| {
@@ -54,6 +56,7 @@ impl Pairing {
                     consumed_at: r.get(6)?,
                     kind: if r.get::<_, String>(7)? == "desktop" { PairKind::Desktop } else { PairKind::Mobile },
                     device_pubkey: r.get(8)?,
+                    proof_pubkey: r.get(9)?,
                 })
             },
         )
@@ -135,6 +138,18 @@ pub async fn offer(State(st): State<AppState>, Path(id): Path<String>, ApiJson(r
         ),
         None => None,
     };
+    // A phone's proof key: a real P-256 point, or nothing (an older page: sliding session).
+    let proof_key = match req.proof_pubkey.as_deref() {
+        Some(k) => Some(
+            crypto::unb64(k)
+                .filter(|raw| crypto::parse_proof_key(raw).is_some())
+                .ok_or(ApiError::BadRequest("invalid_key"))?,
+        ),
+        None => None,
+    };
+    if device_key.is_some() && proof_key.is_some() {
+        return Err(ApiError::BadRequest("wrong_kind"));
+    }
     let now = st.clock.now();
     let claim = crypto::random_bytes::<32>();
     let claim_hash = crypto::sha256(&claim);
@@ -150,9 +165,10 @@ pub async fn offer(State(st): State<AppState>, Path(id): Path<String>, ApiJson(r
             if (p.kind == PairKind::Desktop) != device_key.is_some() {
                 return Err(ApiError::BadRequest("wrong_kind"));
             }
+            // The proof key is accepted with the single offer and never changed afterwards.
             tx.execute(
-                "UPDATE pairings SET phone_pubkey = ?1, mac = ?2, claim_hash = ?3, device_pubkey = ?4 WHERE id = ?5",
-                params![phone_key, mac, claim_hash.as_slice(), device_key, id],
+                "UPDATE pairings SET phone_pubkey = ?1, mac = ?2, claim_hash = ?3, device_pubkey = ?4, proof_pubkey = ?5 WHERE id = ?6",
+                params![phone_key, mac, claim_hash.as_slice(), device_key, proof_key, id],
             )?;
             tx.commit()?;
             Ok(())
@@ -222,10 +238,11 @@ pub async fn confirm(
                     k
                 }
             };
+            let proof = if p.kind == PairKind::Mobile { p.proof_pubkey } else { None };
             tx.execute(
-                "INSERT INTO devices (id, account_id, kind, name, pubkey, wrapped_key, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![device_id, s.account_id, p.kind.as_str(), name, pubkey, wrapped, now],
+                "INSERT INTO devices (id, account_id, kind, name, pubkey, wrapped_key, created_at, proof_pubkey)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![device_id, s.account_id, p.kind.as_str(), name, pubkey, wrapped, now, proof],
             )?;
             tx.execute("UPDATE pairings SET device_id = ?1 WHERE id = ?2", params![device_id, id])?;
             tx.commit()?;
@@ -241,6 +258,7 @@ pub async fn claim(State(st): State<AppState>, Path(id): Path<String>, ApiJson(r
     check_id(&id)?;
     let claim = crypto::unb64(&req.claim).filter(|c| c.len() == 32).ok_or(ApiError::Forbidden("invalid_claim"))?;
     let now = st.clock.now();
+    let origin = st.cfg.public_url.clone();
     st.db
         .call(move |c| {
             let tx = c.transaction()?;
@@ -253,13 +271,23 @@ pub async fn claim(State(st): State<AppState>, Path(id): Path<String>, ApiJson(r
             let Some(device_id) = p.device_id else {
                 return Ok((StatusCode::ACCEPTED, Json(serde_json::json!({ "state": "pending" }))).into_response());
             };
-            let wrapped: Option<Vec<u8>> = tx
-                .query_row("SELECT wrapped_key FROM devices WHERE id = ?1 AND revoked_at IS NULL", [&device_id], |r| r.get(0))
-                .optional()?
-                .flatten();
+            let row: Option<(Option<Vec<u8>>, Option<Vec<u8>>)> = tx
+                .query_row("SELECT wrapped_key, proof_pubkey FROM devices WHERE id = ?1 AND revoked_at IS NULL", [&device_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?;
+            let (wrapped, proof) = row.ok_or(ApiError::Gone)?;
             let wrapped = wrapped.ok_or(ApiError::Gone)?;
             let scope = if p.kind == PairKind::Desktop { Scope::Full } else { Scope::SyncRead };
-            let (token, expires_at) = create_session(&tx, &p.account_id, &device_id, scope, now)?;
+            // A phone bound to its key: short access token and the first refresh token of
+            // its family. Without a key (older page): the sliding 30/90-day session.
+            let (token, expires_at, refresh_token, idle_days) = if scope == Scope::SyncRead && proof.is_some() {
+                let f = session::start_family(&tx, &p.account_id, &device_id, now)?;
+                (f.access_token, f.expires_at, Some(f.refresh_token), Some(f.idle_days))
+            } else {
+                let (token, expires_at) = create_session(&tx, &p.account_id, &device_id, scope, now)?;
+                (token, expires_at, None, None)
+            };
             tx.execute("UPDATE pairings SET consumed_at = ?1, claim_hash = NULL WHERE id = ?2", params![now, id])?;
             tx.commit()?;
             let res = PairClaimRes {
@@ -269,6 +297,9 @@ pub async fn claim(State(st): State<AppState>, Path(id): Path<String>, ApiJson(r
                 device_id,
                 wrapped_key: crypto::b64(&wrapped),
                 expires_at,
+                refresh_token,
+                origin,
+                idle_days,
             };
             Ok(Json(res).into_response())
         })

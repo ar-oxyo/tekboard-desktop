@@ -148,6 +148,40 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE TRIGGER device_log_append_only BEFORE UPDATE ON device_log
     BEGIN SELECT RAISE(ABORT, 'device_log is append-only'); END;
     "#,
+    // 4 (Lot 3b): persistent phone sessions. A short access token (a `sessions` row with
+    // a family) and a rotating refresh token, one family per phone, bound to a
+    // non-extractable ECDSA P-256 key of the phone. Only hashes are stored.
+    r#"
+    ALTER TABLE accounts ADD COLUMN phone_idle_days INTEGER NOT NULL DEFAULT 90 CHECK (phone_idle_days IN (30, 90, 180));
+    ALTER TABLE devices ADD COLUMN proof_pubkey BLOB;
+    ALTER TABLE pairings ADD COLUMN proof_pubkey BLOB;
+    CREATE TABLE refresh_families (
+        id             TEXT PRIMARY KEY,
+        account_id     TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        device_id      TEXT NOT NULL UNIQUE REFERENCES devices(id) ON DELETE CASCADE,
+        created_at     INTEGER NOT NULL,
+        last_used_at   INTEGER NOT NULL,
+        rotated_at     INTEGER NOT NULL,
+        prev_hash      BLOB,
+        revoked_at     INTEGER,
+        revoked_reason TEXT CHECK (revoked_reason IN ('reuse', 'idle', 'device'))
+    );
+    CREATE INDEX refresh_families_account ON refresh_families(account_id);
+    CREATE TABLE refresh_tokens (
+        token_hash BLOB PRIMARY KEY,
+        family_id  TEXT NOT NULL REFERENCES refresh_families(id) ON DELETE CASCADE,
+        issued_at  INTEGER NOT NULL,
+        used_at    INTEGER
+    );
+    CREATE INDEX refresh_tokens_family ON refresh_tokens(family_id);
+    CREATE UNIQUE INDEX refresh_tokens_live ON refresh_tokens(family_id) WHERE used_at IS NULL;
+    CREATE TABLE proof_nonces (
+        nonce      BLOB PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+    );
+    ALTER TABLE sessions ADD COLUMN family_id TEXT REFERENCES refresh_families(id) ON DELETE CASCADE;
+    CREATE INDEX sessions_family ON sessions(family_id);
+    "#,
 ];
 
 fn configure(conn: &Connection, wal: bool) -> rusqlite::Result<()> {
@@ -260,6 +294,58 @@ mod tests {
         assert_eq!(presence, 0, "presence stays off until the user turns it on");
         let rec: Option<Vec<u8>> = c.query_row("SELECT recovery_pubkey FROM accounts", [], |r| r.get(0)).unwrap();
         assert!(rec.is_none());
+    }
+
+    /// A phase B2 database (migrations 1 to 3) keeps its devices and live sessions: they
+    /// become legacy sessions (no family), phones without a proof key, 90 idle days.
+    #[test]
+    fn migration_4_upgrades_a_phase_b2_database() {
+        let mut c = Connection::open_in_memory().unwrap();
+        configure(&c, false).unwrap();
+        for m in &MIGRATIONS[..3] {
+            c.execute_batch(m).unwrap();
+        }
+        c.execute_batch("PRAGMA user_version = 3").unwrap();
+        c.execute_batch(
+            "INSERT INTO accounts (id, pubkey, created_at) VALUES ('a', x'01', 10);
+             INSERT INTO devices (id, account_id, kind, name, pubkey, created_at) VALUES ('d', 'a', 'desktop', 'P', x'01', 10);
+             INSERT INTO devices (id, account_id, kind, name, pubkey, created_at) VALUES ('m', 'a', 'mobile', 'T', x'04', 10);
+             INSERT INTO sessions (token_hash, account_id, device_id, scope, created_at, expires_at, absolute_expires_at)
+               VALUES (x'02', 'a', 'm', 'sync_read', 100, 200, 300);
+             INSERT INTO pairings (id, account_id, created_at, expires_at) VALUES ('p', 'a', 10, 20);",
+        )
+        .unwrap();
+        migrate(&mut c).unwrap();
+        let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v as usize, MIGRATIONS.len());
+        let idle: i64 = c.query_row("SELECT phone_idle_days FROM accounts", [], |r| r.get(0)).unwrap();
+        assert_eq!(idle, 90);
+        let (proof, family, n): (Option<Vec<u8>>, Option<String>, i64) = c
+            .query_row(
+                "SELECT d.proof_pubkey, s.family_id, (SELECT COUNT(*) FROM devices) FROM devices d JOIN sessions s ON s.device_id = d.id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert!(proof.is_none() && family.is_none());
+        assert_eq!(n, 2);
+        // The new constraints hold.
+        assert!(c.execute("UPDATE accounts SET phone_idle_days = 45", []).is_err());
+        c.execute_batch(
+            "INSERT INTO refresh_families (id, account_id, device_id, created_at, last_used_at, rotated_at) VALUES ('f', 'a', 'm', 1, 1, 1);
+             INSERT INTO refresh_tokens (token_hash, family_id, issued_at) VALUES (x'10', 'f', 1);",
+        )
+        .unwrap();
+        assert!(c.execute("INSERT INTO refresh_tokens (token_hash, family_id, issued_at) VALUES (x'11', 'f', 2)", []).is_err(), "one live token");
+        assert!(
+            c.execute("INSERT INTO refresh_families (id, account_id, device_id, created_at, last_used_at, rotated_at) VALUES ('g', 'a', 'm', 1, 1, 1)", [])
+                .is_err(),
+            "one family per phone"
+        );
+        // The phone's removal takes its family and tokens with it.
+        c.execute("DELETE FROM devices WHERE id = 'm'", []).unwrap();
+        let left: i64 = c.query_row("SELECT (SELECT COUNT(*) FROM refresh_families) + (SELECT COUNT(*) FROM refresh_tokens)", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

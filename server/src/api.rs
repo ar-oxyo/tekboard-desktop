@@ -72,12 +72,19 @@ pub struct MeRes {
     /// user turned on presence for this phone.
     pub scopes: Vec<String>,
     pub has_recovery: bool,
+    /// Days without use after which a phone bound to its key must be paired again
+    /// (30, 90 or 180; 90 by default).
+    pub phone_idle_days: i64,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PatchMeReq {
-    pub display_name: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// 30, 90 or 180.
+    #[serde(default)]
+    pub phone_idle_days: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -90,6 +97,12 @@ pub struct DeviceRes {
     pub current: bool,
     /// Phones only: may read friends' presence.
     pub presence_read: bool,
+    /// Phones only: bound to a non-extractable key, with a live refresh family.
+    #[serde(default)]
+    pub persistent: bool,
+    /// Phones only: when the persistent session ends if the phone is not used before.
+    #[serde(default)]
+    pub session_until: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -338,6 +351,10 @@ pub struct PairOfferReq {
     /// A second desktop only: its Ed25519 device key (base64url), covered by the HMAC.
     #[serde(default)]
     pub device_pubkey: Option<String>,
+    /// A phone only: the public half of its non-extractable ECDSA P-256 key (raw,
+    /// uncompressed, 65 bytes, base64url). Every refresh must be signed by it.
+    #[serde(default)]
+    pub proof_pubkey: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -384,6 +401,50 @@ pub struct PairClaimRes {
     pub device_id: String,
     pub wrapped_key: String,
     pub expires_at: i64,
+    /// A phone that offered a proof key: its first refresh token (shown once). The
+    /// token above is then a short access token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    /// The origin the phone signs in its refresh proofs.
+    #[serde(default)]
+    pub origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_days: Option<i64>,
+}
+
+// ---- phone sessions ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefreshReq {
+    pub refresh_token: String,
+    /// Seconds since the epoch, on the phone's clock (± 2 minutes accepted).
+    pub ts: i64,
+    /// 16 random bytes, base64url, never accepted twice.
+    pub nonce: String,
+    /// ECDSA P-256 / SHA-256 signature (`r ‖ s`, 64 bytes, base64url) of
+    /// `crypto::refresh_message`.
+    pub signature: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct RefreshRes {
+    /// Short access token (Authorization: Bearer), kept in memory by the phone.
+    pub access_token: String,
+    pub expires_at: i64,
+    /// The next refresh token; the one sent is now spent.
+    pub refresh_token: String,
+    pub idle_days: i64,
+    /// The session ends here if the phone is not used before.
+    pub idle_expires_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct VersionRes {
+    /// Always `tekconnect`: tells a TekConnect server from any other web server.
+    pub service: String,
+    pub version: String,
+    pub api: u32,
 }
 
 // ---- sync ----

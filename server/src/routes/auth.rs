@@ -202,6 +202,10 @@ pub async fn recover(State(st): State<AppState>, ApiJson(req): ApiJson<RecoverRe
                 params![now, account_id],
             )?;
             tx.execute("DELETE FROM sessions WHERE account_id = ?1", [&account_id])?;
+            tx.execute(
+                "UPDATE refresh_families SET revoked_at = ?1, revoked_reason = 'device' WHERE account_id = ?2 AND revoked_at IS NULL",
+                params![now, account_id],
+            )?;
             tx.execute("DELETE FROM pairings WHERE account_id = ?1", [&account_id])?;
             tx.execute("DELETE FROM sync_blobs WHERE account_id = ?1", [&account_id])?;
             // The device log was rooted in the lost key: the new desktop starts a new one.

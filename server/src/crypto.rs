@@ -109,10 +109,82 @@ pub fn verify(key: &VerifyingKey, msg: &[u8], sig: &[u8]) -> bool {
     }
 }
 
+// ---- phone sessions: refresh token bound to a non-extractable key ----
+
+/// Refresh tokens of a phone: `tkr_` + 32 random bytes, never valid as a bearer token.
+pub const REFRESH_PREFIX: &str = "tkr_";
+pub const REFRESH_DOMAIN: &[u8] = b"TekConnect refresh v1\0";
+
+pub fn new_refresh_token() -> (String, [u8; 32]) {
+    let token = format!("{REFRESH_PREFIX}{}", b64(&random_bytes::<32>()));
+    let hash = sha256(token.as_bytes());
+    (token, hash)
+}
+
+pub fn is_refresh_token(s: &str) -> bool {
+    s.strip_prefix(REFRESH_PREFIX).is_some_and(|rest| {
+        rest.len() == 43 && rest.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    })
+}
+
+/// What the phone signs to refresh: `"TekConnect refresh v1\0" ‖ origin ‖ 0x00 ‖
+/// SHA-256(refresh token) ‖ timestamp (u64 big-endian, seconds) ‖ nonce (16 bytes)`.
+/// Bound to the server, to this very token, to a time window and to a single use.
+pub fn refresh_message(origin: &str, token_hash: &[u8; 32], ts: u64, nonce: &[u8; 16]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(REFRESH_DOMAIN.len() + origin.len() + 1 + 32 + 8 + 16);
+    m.extend_from_slice(REFRESH_DOMAIN);
+    m.extend_from_slice(origin.as_bytes());
+    m.push(0);
+    m.extend_from_slice(token_hash);
+    m.extend_from_slice(&ts.to_be_bytes());
+    m.extend_from_slice(nonce);
+    m
+}
+
+/// A P-256 public key as WebCrypto exports it (raw, uncompressed, 65 bytes), checked to be
+/// a point of the curve (RustCrypto `p256`).
+pub fn parse_proof_key(raw: &[u8]) -> Option<p256::ecdsa::VerifyingKey> {
+    if raw.len() != 65 || raw[0] != 0x04 {
+        return None;
+    }
+    p256::ecdsa::VerifyingKey::from_sec1_bytes(raw).ok()
+}
+
+/// ECDSA P-256 with SHA-256 over `msg`; `sig` is `r ‖ s` (64 bytes, WebCrypto's format).
+/// Replay is stopped by the single-use nonce, not by the signature bytes, so the
+/// malleability of ECDSA (high or low `s`) does not matter here.
+pub fn verify_proof(key: &p256::ecdsa::VerifyingKey, msg: &[u8], sig: &[u8]) -> bool {
+    use p256::ecdsa::signature::Verifier;
+    match p256::ecdsa::Signature::from_slice(sig) {
+        Ok(sig) => key.verify(msg, &sig).is_ok(),
+        Err(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn refresh_proofs_verify_only_for_the_right_key_and_message() {
+        use p256::ecdsa::{signature::Signer as _, Signature as PSig, SigningKey as PKey};
+        let k = PKey::from_slice(&random_bytes::<32>()).unwrap();
+        let raw = k.verifying_key().to_encoded_point(false);
+        let vk = parse_proof_key(raw.as_bytes()).unwrap();
+        let (t, h) = new_refresh_token();
+        assert!(is_refresh_token(&t) && !is_token(&t));
+        let msg = refresh_message("https://tek.example.org", &h, 1_790_000_000, &[7; 16]);
+        let sig: PSig = k.sign(&msg);
+        assert!(verify_proof(&vk, &msg, &sig.to_bytes()));
+        let other = refresh_message("https://tek.example.org", &h, 1_790_000_001, &[7; 16]);
+        assert!(!verify_proof(&vk, &other, &sig.to_bytes()));
+        let k2 = PKey::from_slice(&random_bytes::<32>()).unwrap();
+        assert!(!verify_proof(&vk, &msg, &PSig::to_bytes(&k2.sign(&msg))));
+        assert!(!verify_proof(&vk, &msg, &[0; 64]));
+        assert!(parse_proof_key(&[4; 65]).is_none(), "not a point of the curve");
+        assert!(parse_proof_key(&raw.as_bytes()[..64]).is_none());
+    }
 
     #[test]
     fn tokens_are_random_and_hashed() {

@@ -8,6 +8,9 @@ use axum::Json;
 pub enum ApiError {
     BadRequest(&'static str),
     Unauthorized,
+    /// 401 with a precise code the phone acts on: `session_expired` (refresh),
+    /// `reauth_required` (pair again), `clock_skew` (fix the clock offset and retry).
+    Auth(&'static str),
     Forbidden(&'static str),
     NotFound,
     Gone,
@@ -29,7 +32,7 @@ impl ApiError {
     pub fn status(&self) -> StatusCode {
         match self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Unauthorized | Self::Auth(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Gone => StatusCode::GONE,
@@ -43,7 +46,7 @@ impl ApiError {
 
     pub fn code(&self) -> &'static str {
         match self {
-            Self::BadRequest(c) | Self::Forbidden(c) | Self::Conflict(c) => c,
+            Self::BadRequest(c) | Self::Forbidden(c) | Self::Conflict(c) | Self::Auth(c) => c,
             Self::Unauthorized => "unauthorized",
             Self::NotFound => "not_found",
             Self::Gone => "gone",
