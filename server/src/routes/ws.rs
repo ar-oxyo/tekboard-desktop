@@ -149,7 +149,7 @@ async fn run(st: AppState, socket: WebSocket) {
                     break;
                 }
                 // The session may have been revoked since the hello.
-                if session_from_token_hash_alive(&st, &session.token_hash).await.is_none() {
+                if !session_alive(&st, &session.token_hash).await {
                     break;
                 }
                 let activity = activity.as_deref().and_then(Activity::parse);
@@ -167,8 +167,8 @@ async fn run(st: AppState, socket: WebSocket) {
     let _ = timeout(std::time::Duration::from_secs(2), writer).await;
 }
 
-/// True (Some) when the session behind this hash is still live.
-async fn session_from_token_hash_alive(st: &AppState, hash: &[u8; 32]) -> Option<()> {
+/// True when the session behind this hash is still live (also used by the room sockets).
+pub(crate) async fn session_alive(st: &AppState, hash: &[u8; 32]) -> bool {
     let hash = *hash;
     let now = st.clock.now();
     st.db
@@ -182,7 +182,5 @@ async fn session_from_token_hash_alive(st: &AppState, hash: &[u8; 32]) -> Option
             Ok(n)
         })
         .await
-        .ok()
-        .filter(|&n| n > 0)
-        .map(|_| ())
+        .is_ok_and(|n| n > 0)
 }

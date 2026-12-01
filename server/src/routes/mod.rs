@@ -6,6 +6,7 @@ pub mod keys;
 pub mod messages;
 pub mod pair;
 pub mod relations;
+pub mod rooms;
 pub mod session;
 pub mod shares;
 pub mod sync;

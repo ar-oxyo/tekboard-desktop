@@ -34,7 +34,7 @@ use crate::db::Db;
 use crate::log::Logger;
 use crate::presence::Presence;
 use crate::ratelimit::{Limiters, RateLimiter};
-use crate::routes::{account, auth, devlog as devlog_routes, invites, keys, messages, pair, relations, session, shares, sync, ws};
+use crate::routes::{account, auth, devlog as devlog_routes, invites, keys, messages, pair, relations, rooms as room_routes, session, shares, sync, ws};
 
 /// Largest JSON body accepted anywhere.
 pub const JSON_LIMIT: usize = 16 * 1024;
@@ -147,6 +147,17 @@ pub fn router(state: AppState) -> Router {
                 .get(sync::get)
                 .delete(sync::delete),
         );
+
+    // Relayed TekSpace rooms (Dev channel): absent, so 404, unless `TEKCONNECT_ROOMS=1`.
+    let api = if state.cfg.rooms {
+        api.route("/v1/rooms", get(room_routes::list).post(room_routes::create))
+            .route("/v1/rooms/{id}", delete(room_routes::delete))
+            .route("/v1/rooms/{id}/members", post(room_routes::add_member))
+            .route("/v1/rooms/{id}/members/{account}", delete(room_routes::remove_member))
+            .route("/v1/rooms/{id}/ws", get(room_routes::upgrade))
+    } else {
+        api
+    };
 
     Router::new()
         .merge(public)
