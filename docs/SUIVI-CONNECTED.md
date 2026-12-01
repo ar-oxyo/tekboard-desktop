@@ -9,9 +9,9 @@ Branche d'intégration : `develop`. Elle est tirée de `feature/tekboard-evoluti
 | 1 | Canaux Dev et Release, icône en pointillés, isolation, commandes | fait (8aa275a). Binaire Dev testé dans des dossiers XDG temporaires ; installé par `npm run dev:install` |
 | 2a | Objectifs de logtime (`logplan.rs`), Artix, champ `rhythm` du mobile | fait (0f41919) |
 | 2b | Activités disponibles, inscriptions et créneaux, préinscriptions, journal, transparence | fait (7f1b006) ; **test réel par l'utilisateur à faire** |
-| 3a | `server/install.sh`, `server/tekboard-server`, INSTALL et TECHNICAL | fait (e10eec1) ; test Docker réel à faire |
-| 3b | Sessions persistantes (renouvellement rotatif lié à l'appareil), `cloud_server_check` | en cours |
-| 4 | TekConnect distant : interface T3 faite (d0d7ba2) ; serveur T1, crypto T2, service T4 et salles T5 à faire | en cours |
+| 3a | `server/install.sh`, `server/tekboard-server`, INSTALL et TECHNICAL | fait (e10eec1). Testé en vrai avec Docker sur ports locaux : 8 étapes OK, 8 correctifs. Reste à valider sur le VPS : ACME, HTTP/3, `update` par git pull |
+| 3b | Sessions persistantes (renouvellement rotatif lié à une clé P-256 non extractible), `cloud_server_check` | fait (8356ed4) |
+| 4 | TekConnect distant : interface T3 (d0d7ba2), crypto T2 HPKE (df3afb8), serveur T1 (5a0fe6e, 14 tests d'accès croisé), service T4 relu par Opus (9fee04a, e2e A↔B vert) ; salles T5 (Dev) en cours | en cours |
 | 5 | Espace Phone | fait (88bc8c4) |
 | 6 | Refonte du mobile | fait (eef0057) ; test sur de vrais téléphones à faire |
 | 7 | Finitions du desktop, passes 1 et 2 | fait (3eb7ab7, 35dd748) |
@@ -44,3 +44,20 @@ Une fonctionnalité reste derrière sa feature cargo, donc seulement dans Dev, t
 
 ## Journal
 - 30/11 : création de `develop`. Intégration des deux alphas, avec relecture des conflits : on garde les deux côtés, les tests de garde des deux features restent actifs.
+
+## Relectures de sécurité
+- 01/12 : relecture du diff de la mission. Un constat MOYEN : l'ordonnanceur de préinscriptions agissait sur un instantané. **Corrigé** (2892d17) : relecture avant chaque envoi, états terminaux définitifs, 3 tests. Rien d'autre.
+- 01/12 : relecture Opus du cœur de messagerie (T4). 6 défauts corrigés, chacun avec un test (e298518) :
+  - la file sortante bloquée par un refus ;
+  - l'absence de plafond sur la file ;
+  - une réception perdue en concurrence ;
+  - un `share_ack` non lié à l'ami, avec effacement du zip ;
+  - les non-lus fantômes ;
+  - la rotation des clés faite seulement à la connexion.
+
+## Risques résiduels connus (TekConnect distant, Dev)
+- `send_text` et `nudge` n'écrivent pas dans une transaction : un plantage entre les deux étapes laisse un message « en attente » pour toujours.
+- Les messages d'un ami dont la clé a changé, venus de ses nouveaux appareils, sont abandonnés au lieu d'attendre la vérification du code.
+- Si l'ack réseau échoue, les éléments restent sur le serveur jusqu'à 14 jours, et comptent dans `mailbox_full`.
+- La limite de 300 requêtes par minute et par adresse peut gêner plusieurs desktops derrière un même NAT.
+- Ceux du modèle de menaces : pas de confidentialité persistante, KCI, métadonnées, page du téléphone servie par le serveur.
