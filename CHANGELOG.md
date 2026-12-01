@@ -2,9 +2,7 @@
 
 Chaque version publiée a sa section ici ; la release GitHub reprend ce texte.
 
-## Non publié
-
-Ce qui arrivera avec la prochaine version. Rien n'est encore publié.
+## 1.3.0 (2026-12-01)
 
 **Planning et agenda**
 - **Agenda par abonnement** : colle le lien ICS de ton agenda (Student, et AER si tu l'utilises) ; salles, horaires déplacés et annulations arrivent dans le planning même quand la session MY Epitech a expiré. Ce qui a changé est signalé quelques jours, une séance annulée reste visible barrée. Le lien est traité comme un mot de passe.
