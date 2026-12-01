@@ -2,7 +2,22 @@
 
 Chaque version publiée a sa section ici ; la release GitHub reprend ce texte.
 
-## 1.3.0 (2026-12-01)
+## 1.6.0 (2026-12-01)
+
+**Phone (nouveau)**
+- **Ton téléphone, relié en un scan** : ton agenda, tes projets et ton organisation sur le téléphone, dans une page web (rien à installer), sans rien pouvoir y modifier. Un QR code, un code à confirmer, et c'est fait ; tu révoques un téléphone quand tu veux.
+- Les copies sont **chiffrées de bout en bout** et tu choisis ce qui est partagé. Aucun cookie MY Epitech ne quitte ton ordinateur.
+- Trois choix : le **serveur officiel tekboard.eu** (recommandé, rien à installer), **ton propre serveur** (guide pas à pas avec test de connexion), ou **rester en local**. « Changer de serveur » te ramène au choix à tout moment ; chaque serveur garde son compte.
+
+**TekConnect à distance (nouveau)**
+- Tes amis TekConnect ne sont plus limités au réseau local : demandes d'amis, présence, **messages chiffrés de bout en bout** et **TekShare** passent par le serveur.
+- Un **code de sécurité** permet de vérifier un ami ; un changement de clé est signalé. Le serveur voit qui écrit à qui et quand, jamais le contenu.
+- TekConnect se coupe d'un interrupteur dans Réglages › Confidentialité : rien ne part, tes données restent ici.
+
+**Inscriptions MY Epitech (nouveau)**
+- Depuis Activités disponibles : **s'inscrire, se désinscrire, prendre ou libérer un créneau**, avec un aperçu de la requête, ses détails techniques et un journal. Rien ne part tant que l'envoi réel n'est pas armé.
+- **Préinscriptions** : sur une séance complète, TekBoard te prévient quand une place se libère et tu confirmes en un clic. En automatique (consentement donné activité par activité, révocable), il t'inscrit puis te notifie. Une session MY expirée bloque tout envoi.
+
 
 **Planning et agenda**
 - **Agenda par abonnement** : colle le lien ICS de ton agenda (Student, et AER si tu l'utilises) ; salles, horaires déplacés et annulations arrivent dans le planning même quand la session MY Epitech a expiré. Ce qui a changé est signalé quelques jours, une séance annulée reste visible barrée. Le lien est traité comme un mot de passe.
@@ -39,14 +54,11 @@ Chaque version publiée a sa section ici ; la release GitHub reprend ce texte.
 - **Objectifs personnalisés** : choisis tes jours actifs, ton objectif de la semaine, un objectif par jour, des périodes (partiel, vacances), des exceptions et des absences. TekBoard répartit ce qu'il reste sur les jours à venir ; un jour de repos n'est jamais « en retard », et les heures faites ce jour-là comptent. Les chiffres de MY Epitech ne sont jamais modifiés. Artix et le planificateur utilisent le même rythme.
 
 **Activités disponibles**
-- Dans Planning, un interrupteur « Mon agenda | Activités disponibles » liste, en **lecture seule**, les séances des 21 prochains jours : places restantes, état, salle, type et créneaux, avec des filtres par module, type et places libres. Les données viennent de ta synchronisation MY Epitech. Rien n'est écrit sur MY Epitech.
+- Dans Planning, un interrupteur « Mon agenda | Activités disponibles » liste les séances des 21 prochains jours : places restantes, état, salle, type et créneaux, avec des filtres par module, type et places libres. Les données viennent de ta synchronisation MY Epitech.
 
 **Finitions visuelles**
 - Le **bouton principal** devient un tampon ; des **textures légères** (grain, filet imprimé) habillent les écrans, et la couverture imprimée des projets est partagée entre HUB et Projets.
 - **Réglages à un seul niveau d'onglets**, Aujourd'hui, Projets, MY Epitech, Connect, Inbox et Planning plus lisibles, indicateurs d'Aujourd'hui en 2×2, squelette de chargement pour la fiche HUB, et trois actions de TekSpace sur une ligne sans débordement.
-
-**En préparation**
-- D'autres fonctions sont testées dans une version de développement à part, sans date : elles n'arrivent que lorsqu'elles ont fait leurs preuves.
 
 **Fluidité et corrections**
 - Plus de sauts à l'ouverture de la fiche projet, en filtrant la palette (Ctrl+K) ou à l'arrivée de la ligne MY Epitech dans la barre latérale.

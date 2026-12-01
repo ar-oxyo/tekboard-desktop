@@ -28,7 +28,7 @@ export const SECTIONS: Section[] = [
   { id: "stats", label: "Stats", pages: [{ page: "analytics", label: "Stats" }] },
   { id: "lab", label: t("Labo"), pages: [{ page: "playground", label: "Playground" }, { page: "arena", label: "Arena" }, { page: "boards", label: t("Tableaux") }], tabs: true },
   { id: "connect", label: "Connect", pages: [{ page: "connect", label: t("Personnes") }, { page: "live", label: "TekLive" }, { page: "space", label: "TekSpace" }], tabs: true },
-  // Phone: the mobile companion. Only where the `cloud` feature is compiled (TekBoard Dev).
+  // Phone: the mobile companion. Only where the `cloud` feature is compiled (TekBoard since 1.6.0, and Dev).
   { id: "phone", label: "Phone", pages: [{ page: "phone", label: "Phone" }], feature: "cloud" },
   { id: "resources", label: t("Modèles"), pages: [{ page: "templates", label: t("Modèles") }] },
   { id: "settings", label: t("Réglages"), pages: [{ page: "settings", label: t("Réglages") }, { page: "prompts", label: "Prompts" }, { page: "cozy", label: "Cozy Fox", dev: true }] },
