@@ -25,7 +25,7 @@ import { useUi } from "../../lib/store";
 import { broadcast, invite, refresh } from "./collab";
 import { HubBoards } from "./HubBoards";
 import { HubWork } from "./HubWork";
-import { CoverArt } from "./marks";
+import { CoverArt } from "../../components/print";
 import { celebrate, FieldEditor, fieldValue, StampLayer, useExport, useItemActions } from "./parts";
 
 const PitchStudio = lazy(() => import("./PitchStudio"));

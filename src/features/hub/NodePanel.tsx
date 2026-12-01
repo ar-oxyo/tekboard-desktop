@@ -12,7 +12,8 @@ import { CATEGORIES, categoryLabel, MATURITY, maturityLabel, NODE_TYPES, nodeKey
 import { stageLabel } from "../../lib/hub";
 import { t } from "../../lib/i18n";
 import { useUi } from "../../lib/store";
-import { Cover, NodeMark } from "./marks";
+import { Cover } from "../../components/print";
+import { NodeMark } from "./marks";
 import { openInLab, openProject, useHubActions, useSkills } from "./useHub";
 
 export const GROUP_INKS: Array<{ id: IdeaGroup["color"]; label: string }> = [

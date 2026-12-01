@@ -15,7 +15,7 @@ import { fmtDur } from "../../lib/plan";
 import { useUi } from "../../lib/store";
 import { accept, useHubInvites } from "./collab";
 import { HubDetail } from "./HubDetail";
-import { Cover } from "./marks";
+import { Cover } from "../../components/print";
 
 export const HUB_KEY = ["hub"] as const;
 

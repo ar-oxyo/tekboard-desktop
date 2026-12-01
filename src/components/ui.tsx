@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ButtonHTML
 import { createPortal } from "react-dom";
 import { LoaderCircle } from "lucide-react";
 import { useLite } from "./lite";
-import { CoverArt } from "../features/hub/marks";
+import { CoverArt } from "./print";
 import { defaultCover } from "../lib/cover";
 
 export function cn(...parts: Array<string | false | null | undefined>): string {
