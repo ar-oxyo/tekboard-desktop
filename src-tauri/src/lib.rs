@@ -47,6 +47,7 @@ pub mod hub_ideas;
 pub mod github;
 pub mod jobs;
 pub mod launcher;
+pub mod logestimate;
 pub mod logplan;
 pub mod logtime;
 pub mod look;
@@ -89,6 +90,7 @@ pub mod testrepo;
 pub mod textpdf;
 pub mod toolenv;
 pub mod updates;
+pub mod wifi;
 pub mod workspace;
 
 use commands::AppState;
@@ -151,6 +153,7 @@ fn start(app: &mut tauri::App) -> std::result::Result<(), String> {
     commands_mywrite::start_background(app.handle().clone());
     commands_my::start_background(app.handle().clone());
     commands_cal::start_background(app.handle().clone());
+    logestimate::start_background(app.handle().clone());
     commands_ai::start_background(app.handle().clone());
     #[cfg(feature = "cloud")]
     start_cloud(app);

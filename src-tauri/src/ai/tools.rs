@@ -351,6 +351,9 @@ fn run(state: &AppState, caller: &Caller, name: &str, a: &Value) -> Result<Out> 
             let l = crate::logtime::read(&state.conn(), today);
             let mut v = crate::logplan::artix_json(&l.plan, &l.week, today);
             v["planPersonnelEnregistre"] = json!(l.plan_saved);
+            if let Some(live) = &l.live {
+                v["estimation"] = json!({"estimeH": (live.estimated_seconds / 36.0).round() / 100.0, "totalAvecEstimationH": (live.week.done_seconds / 36.0).round() / 100.0, "resteAujourdhuiAvecEstimationH": (live.week.today_left_seconds / 36.0).round() / 100.0, "source": "Temps passé sur le Wi-Fi IONIS avec TekBoard ouvert, pas encore compté par MY Epitech : une estimation, jamais un chiffre officiel."});
+            }
             v["officielLuLe"] = json!(l.fetched_at.map(schedule::local_iso));
             v["attention"] = json!(l.unavailable.as_ref().map(|u| format!("Le logtime de MY Epitech n'a pas pu être lu ({u}) : le fait est inconnu, pas nul. Propose sync_my_epitech.")));
             read(v)

@@ -2,6 +2,15 @@
 
 Chaque version publiée a sa section ici ; la release GitHub reprend ce texte.
 
+## Non publié
+
+**Logtime en direct (nouveau)**
+- IONIS ne met le logtime à jour que le soir. En journée, TekBoard compte maintenant le temps passé **sur le Wi-Fi IONIS** et l'ajoute au chiffre officiel.
+- L'estimation est toujours à part : hachurée, marquée « ≈ », avec le détail « officiel + estimé ». Elle repart à zéro quand MY Epitech compte la journée.
+- Le temps restant, l'avance ou le retard, la tuile d'Aujourd'hui et Artix en tiennent compte.
+- TekBoard doit être ouvert (ou dans la zone de notification). La veille n'est pas comptée, une connexion par câble non plus.
+- Le nom du réseau est lu sur ton ordinateur, jamais gardé ni envoyé. Réglages → MY Epitech pour couper.
+
 ## 1.6.0 (2026-12-01)
 
 **Phone (nouveau)**

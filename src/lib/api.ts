@@ -37,6 +37,8 @@ export interface Settings {
   terminalRunCmd: string;
   mySyncMinutes: number;
   myAutoReconnect: boolean;
+  /** Estimate today's logtime from the time spent on the campus Wi-Fi. */
+  logtimeLive: boolean;
   /** Minutes between two reads of the agenda subscription feeds (0 = only when asked). */
   calSyncMinutes: number;
   /** Interface language. */
@@ -1859,7 +1861,17 @@ export interface Logtime {
   /** The personal plan (the default one until the user saves) and what it makes of this week. */
   plan: LogtimePlan;
   planSaved: boolean;
+  /** Official figures only. */
   week: WeekPlan;
+  /** The same week with the campus Wi-Fi estimate added; null when it is off or nothing official can be read. */
+  live: LogtimeLive | null;
+}
+export interface LogtimeLive {
+  /** Seconds MY Epitech has not counted yet, Monday first. */
+  estimatedDays: number[];
+  estimatedSeconds: number;
+  week: WeekPlan;
+  network: "campus" | "elsewhere" | "unknown";
 }
 /** Days are 0 = Monday … 6 = Sunday. Personal tracking: MY Epitech's figures are never changed. */
 export interface LogtimePlan {
