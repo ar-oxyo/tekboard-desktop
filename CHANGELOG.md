@@ -2,7 +2,7 @@
 
 Chaque version publiée a sa section ici ; la release GitHub reprend ce texte.
 
-## Non publié
+## 1.7.0 (2026-12-03)
 
 **Logtime en direct (nouveau)**
 - IONIS ne met le logtime à jour que le soir. En journée, TekBoard compte maintenant le temps passé **sur le Wi-Fi IONIS** et l'ajoute au chiffre officiel.
