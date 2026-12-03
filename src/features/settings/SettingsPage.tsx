@@ -311,6 +311,13 @@ export function SettingsPage() {
                   <Hint as="span">{t("Rouvre dans une fenêtre cachée la session MY Epitech gardée sur cet ordinateur. Si le site redemande une connexion, rien n'est forcé : l'état l'indique et tu ouvres la fenêtre toi-même.")}</Hint>
                 </span>
               </label>
+              <label className="flex items-start gap-3">
+                <input type="checkbox" className="mt-0.5 accent-(--color-accent)" checked={draft.logtimeLive} onChange={(e) => set({ logtimeLive: e.target.checked })} />
+                <span>
+                  <span className="block text-sm">{t("Estimer le logtime avec le Wi-Fi IONIS")}</span>
+                  <Hint as="span">{t("Compte le temps passé sur IONIS pendant que TekBoard est ouvert, en attendant le chiffre de MY Epitech. Pour continuer fenêtre fermée, active l'icône de la zone de notification. Aucun nom de réseau n'est gardé ni envoyé.")}</Hint>
+                </span>
+              </label>
             </div>
             <AgendaFeeds minutes={draft.calSyncMinutes} onMinutes={(calSyncMinutes) => set({ calSyncMinutes })} />
             <AerAccount />

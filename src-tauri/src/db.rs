@@ -591,6 +591,12 @@ const MIGRATIONS: &[&str] = &[
         detail TEXT
      );
      CREATE INDEX my_write_log_at ON my_write_log (at);",
+    // Time spent on the campus Wi-Fi, per day, until MY Epitech counts it (see `logestimate`).
+    "CREATE TABLE logtime_estimate (
+        date TEXT PRIMARY KEY,
+        seconds REAL NOT NULL,
+        official_seen REAL NOT NULL
+     );",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -1070,10 +1076,10 @@ mod tests {
     }
 
     #[test]
-    fn the_my_prereg_migration_comes_last_and_adds_empty_tables_to_an_older_database() {
+    fn the_my_prereg_migration_adds_empty_tables_to_an_older_database() {
         let conn = Connection::open_in_memory().unwrap();
         let at = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE my_prereg")).unwrap();
-        assert_eq!(at, MIGRATIONS.len() - 1, "appended at the end");
+        assert!(MIGRATIONS.last().unwrap().contains("CREATE TABLE logtime_estimate"), "appended at the end");
         for (i, sql) in MIGRATIONS.iter().enumerate().take(at) {
             conn.execute_batch(sql).unwrap();
             conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();

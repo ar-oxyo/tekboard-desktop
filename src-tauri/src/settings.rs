@@ -39,6 +39,8 @@ pub struct Settings {
     pub my_sync_minutes: u32,
     /// Reopen the stored MY Epitech session (in a hidden window) when TekBoard starts.
     pub my_auto_reconnect: bool,
+    /// Estimate today's logtime from the time spent on the campus Wi-Fi (`logestimate`).
+    pub logtime_live: bool,
     /// Minutes between two reads of the calendar subscription feeds (`calfeed`). 0 = only when asked.
     pub cal_sync_minutes: u32,
     /// Interface language: `fr` or `en`.
@@ -61,7 +63,7 @@ pub const SYNC_INTERVALS: &[u32] = &[0, 15, 30, 60, 180];
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { roots: vec![], clone_dir: None, ide_cmd: String::new(), terminal_cmd: String::new(), default_template: None, glass_effects: true, theme: THEMES[0].to_string(), fox_signals: true, onboarded: false, epitech_dirs: vec![], claude_path: None, terminal_run_cmd: String::new(), my_sync_minutes: 0, my_auto_reconnect: false, cal_sync_minutes: 30, language: "fr".into(), epitech_only: true, onboarding_step: String::new(), update_check: true, capture_shortcut: crate::desktop::DEFAULT_SHORTCUT.into(), tray_icon: false }
+        Settings { roots: vec![], clone_dir: None, ide_cmd: String::new(), terminal_cmd: String::new(), default_template: None, glass_effects: true, theme: THEMES[0].to_string(), fox_signals: true, onboarded: false, epitech_dirs: vec![], claude_path: None, terminal_run_cmd: String::new(), my_sync_minutes: 0, my_auto_reconnect: false, logtime_live: true, cal_sync_minutes: 30, language: "fr".into(), epitech_only: true, onboarding_step: String::new(), update_check: true, capture_shortcut: crate::desktop::DEFAULT_SHORTCUT.into(), tray_icon: false }
     }
 }
 

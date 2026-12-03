@@ -1,7 +1,9 @@
 //! Weekly log time: Epitech asks for 30 hours a week on campus. The days come from MY Epitech
-//! (`/students/logtime`, read at each sync); nothing is estimated or filled in here. A day the
-//! site does not list counts as zero, except after the last day it reported, which is said.
+//! (`/students/logtime`, read at each sync). A day the site does not list counts as zero, except
+//! after the last day it reported, which is said. The estimate of the days it has not counted
+//! yet (`logestimate`) is kept apart, in `live`: `weeks` and `week` stay official.
 
+use crate::logestimate::{self, Network, Official};
 use crate::logplan::{plan_week, LogtimePlan, WeekPlan};
 use crate::mydata::{duration_secs, LogDay};
 use chrono::{Datelike, Duration, NaiveDate};
@@ -45,6 +47,19 @@ pub struct Logtime {
     /// Whether the plan was saved by the user or is the default one.
     pub plan_saved: bool,
     pub week: WeekPlan,
+    /// The week with the estimate added. `None` when the setting is off or nothing official can be read.
+    pub live: Option<Live>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Live {
+    /// Seconds per day not counted by MY Epitech yet, Monday first (7 values).
+    pub estimated_days: Vec<f64>,
+    pub estimated_seconds: f64,
+    /// What the plan makes of official + estimate.
+    pub week: WeekPlan,
+    pub network: Network,
 }
 
 fn monday(d: NaiveDate) -> NaiveDate {
@@ -99,13 +114,36 @@ pub fn read(conn: &Connection, today: NaiveDate) -> Logtime {
         l.unavailable = Some("unreadable".into());
         return l;
     };
-    let days: Vec<LogDay> = v.as_array().into_iter().flatten().filter_map(|d| Some(LogDay { date: d["date"].as_str()?.to_string(), mine: d["log_time"].as_str().and_then(duration_secs)?, promo: d["promo_log_time"].as_str().and_then(duration_secs) })).collect();
+    let days = parse_days(&v);
     l.last_day = days.iter().map(|d| d.date.clone()).max();
     l.weeks = weeks(&days, today);
     if let Some(w) = l.weeks.first() {
         l.week = plan_week(&l.plan, &w.days, today);
+        if crate::settings::load(conn).map(|s| s.logtime_live).unwrap_or(false) {
+            let estimated = logestimate::days(conn, &per_day(&days), monday(today), today);
+            let total: Vec<f64> = w.days.iter().zip(&estimated).map(|(a, b)| a + b).collect();
+            l.live = Some(Live { estimated_seconds: estimated.iter().sum(), week: plan_week(&l.plan, &total, today), estimated_days: estimated, network: logestimate::network() });
+        }
     }
     l
+}
+
+fn parse_days(v: &serde_json::Value) -> Vec<LogDay> {
+    v.as_array().into_iter().flatten().filter_map(|d| Some(LogDay { date: d["date"].as_str()?.to_string(), mine: d["log_time"].as_str().and_then(duration_secs)?, promo: d["promo_log_time"].as_str().and_then(duration_secs) })).collect()
+}
+
+fn per_day(days: &[LogDay]) -> Official {
+    let mut out = Official::new();
+    for d in days {
+        *out.entry(d.date.clone()).or_default() += d.mine.max(0.0);
+    }
+    out
+}
+
+/// What MY Epitech reported per day. `None` when its last answer cannot be read.
+pub fn official(conn: &Connection) -> Option<Official> {
+    let body: String = conn.query_row("SELECT body FROM my_cache WHERE route = ?1 AND status BETWEEN 200 AND 299", [ROUTE], |r| r.get(0)).ok()?;
+    Some(per_day(&parse_days(&serde_json::from_str(&body).ok()?)))
 }
 
 #[cfg(test)]
@@ -138,5 +176,25 @@ mod tests {
         conn.execute("INSERT INTO my_cache (route, fetched_at, status, body) VALUES (?1, 5, 200, ?2)", [ROUTE, r#"[{"date":"2026-11-23","log_time":"PT3H","promo_log_time":"PT1H"}]"#]).unwrap();
         let l = read(&conn, today);
         assert_eq!((l.unavailable, l.last_day.as_deref(), l.weeks[0].seconds, l.weekday), (None, Some("2026-11-23"), 3.0 * 3600.0, 0));
+    }
+
+    #[test]
+    fn the_estimate_stays_apart_from_the_official_figure() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
+        conn.execute("INSERT INTO my_cache (route, fetched_at, status, body) VALUES (?1, 5, 200, ?2)", [ROUTE, r#"[{"date":"2026-11-23","log_time":"PT3H"}]"#]).unwrap();
+        let from = today.and_hms_opt(9, 0, 0).unwrap();
+        logestimate::add(&conn, from, from + Duration::seconds(60), official(&conn).as_ref()).unwrap();
+        let l = read(&conn, today);
+        let live = l.live.unwrap();
+        assert_eq!((l.weeks[0].seconds, l.week.done_seconds), (10_800.0, 10_800.0));
+        assert_eq!((live.estimated_seconds, live.estimated_days[1], live.week.done_seconds), (60.0, 60.0, 10_860.0));
+        // Turned off: no estimate. Data erased: nothing left.
+        let off = crate::settings::Settings { logtime_live: false, ..Default::default() };
+        crate::db::set_setting(&conn, "app", &serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(read(&conn, today).live.is_none());
+        crate::myepitech::clear_cache(&conn).unwrap();
+        assert!(official(&conn).is_none());
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM logtime_estimate", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 }
