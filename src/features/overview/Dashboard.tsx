@@ -13,7 +13,7 @@ import { attention, daysLeft, displayName, due, dueOfItem } from "../../lib/repo
 import { useUi } from "../../lib/store";
 import { locale, plural, t } from "../../lib/i18n";
 import { suggestPlan } from "../artix/suggest";
-import { hours, paceOf } from "../myepitech/LogtimePage";
+import { hours, paceOf, shownWeek } from "../myepitech/LogtimePage";
 import { startFocus } from "../planning/Focus";
 import { useLoads, usePlanData } from "../planning/usePlan";
 import { workedMinutes, type ProjectProgress } from "../../lib/progress";
@@ -231,7 +231,7 @@ export function StatTiles({ hidden = [], only }: { hidden?: string[]; only?: Tod
   const now = useNow().getTime();
   const board = useBoard();
   const setPage = useUi((s) => s.setPage);
-  const logtime = useQuery({ queryKey: ["my-logtime"], queryFn: api.myLogtime, staleTime: 60_000 });
+  const logtime = useQuery({ queryKey: ["my-logtime"], queryFn: api.myLogtime, staleTime: 60_000, refetchInterval: 60_000 });
   const overview = useQuery({ queryKey: ["my-overview"], queryFn: api.myOverview, staleTime: 60_000 });
 
   const tree = useQuery({ queryKey: ["my", "skill-tree"], queryFn: api.mySkillTree, staleTime: 60_000 });
@@ -239,11 +239,11 @@ export function StatTiles({ hidden = [], only }: { hidden?: string[]; only?: Tod
   // One tile (a widget of its own) or the row of four (the classic layout).
   const show = (k: TodayTile) => (only ? only === k : !hidden.includes(`tile.${k}`));
   const l = logtime.data;
-  const w = l?.weeks[0];
-  // The personal plan sets the goal; the done figure stays MY Epitech's.
-  const wk = l?.week;
+  // The personal plan sets the goal; what MY Epitech has not counted yet is added, marked « ≈ ».
+  const shown = l && !l.unavailable ? shownWeek(l) : null;
+  const wk = shown?.week ?? l?.week;
   const goal = wk?.goalSeconds ?? 0;
-  const done = w?.seconds ?? 0;
+  const done = wk?.doneSeconds ?? 0;
   const pace = wk ? paceOf(wk) : null;
   const todayKind = wk?.days.find((d) => d.today)?.kind;
   const logNote = !l || l.unavailable ? t("Synchronise MY Epitech pour le voir") : wk!.allOff ? t("Semaine de repos") : wk!.reached ? t("Objectif atteint") : todayKind && todayKind !== "work" ? t("Repos aujourd'hui") + (pace ? ` · ${pace.text}` : "") : t("{h} aujourd'hui", { h: hours(wk!.todayLeftSeconds) }) + (pace ? ` · ${pace.text}` : "");
@@ -262,7 +262,7 @@ export function StatTiles({ hidden = [], only }: { hidden?: string[]; only?: Tod
       <Tile
           label={t("Logtime de la semaine")}
           icon={<Building2 />}
-          value={l && !l.unavailable ? hours(done) : "—"}
+          value={shown ? (shown.estimated > 0 ? "≈ " : "") + hours(done) : "—"}
           unit={l && !l.unavailable ? ` / ${hours(goal)}` : undefined}
           pct={goal ? (done / goal) * 100 : 0}
           note={logNote}

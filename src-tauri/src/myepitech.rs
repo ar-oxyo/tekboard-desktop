@@ -244,6 +244,7 @@ pub fn history(conn: &Connection, limit: u32) -> Result<Vec<SyncRow>> {
 
 pub fn clear_cache(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM my_cache", [])?;
+    crate::logestimate::clear(conn)?;
     Ok(())
 }
 

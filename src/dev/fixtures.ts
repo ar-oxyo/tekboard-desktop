@@ -48,6 +48,7 @@ const settings: Settings = {
   mySyncMinutes: 30,
   calSyncMinutes: 30,
   myAutoReconnect: true,
+  logtimeLive: true,
   language: "fr",
   epitechOnly: false,
   onboardingStep: "done",
@@ -226,7 +227,16 @@ const logtimeOf = (params: URLSearchParams, saved?: LogtimePlan) => {
     const days = w === 0 ? doneHours.map((h) => h * 3600) : [25200, 28800, 21600, 25200, 14400, 3600, 0].map((x) => x - w * 900);
     return { start: ymd(s), end: ymd(e), seconds: days.reduce((a, b) => a + b, 0), days, promoSeconds: 26 * 3600 };
   });
-  return { goalHours: 30, weeks, lastDay: todayIso, fetchedAt: now - 40 * 60, unavailable: null, today: todayIso, weekday: wd, plan, planSaved: !!saved || !!demoPlan, week: demoWeek(plan, doneHours, ymd(monday), wd) };
+  // ?live=1: on IONIS, and MY Epitech has not counted today yet. ?live=away|unknown: the other states.
+  const live = params.get("live");
+  const estimatedDays = [0, 1, 2, 3, 4, 5, 6].map((i) => (live && i === wd ? 3 * 3600 + 20 * 60 : 0));
+  if (live) {
+    weeks[0].seconds -= weeks[0].days[wd];
+    weeks[0].days[wd] = 0;
+    doneHours[wd] = 0;
+  }
+  const liveWeek = { estimatedDays, estimatedSeconds: estimatedDays.reduce((a, b) => a + b, 0), week: demoWeek(plan, doneHours.map((h, i) => h + estimatedDays[i] / 3600), ymd(monday), wd), network: live === "away" ? ("elsewhere" as const) : live === "unknown" ? ("unknown" as const) : ("campus" as const) };
+  return { live: live ? liveWeek : null, goalHours: 30, weeks, lastDay: todayIso, fetchedAt: now - 40 * 60, unavailable: null, today: todayIso, weekday: wd, plan, planSaved: !!saved || !!demoPlan, week: demoWeek(plan, doneHours, ymd(monday), wd) };
 };
 const days = Array.from({ length: 120 }, (_, i) => ({ date: day(-119 + i), count: (i * 7919) % 11 > 6 ? ((i * 31) % 9) : 0 }));
 const analytics = {

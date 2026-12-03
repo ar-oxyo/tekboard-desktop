@@ -263,6 +263,12 @@ fn system32(name: &str) -> PathBuf {
     windows_dir().join("System32").join(name)
 }
 
+/// Windows PowerShell, by its full path.
+#[cfg(windows)]
+pub fn powershell() -> PathBuf {
+    system32("WindowsPowerShell").join("v1.0").join("powershell.exe")
+}
+
 #[cfg(windows)]
 fn windows_dir() -> PathBuf {
     std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"))

@@ -242,6 +242,8 @@ export function App() {
     const unauth = listen<{ unauthorized: boolean }>("my-synced", (e) => {
       if (e.payload.unauthorized) useUi.getState().toast({ kind: "error", title: t("MY Epitech a refusé la session"), detail: t("La synchronisation automatique est arrêtée. Clique sur « Sync » (École → MY Epitech) pour te reconnecter.") });
     });
+    // The campus Wi-Fi was joined or left: the logtime estimate starts or stops.
+    const campus = listen("logtime-live", () => void qc.invalidateQueries({ queryKey: ["my-logtime"] }));
     // Pre-registrations (TekBoard Dev): what the scheduler did, wherever you are.
     const prereg = listen<MyPreregNotice>("my-prereg", (e) => {
       const n = noticeText(e.payload);
@@ -275,6 +277,7 @@ export function App() {
       void off.then((f) => f());
       void unauth.then((f) => f());
       void agenda.then((f) => f());
+      void campus.then((f) => f());
       void prereg.then((f) => f());
       void connect.then((f) => f());
       void request.then((f) => f());
